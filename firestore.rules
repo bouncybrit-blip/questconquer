@@ -1,0 +1,76 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function member() { return signedIn() && request.auth.token.firebase.sign_in_provider != 'anonymous'; }
+    function isAdmin() { return member() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)); }
+
+    match /players/{uid} {
+      allow read: if signedIn();
+      allow write: if member() && request.auth.uid == uid;
+    }
+    // Claims are processed on the server (functions/), which bypasses these rules.
+    // Players can read the results but can't write territories, scores or records themselves.
+    match /territories/{id} {
+      allow read: if signedIn();
+    }
+    match /teams/{id} {
+      allow read: if signedIn();
+      // Players create teams; only the server changes a team's score
+      allow create: if member() && request.resource.data.founder == request.auth.uid
+        && !('score' in request.resource.data);
+    }
+    match /conflicts/{id} {
+      allow read: if signedIn();
+    }
+    match /ledger/{id} {
+      allow read: if signedIn();
+    }
+    match /activities/{id} {
+      allow read: if signedIn();
+    }
+    match /questEvents/{id} {
+      allow read: if signedIn();
+    }
+
+    // Activities in progress: the device uploads the route in chunks while recording,
+    // then marks the session finished; the server does the rest and writes the result
+    match /sessions/{sessionId} {
+      allow read: if signedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if member() && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == 'recording'
+        && !('result' in request.resource.data);
+      allow update: if member() && resource.data.userId == request.auth.uid
+        && resource.data.status == 'recording'
+        && request.resource.data.status in ['recording', 'finished', 'cancelled']
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'finishedAt', 'lastActivityAt', 'pointCount', 'diagnostics']);
+
+      match /chunks/{chunkId} {
+        allow read: if signedIn()
+          && (get(/databases/$(database)/documents/sessions/$(sessionId)).data.userId == request.auth.uid || isAdmin());
+        // Chunks can only be added while the session is still recording
+        allow create: if member()
+          && getAfter(/databases/$(database)/documents/sessions/$(sessionId)).data.userId == request.auth.uid
+          && getAfter(/databases/$(database)/documents/sessions/$(sessionId)).data.status == 'recording';
+      }
+    }
+    match /quests/{id} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+    // Audit log: players write their own events, only admins can read, nobody can change them
+    match /events/{id} {
+      allow read: if isAdmin();
+      allow create: if member() && request.resource.data.userId == request.auth.uid;
+    }
+    // Game settings (e.g. minimum loop perimeter): everyone reads, only admins change
+    match /settings/{id} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+    match /admins/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+    }
+  }
+}

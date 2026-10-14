@@ -1,0 +1,18 @@
+# Server packages: reinstall with `cd functions && npm install`
+functions/node_modules/
+
+# Copies of the shared rules files, made automatically when deploying functions
+functions/shared/
+
+# Firebase tool cache and logs
+.firebase/
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+
+# Empty lockfile left by an npm command run in this folder (the real one is functions/package-lock.json)
+/package-lock.json
+
+# Editor and OS clutter
+.vscode/
+.DS_Store

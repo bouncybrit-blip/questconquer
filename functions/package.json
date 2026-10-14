@@ -1,0 +1,17 @@
+{
+  "name": "territory-conquest-functions",
+  "description": "Server side of Territory Conquest: processes finished activities into territory claims",
+  "private": true,
+  "main": "index.js",
+  "engines": {
+    "node": "22"
+  },
+  "dependencies": {
+    "@turf/turf": "6.5.0",
+    "firebase-admin": "^14.5.0",
+    "firebase-functions": "^7.4.0"
+  },
+  "overrides": {
+    "concaveman": "1.2.1"
+  }
+}

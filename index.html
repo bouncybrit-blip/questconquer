@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Territory Conquest</title>
+
+    <!-- Leaflet CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+    <div id="map"></div>
+
+    <header id="statsBanner" class="stats-banner">
+        <div class="chips">
+            <div class="chip"><span class="chip-label">Questors</span><span class="chip-value" id="statQuestors">0</span></div>
+            <div class="chip"><span class="chip-label"><span class="live-dot"></span>Questing now</span><span class="chip-value" id="statQuesting">0</span></div>
+            <div class="chip"><span class="chip-label">🥇 Top player</span><span class="chip-value" id="statTopPlayer">-</span></div>
+            <div class="chip"><span class="chip-label">🏆 Top team</span><span class="chip-value" id="statTopTeam">-</span></div>
+            <div class="chip"><span class="chip-label">You</span><span class="chip-value" id="statYou">-</span></div>
+        </div>
+        <button id="ranksToggle" class="ranks-toggle desktop-only" aria-expanded="false">Ranks ▾</button>
+        <button id="bannerStartBtn" class="banner-start mobile-only">▶ Start</button>
+        <button id="menuBtn" class="menu-btn mobile-only" aria-label="Menu" aria-expanded="false">☰</button>
+    </header>
+
+    <div id="ranksDrop" class="ranks-drop" hidden>
+        <div>
+            <h3>Questing now</h3>
+            <div id="questingList"><div class="empty">Nobody is out right now</div></div>
+        </div>
+        <div>
+            <h3>Players (land held)</h3>
+            <div id="playerRanks"><div class="empty">No territories yet</div></div>
+        </div>
+        <div>
+            <h3>Teams (land won)</h3>
+            <div id="teamRanks"><div class="empty">No team scores yet</div></div>
+        </div>
+    </div>
+
+    <div id="toast" class="toast"></div>
+
+    <div id="authPanel" class="auth-overlay">
+        <form class="auth-card" id="authForm">
+            <h2>Sign in to play</h2>
+            <p id="authNote" class="auth-note"></p>
+            <button type="button" id="googleBtn" class="google">Continue with Google</button>
+            <div class="auth-divider">or</div>
+            <input type="email" id="authEmail" placeholder="Email" autocomplete="email" />
+            <input type="password" id="authPassword" placeholder="Password (6+ characters)" autocomplete="current-password" />
+            <button type="submit" class="finish">Sign in</button>
+            <button type="button" id="emailSignUpBtn" class="secondary">Create account</button>
+            <a href="#" id="resetLink" class="auth-link">Forgot password?</a>
+            <div id="authMessage" class="message"></div>
+        </form>
+    </div>
+
+    <aside id="panel" class="panel">
+        <nav class="tabs">
+            <button data-tab="play" class="active">Play</button>
+            <button data-tab="ranks" class="mobile-only">Ranks</button>
+            <button data-tab="quests">Quests <span id="questBadge" class="badge"></span></button>
+            <button data-tab="help">Help</button>
+        </nav>
+
+        <section id="tab-play" class="tab active">
+            <div class="account">Signed in as <span id="accountName"></span> · <a href="#" id="signOutLink">Sign out</a><span id="adminLink" hidden> · <a href="admin.html" target="_blank">Admin</a></span></div>
+            <input type="text" id="userName" placeholder="Your player name" />
+            <select id="teamSelect"></select>
+            <div class="mode desktop-only">
+                <label><input type="radio" name="mode" value="gps" checked> GPS</label>
+                <label><input type="radio" name="mode" value="click"> Click (test)</label>
+            </div>
+            <div id="status" class="status">Ready to start</div>
+            <button id="startBtn" class="start desktop-only">Start</button>
+            <button id="finishBtn" class="finish desktop-only" disabled>Finish &amp; Submit</button>
+            <button id="cancelBtn" class="cancel" disabled>Cancel</button>
+            <div class="stats">
+                <div>Points: <span id="pointCount">0</span></div>
+                <div>Distance: <span id="distance">0</span> km</div>
+                <div>Area: <span id="area">-</span></div>
+                <div>To start: <span id="closure">-</span></div>
+                <div>Duration: <span id="duration">00:00:00</span></div>
+                <div>Speed: <span id="speed">-</span></div>
+                <div id="timeRemaining"></div>
+                <div id="speedWarning"></div>
+            </div>
+            <div id="message" class="message"></div>
+            <div id="resumeCard" class="gpx-result" hidden></div>
+
+            <div class="gpx-upload">
+                <label class="gpx-button">
+                    <input type="file" id="gpxInput" accept=".gpx,application/gpx+xml" hidden />
+                    📂 Upload a GPX file
+                </label>
+                <div class="quest-meta">From Strava, Garmin or another tracker. It's checked first; you choose whether to claim.</div>
+                <div id="gpxResult" class="gpx-result" hidden></div>
+            </div>
+
+            <div class="my-stats">
+                <div class="stat"><div class="value" id="myLand">0</div><div class="label">Your land (km²)</div></div>
+                <div class="stat"><div class="value" id="myTerritories">0</div><div class="label">Territories</div></div>
+                <div class="stat"><div class="value" id="myDistance">0</div><div class="label">Your distance (km)</div></div>
+                <div class="stat"><div class="value" id="myTeamScore">-</div><div class="label">Team score (km²)</div></div>
+            </div>
+        </section>
+
+        <section id="tab-ranks" class="tab"></section>
+
+        <section id="tab-quests" class="tab">
+            <div id="questList"><div class="empty">No quests yet</div></div>
+        </section>
+
+        <section id="tab-help" class="tab help">
+            <h3>How to play</h3>
+            <p>Move under your own power (walk, run, cycle, swim, skate, paddle, wheel…) and claim the land your loops enclose, plus the 3 m wide path you travelled.</p>
+
+            <h3>Claiming land</h3>
+            <ul>
+                <li><b>Loops:</b> every loop counts, whenever your route crosses itself or comes back within 10 m of where it has been. You can finish anywhere, so loop the park and carry on to the café.</li>
+                <li><b>Your first territory</b> must include a loop.</li>
+                <li><b>Crossovers:</b> if your route crosses itself along intersecting streets or trails, every pocket it encloses counts.</li>
+                <li><b>Out-and-backs</b> (like a dead-end street) count as a 3 m wide strip. A walk that is only out-and-back never claims land on its own, because it has no loop; it only adds to a loop or expansion.</li>
+                <li><b>Expansion:</b> once you own land, leave your (or a teammate's) boundary and come back to it anywhere. You get everything enclosed between your route and the boundary. If it touches only a teammate's land, it goes to them.</li>
+                <li><b>Minimum loop:</b> the loops you make in one activity must measure at least <span class="rule-min-perimeter">3</span> km around in total, measured along your path. Several smaller loops joined by out-and-back stretches add up, but the out-and-back stretches themselves don't count towards it.</li>
+                <li><b>Expansions</b> must be at least <span class="rule-min-perimeter">3</span> km walked. A shorter walk doesn't count, even if it would add land.</li>
+                <li><b>Scoring:</b> what you capture is the area inside your loops (plus the path itself), not the distance you walked.</li>
+                <li><b>Merging:</b> your touching territories won for the same team join into one.</li>
+            </ul>
+
+            <h3>Taking land</h3>
+            <ul>
+                <li><b>Newest claim wins:</b> a claim takes all the ground it covers from other teams.</li>
+                <li><b>Breakthrough:</b> a loop that crosses another team's border takes the part inside your loop; they keep the rest.</li>
+                <li><b>Resistance:</b> a loop entirely inside another team's land cuts out an enclave for you.</li>
+                <li><b>GPS wobble:</b> overlaps of 10 m or less along a border don't count as an attack.</li>
+            </ul>
+
+            <h3>Teams and scoring</h3>
+            <ul>
+                <li><b>Teammates are safe:</b> you can't take a teammate's land. To attack them, leave the team first.</li>
+                <li><b>Land belongs to the team first:</b> every territory counts for the team it was won for, even if the player later leaves. When it's taken, both the player and that team lose it.</li>
+                <li><b>Your score</b> is the land you hold now. <b>Team score</b> is all the land members have won for the team, minus what's been taken.</li>
+            </ul>
+
+            <h3>Fair play</h3>
+            <ul>
+                <li><b>Human power only:</b> averaging over 15 mph for any minute voids the activity. It won't claim land or count for quests.</li>
+                <li><b>Time limit:</b> finish within 8 hours of starting.</li>
+                <li><b>Nothing gets lost:</b> your route is saved to the server as you go. If the app closes or your phone loses signal, you can resume when you reopen it. An activity that stops sending data for an hour is finished automatically with the route received so far.</li>
+                <li><b>GPX uploads:</b> activities recorded with another app or device can be uploaded and claimed within 48 hours of finishing, once per file. The file must include timestamps so the speed and time limits can be checked.</li>
+            </ul>
+
+            <h3>Recording with GPS</h3>
+            <ul>
+                <li><b>Keep this page open on screen</b> while you move. Phones pause web pages when the screen is off or another app is open, and GPS stops with them. The app keeps the screen awake while recording (you can dim it) and tells you if recording was paused. A pause is joined with a straight line from where it stopped to where it picked up again.</li>
+                <li><b>For long activities</b>, or if you want your phone in your pocket, record with Strava, Garmin or another tracker and upload the GPX file afterwards. Those apps can keep recording in the background.</li>
+            </ul>
+
+            <h3>Quests</h3>
+            <p>Organisers publish time-limited quests: most territory gained, most distance, capture the flag. In capture the flag, enclose a 🚩 in your territory to hold it. The longest total hold wins. Distance counts from every valid activity, whether or not it claimed land.</p>
+
+            <h3>Testing</h3>
+            <p><b>Click (test)</b> mode (desktop only) lets you draw a route by clicking the map. Clicks near your start point or your boundary snap onto it. The speed limit isn't checked in test mode, and each quest chooses whether test-mode activities count.</p>
+
+            <h3>Organisers</h3>
+            <p>Organisers run quests and settings from the admin page. To make someone an organiser, add a document to the <code>admins</code> collection in the Firebase console with their player ID. Yours is <code id="myUid">-</code></p>
+        </section>
+    </aside>
+
+    <!-- Leaflet JS -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <!-- Turf.js for geospatial calculations -->
+    <script src="https://unpkg.com/@turf/turf@6.5.0/turf.min.js"></script>
+
+    <!-- Firebase -->
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
+
+    <!-- Firebase Config -->
+    <script src="firebase-config.js"></script>
+
+    <!-- Territory Conquest -->
+    <script src="territory-lib.js"></script>
+    <script src="conflict-resolver.js"></script>
+    <script src="team-manager.js"></script>
+    <script src="quests.js"></script>
+    <script src="gpx.js"></script>
+    <script src="claim-engine.js"></script>
+    <script src="app.js"></script>
+</body>
+</html>

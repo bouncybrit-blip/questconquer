@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Territory Conquest Admin</title>
+
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link rel="stylesheet" href="styles.css" />
+</head>
+<body class="audit-page">
+    <header class="audit-header">
+        <h1>Territory Conquest admin</h1>
+        <a href="index.html">← Back to the game</a>
+    </header>
+
+    <div id="gate" class="audit-gate">
+        <p id="gateMessage">Checking your access…</p>
+        <p><a href="index.html">Open the game</a></p>
+    </div>
+
+    <main id="admin" hidden>
+        <nav class="tabs admin-tabs">
+            <button data-section="quests" class="active">Quests</button>
+            <button data-section="settings">Settings</button>
+            <button data-section="audit">Audit log</button>
+        </nav>
+
+        <section id="section-quests" class="admin-section active">
+            <div class="admin-columns">
+                <div>
+                    <h3>All quests</h3>
+                    <div id="adminQuestList"><div class="empty">No quests yet</div></div>
+                </div>
+                <div class="admin-card">
+                    <h3>Publish a quest</h3>
+                    <form id="questForm">
+                        <select id="questType"></select>
+                        <input type="text" id="questTitle" placeholder="Title" maxlength="80" required />
+                        <textarea id="questDescription" placeholder="Description (optional)" maxlength="500"></textarea>
+                        <label class="field">Starts <input type="datetime-local" id="questStart" required /></label>
+                        <label class="field">Ends <input type="datetime-local" id="questEnd" required /></label>
+                        <label class="check"><input type="checkbox" id="questTestMode" checked /> Count Click (test) mode activities</label>
+                        <div id="flagControls" hidden>
+                            <div class="quest-meta">Click the map to place flags; click a flag to remove it.</div>
+                            <div class="quest-meta" id="flagCount">0 flags placed</div>
+                            <button type="button" id="clearFlagsBtn" class="small secondary">Clear flags</button>
+                        </div>
+                        <div id="adminMap" class="admin-map"></div>
+                        <div class="quest-meta">The map shows current territories and live flags.</div>
+                        <button type="submit" class="finish">Publish quest</button>
+                        <div id="questFormMessage" class="message"></div>
+                    </form>
+                </div>
+            </div>
+        </section>
+
+        <section id="section-settings" class="admin-section">
+            <div class="admin-card admin-narrow">
+                <h3>Game settings</h3>
+                <p class="quest-meta">Changes apply to every player straight away.</p>
+                <form id="settingsForm">
+                    <label class="field">Minimum loop perimeter (km)
+                        <input type="number" id="minPerimeterInput" min="0.5" max="50" step="0.1" required />
+                    </label>
+                    <p class="quest-meta">The loops in an activity must measure at least this far around in total, and an expansion must be at least this far walked. Default <span id="defaultPerimeter">3</span> km.</p>
+                    <button type="submit" class="small finish">Save settings</button>
+                    <div id="settingsMessage" class="message"></div>
+                </form>
+            </div>
+        </section>
+
+        <section id="section-audit" class="admin-section">
+            <div class="audit-filters">
+                <label class="field">Player <select id="filterUser"></select></label>
+                <label class="field">Event <select id="filterType"></select></label>
+                <label class="field">Outcome
+                    <select id="filterOutcome">
+                        <option value="">All</option>
+                        <option value="failures">Failures only</option>
+                        <option value="claims">Successful claims</option>
+                    </select>
+                </label>
+                <label class="field">Search <input type="text" id="filterText" placeholder="Reason, name, ID…" /></label>
+                <button id="refreshBtn" class="small secondary">Refresh</button>
+            </div>
+            <div class="quest-meta" id="loadedInfo"></div>
+
+            <div class="audit-grid">
+                <div>
+                    <h3>Players</h3>
+                    <div class="audit-scroll">
+                        <table class="audit-table" id="userSummary">
+                            <thead><tr><th>Player</th><th>Events</th><th>Finished</th><th>Claimed</th><th>Failed</th><th>Last event</th></tr></thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+
+                    <h3>Events <span class="quest-meta" id="eventCount"></span></h3>
+                    <div class="audit-scroll">
+                        <table class="audit-table" id="eventTable">
+                            <thead><tr><th>Time</th><th>Player</th><th>Event</th><th>Outcome</th><th>Details</th></tr></thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                    <button id="loadMore" class="small secondary" hidden>Load older events</button>
+                </div>
+
+                <aside class="audit-detail" id="detail">
+                    <div class="empty">Select an event to see everything that was recorded about it.</div>
+                </aside>
+            </div>
+        </section>
+    </main>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://unpkg.com/@turf/turf@6.5.0/turf.min.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
+    <script src="firebase-config.js"></script>
+    <script src="territory-lib.js"></script>
+    <script src="quests.js"></script>
+    <script src="admin.js"></script>
+    <script src="audit.js"></script>
+</body>
+</html>

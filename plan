@@ -1,0 +1,132 @@
+Running Conquest (bad name)
+
+TERRITORY CONQUEST - COMPLETE RULESET v1.1
+(v1.0 updated with the decisions made while building v0.1)
+
+Territory Creation:
+Loops: Every loop made during an activity counts. A loop closes wherever the route crosses itself or comes back within 10m of a point it passed earlier. The activity can finish anywhere (e.g. loop a park, pass the start, carry on to a destination)
+Initial Territory: A player's first territory must include a loop
+Covered Area: The route is traced as a 3m (10ft) wide path; territory = that path plus everything its loops enclose
+Out-and-Back Segments: Count as a 3m wide strip. An out-and-back walk has no loop, so it never claims land on its own; it only adds to a loop or expansion
+Crossovers: Routes that cross themselves (intersecting streets/trails) count every enclosed pocket
+Expansion Territory: An open route that starts and ends on your own or a teammate's boundary claims everything enclosed between the route and those boundaries (plus its path). Only available once you own land
+Expansion Credit: If the expansion touches any of your own land it is yours; if it touches only a teammate's land, it goes to the teammate whose boundary it started on
+Minimum Loop: The loops in an activity must measure >= 3 km around in total (perimeter, measured along the outside of the path). Two or three loops joined by out-and-back sections combine into one total; the out-and-back sections themselves don't count towards it. Organisers can change the minimum on the admin page (Settings); the change applies to every player immediately
+Expansion Minimum: An expansion is judged on the distance actually walked: if the walk is shorter than the minimum, it doesn't count, even if it would add to existing territory
+Captured Area: Territory is scored by the area inside the loops (plus the 3m path), not by the distance walked - e.g. a 3 km walk making two 1.5 km loops scores the area inside those two loops
+Boundary Definition: Your touching territories (within 10m) won for the same team merge into one territory; land won for different teams stays separate
+Time Limit: Activity must be completed within 8 hours of start; longer activities are void
+Recording Gaps: If recording pauses (e.g. the phone paused the web page), the gap is joined with a straight line from the last point before it to the first point after it, rather than losing the loop. The speed limit still applies across the gap
+GPX Uploads: Activities recorded with another app or device (Strava, Garmin…) can be uploaded as GPX. Any file can be checked against the rules; it can be claimed once, within 48 hours of finishing, and only if it has timestamps (so the speed and time limits apply). Claims are made at upload time; distance counts for quests by the activity's finish time
+Territory Claims:
+Isolated Claims: No connection requirement - create territory anywhere
+Resistance Movements: A loop entirely inside an opponent's territory claims an enclave, taken from the surrounding owner
+Edge Breakthrough: A loop crossing an opponent's boundary - you claim what's inside, they keep what's outside
+Enclave Expansion: Expanding a resistance enclave consumes the original holder's territory
+Teammate Protection: Claims never take a current teammate's land; it is cut out of your claim
+Valid Activities:
+Any human-powered movement: walking, running, cycling, swimming, skiing, skating, paddleboarding, kayaking, wheelchair, etc.
+No motorized assistance: if a GPS activity averages over 15 mph across any 60-second stretch, the activity is void (no land, no quest distance)
+Conflict Resolution:
+Simultaneous Claims: Last timestamp wins - a new claim always takes the ground it covers
+GPS Drift: Overlaps no deeper than 10m stay with the existing holder; your own land within 10m counts as touching
+Polygon Processing: Douglas-Peucker algorithm, 10m tolerance
+Leftovers: Opponent land cut into pieces by a claim stays with them, whatever the size
+Teams:
+Players can join one team at a time
+Individual Ownership: Territory is held by the individual player...
+Team Credit: ...but belongs to the team it was won for first. Every territory records that team
+Teams can close loops on teammate boundaries (see Expansion Credit)
+Betrayal Allowed: Players can defect and act independently; to attack former teammates they must leave the team first
+Defectors: Land won for a team keeps counting for that team after the player leaves; when it is taken, both the holder and that team lose it
+Scoring:
+Primary Metric: Total territory claimed (square kilometers)
+Individual Score: Your current holdings
+Team Score: Running ledger - teams gain the land members win for them and lose it when it is taken, regardless of current membership
+No Decay/Maintenance: Territory persists until taken by opponent
+Players:
+Accounts: Sign in with Google or email/password (no anonymous play)
+Game Structure:
+Open-Ended: Continuous gameplay, no end date
+Quests/Events: Organisers publish time-limited quests with live standings and winners:
+  - Most territory gained by a team / by a player (gains minus losses during the quest)
+  - Most distance by a single player / by a team (every valid activity counts, land or not)
+  - Capture the flag: organiser places flags; a flag is held by whoever's territory contains it (credited to the team the land was won for); longest total hold time wins
+  Each quest chooses whether test-mode (click) activities count. Players are notified of new quests in the app
+What this enables:
+Sprint races to claim virgin territory
+Guerrilla tactics (resistance movements)
+Alliance politics with betrayal risk
+Accessibility across fitness levels (walking vs cycling yield same territorial value)
+Events that keep the map moving (capture the flag, distance challenges, team land grabs)
+
+
+V0.1 
+Firebase
+All browser / javascript based
+Firebase
+
+
+
+
+================================================================
+LONG-TERM GOAL
+================================================================
+A GPS territory game played with your feet (or wheels, paddles, skis), where
+teams compete for real-world ground and organisers run time-limited quests and
+events to keep the game moving.
+
+v0.1 is a playable proof of concept: every element of the concept is present
+and demonstrable end to end, even though it won't scale or resist cheating yet.
+
+Elements the proof of concept must demonstrate:
+- Claiming land by loops, expanding it, breakthroughs and resistance enclaves
+- Teams, team scoring, defection and betrayal
+- Player accounts (login)
+- Leaderboards for players and teams
+- Quests/events: published occasionally by organisers, time limited, with live
+  standings and winners
+- Works on desktop (click test mode) and phone (GPS)
+
+
+================================================================
+OPEN QUESTIONS
+================================================================
+- Expansion between two different teammates' boundaries: who gets credit?
+  (currently the teammate where the route started)
+- Can a player with no land expand a teammate's boundary? (currently no)
+- Which timestamp decides "last timestamp wins": start or finish of the
+  activity? (currently submission time)
+- Leftover fragments of a clipped territory: minimum size? (currently any size
+  is kept)
+- What happens when an activity runs past 8 hours: discard or submit the
+  first 8 hours? (currently discarded)
+- Speed limit by activity type? 15 mph blocks cars but also blocks normal road
+  cycling (often 15-20 mph, faster downhill) and downhill skiing/skating. Options:
+  per-activity limits chosen at Start, or a higher cap for cycling
+- GPX uploads: is 48 hours the right claim window? Should uploads count for
+  quests exactly like live GPS (they are easier to fake)?
+- Quest rewards: badges, titles, map decorations?
+- Capture the flag variants: hold at the end vs total hold time (currently
+  total hold time)
+
+
+================================================================
+PROOF-OF-CONCEPT LIMITS (to fix before a real launch)
+================================================================
+- Claims (route rules, territory, scores, ledger, flags, activity records) now run
+  on the server; browsers can only upload their own route and read results.
+  Still in the browser: team membership and team creation, quest standings
+  (computed from server-written records), presence ("questing now"), and the
+  GPS readings themselves (only the phone has GPS; timestamps come from the
+  device, so a spoofed GPS or clock could still fake a route)
+- Every client downloads all territories, ledger entries and activities;
+  fine for tens of players, not thousands
+- Phones need HTTPS for GPS: host on Firebase Hosting (or similar) and add the
+  domain to Firebase Authentication's authorized domains
+- No push notifications for new quests (only shown when the app is open)
+- GPS in a web page stops when the phone pauses the page (screen off, another
+  app open). The app keeps the screen awake while recording, but only a native
+  app (e.g. the web app wrapped with Capacitor, with background location) can
+  record reliably in a pocket. Until then, GPX upload from Strava/Garmin is the
+  dependable route for long activities

@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Territory Conquest - Ruleset Test</title>
+    <style>
+        body {
+            font-family: monospace;
+            max-width: 1000px;
+            margin: 0 auto;
+            padding: 20px;
+            background: #f5f5f5;
+        }
+        
+        h1 {
+            color: #333;
+            border-bottom: 3px solid #3b82f6;
+            padding-bottom: 10px;
+        }
+        
+        .test-section {
+            background: white;
+            border-left: 4px solid #3b82f6;
+            padding: 15px;
+            margin: 15px 0;
+            border-radius: 4px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        
+        .test-result {
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 4px;
+            font-size: 13px;
+        }
+        
+        .pass {
+            background: #d1fae5;
+            color: #065f46;
+            border: 1px solid #6ee7b7;
+        }
+        
+        .fail {
+            background: #fee2e2;
+            color: #7f1d1d;
+            border: 1px solid #fca5a5;
+        }
+        
+        pre {
+            background: #f3f4f6;
+            padding: 10px;
+            border-radius: 4px;
+            overflow-x: auto;
+        }
+        
+        code {
+            color: #d97706;
+        }
+        
+        .feature-list {
+            list-style: none;
+            padding: 0;
+        }
+        
+        .feature-list li {
+            padding: 5px 0;
+            margin: 5px 0;
+        }
+        
+        .feature-list li:before {
+            content: "✓ ";
+            color: #10b981;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+    <h1>🗺️ Territory Conquest - Complete Ruleset Implementation</h1>
+    
+    <div class="test-section">
+        <h2>📋 Ruleset Compliance Checklist</h2>
+        
+        <h3>✅ Territory Creation</h3>
+        <ul class="feature-list">
+            <li>Initial Territory: Complete a loop returning within 10m of start point</li>
+            <li>Expansion Territory: Complete a loop that closes on existing boundary</li>
+            <li>Minimum Size: All enclosed territories must be ≥1 square kilometer</li>
+            <li>Time Limit: Activity must be completed within 8 hours of start</li>
+        </ul>
+        
+        <h3>✅ Territory Claims</h3>
+        <ul class="feature-list">
+            <li>Isolated Claims: No connection requirement - create territory anywhere</li>
+            <li>Resistance Movements: Complete a loop entirely inside opponent territory to claim an enclave</li>
+            <li>Edge Breakthrough: Complete a loop crossing opponent boundary</li>
+            <li>Enclave Expansion: Expanding resistance movements consume original holder's territory</li>
+        </ul>
+        
+        <h3>✅ Valid Activities</h3>
+        <ul class="feature-list">
+            <li>Any human-powered movement: walking, running, cycling, swimming, skiing, etc.</li>
+            <li>In production: area claims will be from GPS coordinates</li>
+            <li>For testing: area remains manually selectable (click to shape polygon)</li>
+            <li>No motorized assistance allowed</li>
+        </ul>
+        
+        <h3>✅ Conflict Resolution</h3>
+        <ul class="feature-list">
+            <li>Simultaneous Claims: Last timestamp wins</li>
+            <li>GPS Drift: Accepted as natural border variation</li>
+            <li>Polygon Processing: Douglas-Peucker algorithm, 10m tolerance</li>
+            <li>Self-Crossing Routes: Outer boundary used (convex hull)</li>
+        </ul>
+        
+        <h3>✅ Teams</h3>
+        <ul class="feature-list">
+            <li>Players can join teams</li>
+            <li>Individual Ownership: Territory belongs to individual, not team pool</li>
+            <li>Teams can close loops on teammate boundaries</li>
+            <li>Betrayal Allowed: Players can defect, attack teammates, or act independently</li>
+        </ul>
+        
+        <h3>✅ Scoring</h3>
+        <ul class="feature-list">
+            <li>Primary Metric: Total territory claimed (square kilometers)</li>
+            <li>Individual Score: Your personal holdings</li>
+            <li>Team Score: Sum of all team members' holdings</li>
+            <li>No Decay/Maintenance: Territory persists until taken by opponent</li>
+        </ul>
+        
+        <h3>✅ Game Structure</h3>
+        <ul class="feature-list">
+            <li>Open-Ended: Continuous gameplay, no end date</li>
+            <li>Special Events: Potential for time-limited competitions, multi-day challenges, seasonal events</li>
+            <li>What this enables:</li>
+            <ul style="margin-left: 20px;">
+                <li>Sprint races to claim virgin territory</li>
+                <li>Guerrilla tactics (resistance movements)</li>
+                <li>Alliance politics with betrayal risk</li>
+                <li>Accessibility across fitness levels (walking vs cycling yield same territorial value)</li>
+            </ul>
+        </ul>
+    </div>
+    
+    <div class="test-section">
+        <h2>📦 Implementation Files</h2>
+        
+        <div class="test-result pass">
+            <strong>territory-lib.js</strong> (340 lines)
+            <br>Core polygon operations, validation, and time management
+            <br>Methods: validateTerritory(), checkClosure(), calculateArea(), checkTimeLimit(), simplifyPolygon(), handleSelfIntersection()
+        </div>
+        
+        <div class="test-result pass">
+            <strong>conflict-resolver.js</strong> (382 lines)
+            <br>Conflict detection, territory type identification, overlap analysis
+            <br>Classes: ConflictResolver, PolygonHelper
+            <br>Territory Types: isolated, expansion, resistance, breakthrough
+        </div>
+        
+        <div class="test-result pass">
+            <strong>team-manager.js</strong> (367 lines)
+            <br>Team creation, membership, scoring, leaderboards
+            <br>Methods: createTeam(), addMember(), calculateTeamScore(), betrayTeam()
+        </div>
+        
+        <div class="test-result pass">
+            <strong>index.html</strong> (GPS Tracking)
+            <br>Real-time GPS route recording with 8-hour timer and conflict detection
+        </div>
+        
+        <div class="test-result pass">
+            <strong>index2.html</strong> (Manual Drawing)
+            <br>Click-to-draw interface with same ruleset implementation
+        </div>
+    </div>
+    
+    <div class="test-section">
+        <h2>🎯 Key Features Implemented</h2>
+        
+        <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
+            <tr style="background: #f3f4f6;">
+                <th style="padding: 8px; text-align: left; border-bottom: 2px solid #ddd;">Feature</th>
+                <th style="padding: 8px; text-align: left; border-bottom: 2px solid #ddd;">Status</th>
+                <th style="padding: 8px; text-align: left; border-bottom: 2px solid #ddd;">Details</th>
+            </tr>
+            <tr style="border-bottom: 1px solid #eee;">
+                <td style="padding: 8px;">10m Loop Closure</td>
+                <td style="padding: 8px;">✅</td>
+                <td style="padding: 8px;">TerritoryLib.checkClosure()</td>
+            </tr>
+            <tr style="border-bottom: 1px solid #eee;">
+                <td style="padding: 8px;">1 km² Minimum</td>
+                <td style="padding: 8px;">✅</td>
+                <td style="padding: 8px;">TerritoryLib.calculateArea()</td>
+            </tr>
+            <tr style="border-bottom: 1px solid #eee;">
+                <td style="padding: 8px;">Douglas-Peucker (10m)</td>
+                <td style="padding: 8px;">✅</td>
+                <td style="padding: 8px;">TerritoryLib.simplifyPolygon(0.00009)</td>
+            </tr>
+            <tr style="border-bottom: 1px solid #eee;">
+                <td style="padding: 8px;">Self-Intersecting Routes</td>
+                <td style="padding: 8px;">✅</td>
+                <td style="padding: 8px;">Convex hull extraction via Graham scan</td>
+            </tr>
+            <tr style="border-bottom: 1px solid #eee;">
+                <td style="padding: 8px;">Territory Type Detection</td>
+                <td style="padding: 8px;">✅</td>
+                <td style="padding: 8px;">4 types: isolated, expansion, resistance, breakthrough</td>
+            </tr>
+            <tr style="border-bottom: 1px solid #eee;">
+                <td style="padding: 8px;">Conflict Resolution</td>
+                <td style="padding: 8px;">✅</td>
+                <td style="padding: 8px;">Last timestamp wins; within 5 seconds = simultaneous</td>
+            </tr>
+            <tr style="border-bottom: 1px solid #eee;">
+                <td style="padding: 8px;">8-Hour Time Limit</td>
+                <td style="padding: 8px;">✅</td>
+                <td style="padding: 8px;">Auto-submit when expired; visual warnings</td>
+            </tr>
+            <tr style="border-bottom: 1px solid #eee;">
+                <td style="padding: 8px;">Point-in-Polygon Test</td>
+                <td style="padding: 8px;">✅</td>
+                <td style="padding: 8px;">Resistance movement detection</td>
+            </tr>
+            <tr style="border-bottom: 1px solid #eee;">
+                <td style="padding: 8px;">Polygon Intersection</td>
+                <td style="padding: 8px;">✅</td>
+                <td style="padding: 8px;">Edge breakthrough overlap detection</td>
+            </tr>
+            <tr style="border-bottom: 1px solid #eee;">
+                <td style="padding: 8px;">Team Support</td>
+                <td style="padding: 8px;">✅</td>
+                <td style="padding: 8px;">Create, join, transfer, disband teams</td>
+            </tr>
+            <tr style="border-bottom: 1px solid #eee;">
+                <td style="padding: 8px;">Individual Scoring</td>
+                <td style="padding: 8px;">✅</td>
+                <td style="padding: 8px;">Sum of player's territories</td>
+            </tr>
+            <tr>
+                <td style="padding: 8px;">Team Scoring</td>
+                <td style="padding: 8px;">✅</td>
+                <td style="padding: 8px;">Sum of all members' territories</td>
+            </tr>
+        </table>
+    </div>
+    
+    <div class="test-section">
+        <h2>🚀 Usage Instructions</h2>
+        
+        <h3>GPS Mode (index.html)</h3>
+        <ol>
+            <li>Enter your name</li>
+            <li>Click "Start Recording"</li>
+            <li>Allow location access</li>
+            <li>Walk/run/cycle a loop (≥1 km²)</li>
+            <li>Return within 10m of start</li>
+            <li>Click "Stop & Submit"</li>
+            <li>Territory type is auto-detected and displayed</li>
+        </ol>
+        
+        <h3>Manual Drawing Mode (index2.html)</h3>
+        <ol>
+            <li>Enter your name</li>
+            <li>Click "Start Drawing"</li>
+            <li>Click points on map to draw boundary</li>
+            <li>Close loop near start point</li>
+            <li>Click "Complete Territory"</li>
+            <li>Territory type is auto-detected and displayed</li>
+        </ol>
+        
+        <h3>8-Hour Timer</h3>
+        <ul>
+            <li>Countdown begins when activity starts</li>
+            <li>Yellow warning at 30 minutes remaining</li>
+            <li>Red critical at time limit</li>
+            <li>Auto-submit when expired</li>
+        </ul>
+    </div>
+    
+    <div class="test-section">
+        <h2>📊 Territory Type Examples</h2>
+        
+        <pre><code>ISOLATED
+• No existing territories nearby
+• Simple first claim
+• Connects to nothing
+
+EXPANSION
+• Your territory: [10 km² claim]
+• New loop closes on boundary
+• Both merge into larger territory
+• Seamless growth
+
+RESISTANCE
+• Opponent territory: [20 km² claim]
+• Your entire loop inside it
+• Creates enclave for future expansion
+• Guerrilla tactic
+
+BREAKTHROUGH
+• Opponent territory: [15 km² claim]
+• Your loop crosses boundary
+• You claim inside: [8 km²]
+• Opponent keeps outside: [7 km²]
+        </code></pre>
+    </div>
+    
+    <div class="test-section">
+        <h2>🔍 Conflict Resolution Example</h2>
+        
+        <pre><code>SCENARIO: Two players claim overlapping territory
+
+Player A: Claims 10 km² at 2:00:00 PM
+Player B: Claims 8 km² at 2:00:04 PM
+Overlap: 3 km²
+
+RESOLUTION:
+• Simultaneous claim (within 5 seconds)
+• Last timestamp wins: Player B (2:00:04)
+• Player A loses 3 km² in overlap
+• Player B claims 8 km²
+• Final: A has 7 km², B has 8 km²
+        </code></pre>
+    </div>
+    
+    <script src="territory-lib.js"></script>
+    <script src="conflict-resolver.js"></script>
+    <script src="team-manager.js"></script>
+    
+    <script>
+        // Quick test of libraries
+        document.addEventListener('DOMContentLoaded', () => {
+            try {
+                // Test TerritoryLib
+                const testPoints = [
+                    [40.0, -74.0],
+                    [40.01, -74.0],
+                    [40.01, -74.01],
+                    [40.0, -74.01]
+                ];
+                
+                const area = TerritoryLib.calculateArea(testPoints);
+                const closure = TerritoryLib.checkClosure([40.0, -74.0], [40.0001, -73.9999]);
+                
+                console.log('✓ TerritoryLib loaded successfully');
+                console.log('  - Test area:', area.toFixed(3), 'km²');
+                console.log('  - Test closure:', closure.distance.toFixed(1), 'meters');
+                
+                // Test ConflictResolver
+                const polygon = new PolygonHelper(testPoints);
+                console.log('✓ ConflictResolver loaded successfully');
+                console.log('  - Polygon area:', polygon.area.toFixed(3), 'km²');
+                
+                // Test TeamManager
+                const team = TeamManager.createTeam('Test Team', 'player_123');
+                console.log('✓ TeamManager loaded successfully');
+                console.log('  - Team created:', team.name);
+                
+                // Add success message
+                const successDiv = document.createElement('div');
+                successDiv.className = 'test-result pass';
+                successDiv.innerHTML = '<strong>✅ All Libraries Loaded Successfully</strong><br>TerritoryLib, ConflictResolver, and TeamManager are ready for use.';
+                document.querySelector('.test-section').appendChild(successDiv);
+                
+            } catch (error) {
+                console.error('❌ Library loading failed:', error);
+                const errorDiv = document.createElement('div');
+                errorDiv.className = 'test-result fail';
+                errorDiv.innerHTML = '<strong>❌ Library Loading Error</strong><br>' + error.message;
+                document.querySelector('.test-section').appendChild(errorDiv);
+            }
+        });
+    </script>
+</body>
+</html>

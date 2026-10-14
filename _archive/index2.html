@@ -1,0 +1,776 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Territory Conquest - Click Demo</title>
+    
+    <!-- Leaflet CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }
+        
+        #map {
+            flex: 1;
+            width: 100%;
+            cursor: crosshair;
+        }
+        
+        #map.disabled {
+            cursor: default;
+        }
+        
+        .controls {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            z-index: 1000;
+            background: white;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.2);
+            min-width: 280px;
+        }
+        
+        .status {
+            margin-bottom: 15px;
+            padding: 10px;
+            background: #f0f0f0;
+            border-radius: 4px;
+            font-size: 14px;
+        }
+        
+        .status.drawing {
+            background: #dbeafe;
+            color: #1e40af;
+        }
+        
+        button {
+            width: 100%;
+            padding: 12px;
+            margin: 5px 0;
+            border: none;
+            border-radius: 4px;
+            font-size: 16px;
+            cursor: pointer;
+            font-weight: 600;
+        }
+        
+        button.start {
+            background: #22c55e;
+            color: white;
+        }
+        
+        button.complete {
+            background: #3b82f6;
+            color: white;
+        }
+        
+        button.cancel {
+            background: #ef4444;
+            color: white;
+        }
+        
+        button:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+        }
+        
+        .stats {
+            margin-top: 15px;
+            font-size: 13px;
+            color: #666;
+        }
+        
+        .stats div {
+            margin: 5px 0;
+        }
+        
+        #userName {
+            width: 100%;
+            padding: 8px;
+            margin-bottom: 10px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            font-size: 14px;
+        }
+        
+        .error {
+            color: #ef4444;
+            font-size: 12px;
+            margin-top: 5px;
+        }
+        
+        .success {
+            color: #22c55e;
+            font-size: 12px;
+            margin-top: 5px;
+        }
+        
+        .leaderboard {
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            z-index: 1000;
+            background: white;
+            padding: 15px;
+            border-radius: 8px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.2);
+            max-width: 250px;
+        }
+        
+        .leaderboard h3 {
+            margin-bottom: 10px;
+            font-size: 16px;
+        }
+        
+        .leaderboard-item {
+            display: flex;
+            justify-content: space-between;
+            padding: 5px 0;
+            border-bottom: 1px solid #eee;
+            font-size: 13px;
+        }
+        
+        .instructions {
+            position: fixed;
+            top: 20px;
+            left: 20px;
+            z-index: 1000;
+            background: white;
+            padding: 15px;
+            border-radius: 8px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.2);
+            max-width: 300px;
+            font-size: 13px;
+        }
+        
+        .instructions h3 {
+            margin-bottom: 10px;
+            font-size: 16px;
+            color: #1e40af;
+        }
+        
+        .instructions ol {
+            margin-left: 20px;
+        }
+        
+        .instructions li {
+            margin: 5px 0;
+        }
+        
+        .marker-start {
+            background-color: #22c55e;
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            border: 2px solid white;
+            box-shadow: 0 0 4px rgba(0,0,0,0.3);
+        }
+        
+        .marker-point {
+            background-color: #3b82f6;
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            border: 2px solid white;
+            box-shadow: 0 0 4px rgba(0,0,0,0.3);
+        }
+        
+        #timeRemaining {
+            margin-top: 10px;
+            padding: 8px;
+            background: #fff3cd;
+            border-radius: 4px;
+            font-weight: 600;
+            color: #856404;
+            display: none;
+        }
+        
+        #timeRemaining.warning {
+            background: #f8d7da;
+            color: #721c24;
+        }
+        
+        #timeRemaining.expired {
+            background: #f8d7da;
+            color: #721c24;
+            display: block;
+        }
+        
+        .territory-type-badge {
+            display: inline-block;
+            padding: 2px 6px;
+            border-radius: 3px;
+            font-size: 11px;
+            font-weight: 600;
+            margin-right: 5px;
+        }
+        
+        .territory-type-badge.isolated {
+            background: #e0f2fe;
+            color: #0369a1;
+        }
+        
+        .territory-type-badge.expansion {
+            background: #dbeafe;
+            color: #1e40af;
+        }
+        
+        .territory-type-badge.resistance {
+            background: #fed7aa;
+            color: #92400e;
+        }
+        
+        .territory-type-badge.breakthrough {
+            background: #fecaca;
+            color: #991b1b;
+        }
+    </style>
+</head>
+<body>
+    <div id="map"></div>
+    
+    <div class="instructions">
+        <h3>📍 How to Play</h3>
+        <ol>
+            <li>Enter your name</li>
+            <li>Click "Start Drawing"</li>
+            <li>Click points on the map to draw your territory</li>
+            <li>Close the loop near your start point</li>
+            <li>Click "Complete Territory"</li>
+        </ol>
+        <p style="margin-top: 10px; color: #666;">
+            <strong>Tip:</strong> Make loops at least 1 km² (about 1km x 1km square)
+        </p>
+    </div>
+    
+    <div class="controls">
+        <input type="text" id="userName" placeholder="Enter your name" />
+        <div id="status" class="status">Ready to draw</div>
+        <button id="startBtn" class="start">Start Drawing</button>
+        <button id="completeBtn" class="complete" disabled>Complete Territory</button>
+        <button id="cancelBtn" class="cancel" disabled>Cancel</button>
+        <div class="stats">
+            <div>Points: <span id="pointCount">0</span></div>
+            <div>Area: <span id="area">0</span> km²</div>
+            <div>Loop Closure: <span id="closureDistance">-</span></div>
+            <div id="timeRemaining"></div>
+        </div>
+        <div id="message"></div>
+    </div>
+    
+    <div class="leaderboard">
+        <h3>🏆 Territory Holdings</h3>
+        <div id="leaderboardList">
+            <div style="color: #999; font-size: 12px; text-align: center; padding: 20px;">
+                No territories yet
+            </div>
+        </div>
+    </div>
+
+    <!-- Leaflet JS -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    
+    <!-- Turf.js for geospatial calculations -->
+    <script src="https://unpkg.com/@turf/turf@6.5.0/turf.min.js"></script>
+    
+    <!-- Firebase -->
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
+    
+    <!-- Firebase Config -->
+    <script src="firebase-config.js"></script>
+    
+    <!-- Territory Conquest Libraries -->
+    <script src="territory-lib.js"></script>
+    <script src="conflict-resolver.js"></script>
+    <script src="team-manager.js"></script>
+    
+    <script>
+        // Initialize Firebase
+        firebase.initializeApp(firebaseConfig);
+        const db = firebase.firestore();
+        const auth = firebase.auth();
+        
+        // Initialize map - centered on Nyack, NY
+        const map = L.map('map').setView([41.0926, -73.9182], 13);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '© OpenStreetMap contributors'
+        }).addTo(map);
+        
+        // State
+        let drawing = false;
+        let routePoints = [];
+        let currentPolyline = null;
+        let markers = [];
+        let userId = null;
+        let territories = new Map();
+        let allTerritories = []; // Keep reference for conflict detection
+        let drawingStartTime = null;
+        let timerInterval = null;
+        
+        // DOM elements
+        const startBtn = document.getElementById('startBtn');
+        const completeBtn = document.getElementById('completeBtn');
+        const cancelBtn = document.getElementById('cancelBtn');
+        const status = document.getElementById('status');
+        const pointCount = document.getElementById('pointCount');
+        const areaEl = document.getElementById('area');
+        const closureDistanceEl = document.getElementById('closureDistance');
+        const messageEl = document.getElementById('message');
+        const userNameInput = document.getElementById('userName');
+        const leaderboardList = document.getElementById('leaderboardList');
+        const mapEl = document.getElementById('map');
+        const timeRemainingEl = document.getElementById('timeRemaining');
+        
+        // Sign in anonymously
+        auth.signInAnonymously().then((userCredential) => {
+            userId = userCredential.user.uid;
+            console.log('Signed in with user ID:', userId);
+            loadTerritories();
+        }).catch((error) => {
+            showMessage('Authentication failed: ' + error.message, 'error');
+        });
+        
+        // Color generator for different users
+        function getUserColor(userId) {
+            const colors = [
+                '#ef4444', '#f59e0b', '#10b981', '#3b82f6', '#8b5cf6',
+                '#ec4899', '#14b8a6', '#f97316', '#6366f1', '#84cc16'
+            ];
+            let hash = 0;
+            for (let i = 0; i < userId.length; i++) {
+                hash = userId.charCodeAt(i) + ((hash << 5) - hash);
+            }
+            return colors[Math.abs(hash) % colors.length];
+        }
+        
+        // Start drawing
+        startBtn.addEventListener('click', () => {
+            const userName = userNameInput.value.trim();
+            if (!userName) {
+                showMessage('Please enter your name', 'error');
+                return;
+            }
+            
+            drawing = true;
+            routePoints = [];
+            drawingStartTime = Date.now();
+            
+            status.textContent = 'Click on map to draw your territory';
+            status.classList.add('drawing');
+            startBtn.disabled = true;
+            completeBtn.disabled = false;
+            cancelBtn.disabled = false;
+            userNameInput.disabled = true;
+            mapEl.style.cursor = 'crosshair';
+            
+            // Show and start timer
+            timeRemainingEl.style.display = 'block';
+            updateTimeRemaining();
+            timerInterval = setInterval(updateTimeRemaining, 1000);
+            
+            showMessage('Click points on the map to create your boundary', 'success');
+        });
+        
+        // Map click handler
+        map.on('click', (e) => {
+            if (!drawing) return;
+            
+            const point = [e.latlng.lat, e.latlng.lng];
+            routePoints.push(point);
+            
+            // Add marker
+            const markerClass = routePoints.length === 1 ? 'marker-start' : 'marker-point';
+            const marker = L.marker(e.latlng, {
+                icon: L.divIcon({
+                    className: markerClass,
+                    iconSize: [12, 12]
+                })
+            }).addTo(map);
+            markers.push(marker);
+            
+            pointCount.textContent = routePoints.length;
+            
+            // Draw line
+            if (routePoints.length > 1) {
+                if (currentPolyline) {
+                    map.removeLayer(currentPolyline);
+                }
+                currentPolyline = L.polyline(routePoints, {
+                    color: '#3b82f6',
+                    weight: 3,
+                    opacity: 0.7,
+                    dashArray: '5, 5'
+                }).addTo(map);
+                
+                // Calculate area if we have 3+ points
+                if (routePoints.length >= 3) {
+                    calculateArea();
+                }
+                
+                // Check closure distance
+                checkClosure();
+            }
+        });
+        
+        function calculateArea() {
+            try {
+                const areaKm2 = TerritoryLib.calculateArea(routePoints);
+                areaEl.textContent = areaKm2.toFixed(3);
+            } catch (error) {
+                areaEl.textContent = '0';
+            }
+        }
+        
+        function checkClosure() {
+            if (routePoints.length < 2) return;
+            
+            const closureData = TerritoryLib.checkClosure(
+                routePoints[0],
+                routePoints[routePoints.length - 1]
+            );
+            
+            closureDistanceEl.textContent = `${closureData.distance.toFixed(1)}m`;
+            
+            if (closureData.closed) {
+                closureDistanceEl.style.color = '#22c55e';
+                closureDistanceEl.textContent += ' ✓';
+            } else {
+                closureDistanceEl.style.color = '#ef4444';
+            }
+        }
+        
+        // Complete territory
+        completeBtn.addEventListener('click', () => {
+            validateAndSubmit();
+        });
+        
+        // Cancel
+        cancelBtn.addEventListener('click', () => {
+            cancelDrawing();
+        });
+        
+        function validateAndSubmit() {
+            const userName = userNameInput.value.trim();
+            
+            if (!userName) {
+                showMessage('Please enter your name', 'error');
+                return;
+            }
+
+            if (!userId) {
+                showMessage('Authentication failed - please reload page', 'error');
+                return;
+            }
+            
+            // Validate using TerritoryLib
+            const validation = TerritoryLib.validateTerritory(routePoints);
+            
+            if (!validation.valid) {
+                showMessage(validation.errors.join(' | '), 'error');
+                return;
+            }
+
+            // Check 8-hour time limit
+            const timeCheck = TerritoryLib.checkTimeLimit(drawingStartTime, 8);
+            if (timeCheck.exceeded) {
+                showMessage('Time limit exceeded - activity must complete within 8 hours', 'error');
+                return;
+            }
+
+            // Handle self-intersecting routes
+            const { selfIntersecting, outerBoundary } = TerritoryLib.handleSelfIntersection(routePoints);
+            const finalPoints = outerBoundary;
+            
+            if (selfIntersecting) {
+                showMessage('Route self-intersects - using outer boundary', 'error');
+            }
+
+            const area = validation.data.area;
+            
+            // Detect territory type
+            const territoryType = ConflictResolver.detectTerritoryType(finalPoints, allTerritories, userId);
+            console.log('Territory type detected:', territoryType.type);
+            
+            // Simplify polygon
+            const simplified = TerritoryLib.simplifyPolygon(finalPoints, 0.00009);
+            
+            // Create territory object
+            const newTerritory = {
+                id: `territory_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+                userId: userId,
+                userName: userName,
+                points: simplified,
+                polygon: TerritoryLib.serializePolygon(simplified),
+                area: area,
+                timestamp: Date.now(),
+                type: territoryType.type,
+                details: territoryType.details,
+                startTime: drawingStartTime,
+                createdAt: new Date().toISOString()
+            };
+            
+            console.log('Territory to submit:', {
+                userId: newTerritory.userId,
+                userName: newTerritory.userName,
+                area: newTerritory.area,
+                type: newTerritory.type,
+                timestamp: newTerritory.timestamp
+            });
+            
+            // Submit to Firebase
+            submitTerritory(userName, newTerritory);
+        }
+        
+        function submitTerritory(userName, newTerritory) {
+            status.textContent = 'Submitting territory...';
+            
+            try {
+                // Resolve conflicts
+                const { resolution, updatedTerritories } = ConflictResolver.resolveConflicts(
+                    newTerritory,
+                    allTerritories,
+                    userId
+                );
+
+                const rejected = resolution.actions.some(a => a.action === 'rejected');
+                if (rejected) {
+                    showMessage('Territory overlaps with existing claim - last timestamp wins', 'error');
+                    status.textContent = 'Ready to draw';
+                    return;
+                }
+
+                // Collect territories to delete (completely conquered)
+                const conqueredIds = resolution.actions
+                    .filter(a => a.action === 'conquer')
+                    .map(a => a.territoryId);
+
+                // Add new territory
+                db.collection('territories').add({
+                    userId: userId,
+                    userName: userName,
+                    polygon: newTerritory.polygon,
+                    area: newTerritory.area,
+                    timestamp: newTerritory.timestamp,
+                    type: newTerritory.type,
+                    details: newTerritory.details,
+                    startTime: newTerritory.startTime,
+                    createdAt: newTerritory.createdAt
+                }).then((docRef) => {
+                    console.log('Territory added with ID:', docRef.id);
+                    newTerritory.id = docRef.id;
+                    
+                    // Delete completely conquered territories
+                    let deletePromise = Promise.resolve();
+                    for (const conqueredId of conqueredIds) {
+                        deletePromise = deletePromise.then(() => 
+                            db.collection('territories').doc(conqueredId).delete()
+                        );
+                    }
+                    return deletePromise;
+                }).then(() => {
+                    // Log the conflict resolution
+                    if (resolution.actions.length > 0) {
+                        return db.collection('conflicts').add({
+                            ...resolution,
+                            territoryId: newTerritory.id
+                        });
+                    }
+                    return Promise.resolve();
+                }).then(() => {
+                    const typeLabel = newTerritory.type.charAt(0).toUpperCase() + newTerritory.type.slice(1);
+                    let message = `Success! [${typeLabel}] Claimed ${newTerritory.area.toFixed(2)} km²`;
+                    
+                    // Add conquest info if applicable
+                    const conquests = resolution.actions.filter(a => a.action === 'conquer');
+                    if (conquests.length > 0) {
+                        const areaGained = conquests.reduce((sum, c) => sum + c.areaLost, 0);
+                        message += ` + ${areaGained.toFixed(2)} km² conquered!`;
+                    }
+                    
+                    showMessage(message, 'success');
+                    status.classList.remove('drawing');
+                    status.textContent = 'Ready to draw';
+                    
+                    // Clean up
+                    cancelDrawing();
+                    
+                    // Reset UI after short delay
+                    setTimeout(() => {
+                        messageEl.textContent = '';
+                    }, 3000);
+                    
+                }).catch((error) => {
+                    console.error('Database error:', error);
+                    showMessage('Failed to submit: ' + error.message, 'error');
+                    status.textContent = 'Ready to draw';
+                });
+            } catch (error) {
+                console.error('Validation error:', error);
+                showMessage('Error: ' + error.message, 'error');
+                status.textContent = 'Ready to draw';
+            }
+        }
+        
+        function cancelDrawing() {
+            drawing = false;
+            routePoints = [];
+            clearInterval(timerInterval);
+            timeRemainingEl.style.display = 'none';
+            
+            // Remove markers
+            markers.forEach(marker => map.removeLayer(marker));
+            markers = [];
+            
+            // Remove current line
+            if (currentPolyline) {
+                map.removeLayer(currentPolyline);
+                currentPolyline = null;
+            }
+            
+            // Reset UI
+            startBtn.disabled = false;
+            completeBtn.disabled = true;
+            cancelBtn.disabled = true;
+            userNameInput.disabled = false;
+            mapEl.style.cursor = 'grab';
+            status.textContent = 'Ready to draw';
+            status.classList.remove('drawing');
+            pointCount.textContent = '0';
+            areaEl.textContent = '0';
+            closureDistanceEl.textContent = '-';
+            closureDistanceEl.style.color = '#666';
+        }
+        
+        function updateTimeRemaining() {
+            const timeCheck = TerritoryLib.checkTimeLimit(drawingStartTime, 8);
+            const remaining = timeCheck.remaining;
+            
+            if (timeCheck.exceeded) {
+                timeRemainingEl.textContent = '⏰ Time limit exceeded!';
+                timeRemainingEl.classList.add('expired');
+                completeBtn.click(); // Auto-submit
+                return;
+            }
+            
+            const formatted = TerritoryLib.formatTimeRemaining(remaining);
+            timeRemainingEl.textContent = `⏰ Time remaining: ${formatted}`;
+            
+            if (remaining < 0.5) {
+                timeRemainingEl.classList.add('warning');
+            } else {
+                timeRemainingEl.classList.remove('warning');
+            }
+        }
+        
+        function showMessage(message, type) {
+            messageEl.textContent = message;
+            messageEl.className = type;
+        }
+        
+        // Load and display all territories
+        function loadTerritories() {
+            db.collection('territories').onSnapshot((snapshot) => {
+                // Clear existing territories
+                territories.forEach(layer => map.removeLayer(layer));
+                territories.clear();
+                
+                // Keep all territories for conflict detection
+                allTerritories = [];
+                const userTotals = new Map();
+                
+                snapshot.forEach((doc) => {
+                    const data = doc.data();
+                    data.id = doc.id;
+                    
+                    // Skip territories with invalid polygon data
+                    if (!data.polygon) {
+                        console.warn('Skipping territory with invalid polygon:', doc.id);
+                        return;
+                    }
+                    
+                    // Deserialize polygon to points
+                    const points = TerritoryLib.deserializePolygon(data.polygon);
+                    if (!points || points.length === 0) {
+                        console.warn('Skipping territory with empty points:', doc.id);
+                        return;
+                    }
+                    
+                    allTerritories.push(data);
+                    
+                    const color = getUserColor(data.userId);
+                    
+                    try {
+                        // Draw territory
+                        const coords = points.map(p => [p[0], p[1]]);
+                        const polygon = L.polygon(coords, {
+                            color: color,
+                            fillColor: color,
+                            fillOpacity: 0.3,
+                            weight: 2
+                        }).addTo(map);
+                        
+                        const typeLabel = (data.type || 'isolated').charAt(0).toUpperCase() + (data.type || 'isolated').slice(1);
+                        const typeBadge = `<span class="territory-type-badge ${data.type || 'isolated'}">${typeLabel}</span>`;
+                        
+                        polygon.bindPopup(`
+                            ${typeBadge}
+                            <b>${data.userName}</b><br>
+                            Area: ${data.area.toFixed(2)} km²<br>
+                            Claimed: ${new Date(data.createdAt).toLocaleString()}
+                        `);
+                        
+                        territories.set(doc.id, polygon);
+                        
+                        // Update totals
+                        const current = userTotals.get(data.userName) || 0;
+                        userTotals.set(data.userName, current + data.area);
+                    } catch (error) {
+                        console.error('Error rendering territory:', doc.id, error);
+                    }
+                });
+                
+                // Update leaderboard
+                updateLeaderboard(userTotals);
+            });
+        }
+        
+        function updateLeaderboard(userTotals) {
+            if (userTotals.size === 0) {
+                leaderboardList.innerHTML = `
+                    <div style="color: #999; font-size: 12px; text-align: center; padding: 20px;">
+                        No territories yet
+                    </div>
+                `;
+                return;
+            }
+            
+            const sorted = Array.from(userTotals.entries())
+                .sort((a, b) => b[1] - a[1])
+                .slice(0, 10);
+            
+            leaderboardList.innerHTML = sorted.map(([name, area], index) => `
+                <div class="leaderboard-item">
+                    <span>${index + 1}. ${name}</span>
+                    <span><strong>${area.toFixed(2)}</strong> km²</span>
+                </div>
+            `).join('');
+        }
+    </script>
+</body>
+</html>
