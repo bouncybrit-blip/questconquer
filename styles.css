@@ -1209,3 +1209,208 @@ body.audit-page {
 .ranks-drop {
     grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
 }
+
+/* --- Admin: quest list and quest builder --- */
+
+.admin-list-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 8px;
+}
+
+.admin-list-head h3 {
+    margin: 0;
+}
+
+.admin-quest-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+    gap: 12px;
+}
+
+.admin-quest-grid .quest-card {
+    background: white;
+    margin: 0;
+}
+
+.admin-columns.builder {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+}
+
+.builder-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.builder-head label.field {
+    min-width: 220px;
+}
+
+#builderForm fieldset {
+    border: 1px solid #e5e7eb;
+    border-radius: 6px;
+    padding: 10px 12px 4px;
+    margin: 10px 0;
+}
+
+#builderForm legend {
+    font-size: 13px;
+    font-weight: 700;
+    padding: 0 4px;
+}
+
+#builderForm [hidden] {
+    display: none !important;
+}
+
+.segmented {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 10px;
+}
+
+.segmented label {
+    flex: 1;
+    text-align: center;
+    padding: 6px;
+    border: 1px solid #ddd;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 13px;
+}
+
+.segmented input {
+    display: none;
+}
+
+.segmented label:has(input:checked) {
+    background: #1e40af;
+    border-color: #1e40af;
+    color: white;
+}
+
+.inline-fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: flex-end;
+}
+
+.inline-fields label.field {
+    flex: 1 1 140px;
+}
+
+.inline-fields .unit {
+    font-size: 13px;
+    color: #666;
+    padding-bottom: 18px;
+}
+
+.checks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 14px;
+}
+
+.map-tools {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-bottom: 6px;
+}
+
+.map-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    margin: 4px 0;
+}
+
+.map-item input[type="text"] {
+    margin: 0;
+    flex: 1;
+    padding: 4px 6px;
+}
+
+.map-item input[type="number"] {
+    width: 64px;
+    margin: 0;
+    padding: 4px;
+}
+
+button.link {
+    width: auto;
+    margin: 0;
+    padding: 0;
+    background: none;
+    color: #b91c1c;
+    font-size: 12px;
+    font-weight: 400;
+    text-decoration: underline;
+}
+
+.quest-marker.inline {
+    display: inline-block;
+    width: 22px;
+    height: 22px;
+    flex-shrink: 0;
+}
+
+.quest-marker.other {
+    background: #9ca3af;
+}
+
+.quick-dates {
+    margin-bottom: 8px;
+}
+
+.builder-side {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    position: sticky;
+    top: 12px;
+}
+
+.builder-side .admin-map {
+    height: 380px;
+}
+
+.map-mode {
+    font-size: 12px;
+    color: #666;
+    margin-bottom: 4px;
+}
+
+.map-mode.active {
+    color: #1e40af;
+    font-weight: 700;
+}
+
+#bProblems ul {
+    margin: 4px 0 8px 18px;
+}
+
+ol.dry-run {
+    margin: 6px 0 0 18px;
+    font-size: 13px;
+}
+
+ol.dry-run li span {
+    float: right;
+}
+
+@media (max-width: 900px) {
+    .admin-columns.builder {
+        grid-template-columns: 1fr;
+    }
+
+    .builder-side {
+        position: static;
+    }
+}

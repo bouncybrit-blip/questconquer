@@ -1,7 +1,7 @@
 /**
  * Territory Conquest audit log: the Audit log tab of admin.html.
  * Shows the events log by player: who did what, and why an activity failed to
- * save a territory. Uses db, $ and escapeHtml from admin.js, which checks the
+ * save a territory. Uses db, $, escapeHtml, players and teams from admin.js, which checks the
  * player is an organiser before calling startAudit(). Firestore rules only let
  * admins read events.
  */
@@ -9,8 +9,7 @@
 const PAGE_SIZE = 500;
 
 let events = [];          // newest first
-let players = {};         // userId -> { name, teamId }
-let teams = {};           // teamId -> { name }
+// players and teams (names) are kept up to date by admin.js
 let lastDoc = null;
 let selectedId = null;
 let detailMap = null;

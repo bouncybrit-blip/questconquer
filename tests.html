@@ -953,6 +953,30 @@
             assert(caps.map(c => c.questId).join() === 'new,old' && caps.every(c => c.holderKey === 'team:red'), JSON.stringify(caps));
         });
 
+        test('Quest P: wording for cards and the builder (goal, units, progress, rule chips)', () => {
+            const course = qdef({ metric: 'markers', participants: 'players', goal: { kind: 'race', target: 'all', clock: 'personal' }, rules: { markerOrder: 'sequential', modes: ['gps', 'click'] },
+                map: { markers: [{ lat: 0, lng: 0 }, { lat: 0, lng: 0.01 }] }, rewards: { places: [100, 60], completion: 20 }, entry: { required: true, fee: { amount: 5, currency: 'USD' } } });
+            assert(QuestRules.describeGoal(course) === 'Players: race to all 2 markers, timed from your first activity', QuestRules.describeGoal(course));
+            const chips = QuestRules.ruleChips(course).join(' | ');
+            assert(chips === 'Counts: live GPS, test mode | Markers in order | Entry 5 USD (free while testing) | 🏅 100 / 60 pts | +20 pts for completing', chips);
+            assert(QuestRules.ruleChips(course, { paymentsEnabled: true }).includes('Entry 5 USD'), 'fee note with payments on');
+            assert(QuestRules.progressText(course, 1, 2) === '1 of 2 markers', QuestRules.progressText(course, 1, 2));
+            const team = qdef({ metric: 'distance', participants: 'teams', goal: { kind: 'target', target: 15 } });
+            assert(QuestRules.describeGoal(team) === 'Teams: reach 15.00 km' && QuestRules.formatValue(team, 4.2) === '4.20 km', QuestRules.describeGoal(team));
+            const hold = qdef({ metric: 'flagHold', map: { flags: [{ lat: 0, lng: 0 }] } });
+            assert(QuestRules.formatValue(hold, 65) === '1h 5m' && QuestRules.ruleChips(hold).every(c => !c.startsWith('Counts')), 'flag quests have no activity rules');
+        });
+
+        test('Quest Q: builder validation explains what is missing', () => {
+            const problems = QuestRules.validate({ metric: 'markers', goal: { kind: 'race', target: 'all' }, startsAt: T0, endsAt: T0 - 1 });
+            assert(problems.includes('Give the quest a title') && problems.includes('The end must be after the start') && problems.includes('Place at least one marker on the map'), problems.join('; '));
+            assert(!problems.includes('Set a target greater than zero'), 'target complaint for an all-markers race');
+            assert(QuestRules.validate(qdef({ title: 'x', metric: 'flagCaptures', goal: { kind: 'race', target: 3 } })).includes('Place at least one flag on the map'), 'flags');
+            assert(QuestRules.validate(qdef({ title: 'x', metric: 'distance', goal: { kind: 'target' } })).includes('Set a target greater than zero'), 'target');
+            assert(QuestRules.validate(qdef({ title: 'x', metric: 'distance', rules: { modes: [] } })).includes('Choose at least one kind of activity that counts'), 'modes');
+            assert(QuestRules.validate(qdef({ title: 'Fine', metric: 'distance' })).length === 0, 'valid quest flagged');
+        });
+
         // --- Server claim engine (runs in Cloud Functions; tested here without a database) ---
 
         const T_START = Date.now() - 3 * HOUR;

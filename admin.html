@@ -22,35 +22,146 @@
     <main id="admin" hidden>
         <nav class="tabs admin-tabs">
             <button data-section="quests" class="active">Quests</button>
+            <button data-section="builder">Quest builder</button>
             <button data-section="settings">Settings</button>
             <button data-section="audit">Audit log</button>
         </nav>
 
         <section id="section-quests" class="admin-section active">
-            <div class="admin-columns">
-                <div>
-                    <h3>All quests</h3>
-                    <div id="adminQuestList"><div class="empty">No quests yet</div></div>
-                </div>
-                <div class="admin-card">
-                    <h3>Publish a quest</h3>
-                    <form id="questForm">
-                        <select id="questType"></select>
-                        <input type="text" id="questTitle" placeholder="Title" maxlength="80" required />
-                        <textarea id="questDescription" placeholder="Description (optional)" maxlength="500"></textarea>
-                        <label class="field">Starts <input type="datetime-local" id="questStart" required /></label>
-                        <label class="field">Ends <input type="datetime-local" id="questEnd" required /></label>
-                        <label class="check"><input type="checkbox" id="questTestMode" checked /> Count Click (test) mode activities</label>
-                        <div id="flagControls" hidden>
-                            <div class="quest-meta">Click the map to place flags; click a flag to remove it.</div>
-                            <div class="quest-meta" id="flagCount">0 flags placed</div>
-                            <button type="button" id="clearFlagsBtn" class="small secondary">Clear flags</button>
+            <div class="admin-list-head">
+                <h3>All quests</h3>
+                <button id="newQuestBtn" class="small finish">+ New quest</button>
+            </div>
+            <div id="adminQuestList" class="admin-quest-grid"><div class="empty">No quests yet</div></div>
+        </section>
+
+        <section id="section-builder" class="admin-section">
+            <div class="admin-columns builder">
+                <form id="builderForm" class="admin-card" novalidate>
+                    <div class="builder-head">
+                        <h3 id="builderTitle">New quest</h3>
+                        <label class="field">Start from a template <select id="bTemplate"></select></label>
+                    </div>
+
+                    <fieldset>
+                        <legend>Basics</legend>
+                        <input type="text" id="bTitle" placeholder="Title" maxlength="80" />
+                        <textarea id="bDescription" placeholder="Description players will see (optional)" maxlength="500"></textarea>
+                    </fieldset>
+
+                    <fieldset>
+                        <legend>What's measured</legend>
+                        <select id="bMetric"></select>
+                        <p class="quest-meta" id="bMetricHelp"></p>
+                        <div class="segmented" id="bParticipants">
+                            <label><input type="radio" name="bParticipants" value="players" checked> Players</label>
+                            <label><input type="radio" name="bParticipants" value="teams"> Teams</label>
                         </div>
+                    </fieldset>
+
+                    <fieldset>
+                        <legend>Goal</legend>
+                        <select id="bGoal"></select>
+                        <p class="quest-meta" id="bGoalHelp"></p>
+                        <div id="bTargetRow" class="inline-fields">
+                            <label class="field">Target <input type="number" id="bTarget" min="0" step="any" /></label>
+                            <span class="unit" id="bTargetUnit"></span>
+                            <label class="check" id="bAllMarkersRow"><input type="checkbox" id="bAllMarkers" /> All markers</label>
+                        </div>
+                        <label class="field" id="bClockRow">Time it from
+                            <select id="bClock">
+                                <option value="quest">the quest start</option>
+                                <option value="personal">each participant's first activity (time trial)</option>
+                            </select>
+                        </label>
+                    </fieldset>
+
+                    <fieldset id="bRulesSet">
+                        <legend>Rules for this quest</legend>
+                        <div class="checks" id="bModes">
+                            <label class="check"><input type="checkbox" value="gps" checked> Live GPS</label>
+                            <label class="check"><input type="checkbox" value="gpx" checked> GPX uploads</label>
+                            <label class="check"><input type="checkbox" value="click"> Test mode (click)</label>
+                        </div>
+                        <div class="inline-fields">
+                            <label class="field">Max speed (mph) <input type="number" id="bMaxSpeed" min="1" step="0.5" placeholder="game limit" /></label>
+                            <label class="field">Min activity (km) <input type="number" id="bMinKm" min="0" step="0.1" placeholder="none" /></label>
+                        </div>
+                        <label class="field" id="bOrderRow">Markers count
+                            <select id="bMarkerOrder">
+                                <option value="any">in any order</option>
+                                <option value="sequential">only in order (a course)</option>
+                            </select>
+                        </label>
+                    </fieldset>
+
+                    <fieldset id="bMapSet">
+                        <legend>On the map</legend>
+                        <div class="map-tools" id="bMapTools"></div>
+                        <div id="bMapList"></div>
+                    </fieldset>
+
+                    <fieldset>
+                        <legend>Points</legend>
+                        <div class="inline-fields">
+                            <label class="field" id="bPlacesRow">Place points (1st, 2nd, 3rd…) <input type="text" id="bPlaces" placeholder="100, 60, 30" /></label>
+                            <label class="field" id="bCompletionRow">Points for completing <input type="number" id="bCompletion" min="0" step="1" placeholder="0" /></label>
+                        </div>
+                        <label class="field" id="bSplitRow">Share a team's points among members
+                            <select id="bSplit">
+                                <option value="contribution">by contribution</option>
+                                <option value="equal">equally</option>
+                            </select>
+                        </label>
+                    </fieldset>
+
+                    <fieldset>
+                        <legend>Entry</legend>
+                        <label class="check"><input type="checkbox" id="bEntryRequired" /> Players must enter the quest (only entrants count, from when they enter)</label>
+                        <div class="inline-fields" id="bFeeRow">
+                            <label class="field">Entry fee <input type="number" id="bFee" min="0" step="0.5" placeholder="0" /></label>
+                            <label class="field">Currency <input type="text" id="bCurrency" value="USD" maxlength="3" /></label>
+                        </div>
+                        <p class="quest-meta" id="bFeeNote">Payments are off during testing, so entry is free.</p>
+                    </fieldset>
+
+                    <fieldset>
+                        <legend>When</legend>
+                        <div class="inline-fields">
+                            <label class="field">Starts <input type="datetime-local" id="bStart" /></label>
+                            <label class="field">Ends <input type="datetime-local" id="bEnd" /></label>
+                        </div>
+                        <div class="quick-dates">
+                            <button type="button" class="small secondary" data-length="45">45 min</button>
+                            <button type="button" class="small secondary" data-length="1440">1 day</button>
+                            <button type="button" class="small secondary" data-length="4320">3 days</button>
+                            <button type="button" class="small secondary" data-length="10080">1 week</button>
+                            <button type="button" class="small secondary" data-length="43200">30 days</button>
+                        </div>
+                    </fieldset>
+
+                    <div id="bProblems" class="message error"></div>
+                    <button type="submit" id="bPublish" class="finish">Publish quest</button>
+                    <button type="button" id="bReset" class="small secondary">Start over</button>
+                    <div id="bMessage" class="message"></div>
+                </form>
+
+                <div class="builder-side">
+                    <div class="admin-card">
+                        <div class="map-mode" id="bMapMode">The map shows current territories and live quests.</div>
                         <div id="adminMap" class="admin-map"></div>
-                        <div class="quest-meta">The map shows current territories and live flags.</div>
-                        <button type="submit" class="finish">Publish quest</button>
-                        <div id="questFormMessage" class="message"></div>
-                    </form>
+                    </div>
+                    <div class="admin-card">
+                        <h3>Preview</h3>
+                        <p class="quest-meta">How the quest card will look to players.</p>
+                        <div id="bPreview"></div>
+                    </div>
+                    <div class="admin-card">
+                        <h3>Dry run</h3>
+                        <p class="quest-meta">How this quest would stand on the game's current data. Quests that haven't started are run as if they had just finished.</p>
+                        <button type="button" id="bDryRun" class="small secondary">Run it on current data</button>
+                        <div id="bDryRunResult"></div>
+                    </div>
                 </div>
             </div>
         </section>
@@ -123,6 +234,7 @@
     <script src="quests.js"></script>
     <script src="quest-engine.js"></script>
     <script src="admin.js"></script>
+    <script src="quest-builder.js"></script>
     <script src="audit.js"></script>
 </body>
 </html>

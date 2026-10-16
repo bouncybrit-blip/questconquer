@@ -1511,52 +1511,12 @@ function questRecords() {
     return { activities, ledger, questEvents, entries, territories: allTerritories };
 }
 
-// A value in the quest's unit, e.g. "4.20 km", "3 captures", "1h 05m"
-function formatQuestValue(quest, value) {
-    const metric = QUEST_METRICS[quest.metric];
-    if (quest.metric === 'flagHold') return QuestEngine.formatDuration(value * 60000);
-    if (['flagCaptures', 'markers', 'activities'].includes(quest.metric)) return `${Math.round(value)} ${metric.unit}`;
-    return `${value.toFixed(2)} ${metric.unit}`;
-}
-
-// "2 of 4 markers", "13.40 of 20.00 km"
-function progressText(quest, value, target) {
-    const whole = ['flagCaptures', 'markers', 'activities'].includes(quest.metric);
-    const unit = quest.metric === 'flagHold' ? '' : ` ${QUEST_METRICS[quest.metric].unit}`;
-    if (quest.metric === 'flagHold') return `${formatQuestValue(quest, value)} of ${formatQuestValue(quest, target)}`;
-    return whole ? `${Math.round(value)} of ${Math.round(target)}${unit}` : `${value.toFixed(2)} of ${target.toFixed(2)}${unit}`;
-}
-
-function describeGoal(quest) {
-    const metric = QUEST_METRICS[quest.metric];
-    const target = QuestRules.target(quest);
-    const targetText = quest.metric === 'markers' && quest.goal.target === 'all' ? `all ${target} markers` : formatQuestValue(quest, target || 0);
-    const who = quest.participants === 'teams' ? 'Teams' : 'Players';
-    const clock = quest.goal.clock === 'personal' ? ', timed from your first activity' : '';
-    if (quest.goal.kind === 'target') return `${who}: reach ${targetText}${clock}`;
-    if (quest.goal.kind === 'race') return `${who}: race to ${targetText}${clock}`;
-    return `${who}: most ${metric.label.toLowerCase()} wins`;
-}
+// Quest wording comes from the engine, so the admin quest builder's preview matches these cards
+const formatQuestValue = (quest, value) => QuestRules.formatValue(quest, value);
 
 function questChips(quest) {
-    const chips = [];
-    const r = quest.rules;
-    // Only mention which activities count when it differs from the usual (live GPS and GPX uploads)
-    const modeNames = { gps: 'live GPS', gpx: 'GPX uploads', click: 'test mode' };
-    const usual = r.modes.length === 2 && r.modes.includes('gps') && r.modes.includes('gpx');
-    if (!usual) chips.push(`Counts: ${r.modes.map(m => modeNames[m] || m).join(', ')}`);
-    if (r.maxSpeedMph != null) chips.push(`Max ${r.maxSpeedMph} mph`);
-    if (r.minActivityKm != null) chips.push(`Activities of ${r.minActivityKm} km+`);
-    if (quest.metric === 'markers') chips.push(r.markerOrder === 'sequential' ? 'Markers in order' : 'Markers in any order');
-    if (quest.map.area) chips.push('Inside the quest area');
-    if (quest.entry.required) {
-        const fee = quest.entry.fee && quest.entry.fee.amount > 0 ? quest.entry.fee : null;
-        chips.push(fee ? (paymentsEnabled ? `Entry ${fee.amount} ${fee.currency}` : `Entry ${fee.amount} ${fee.currency} (free while testing)`) : 'Entry required');
-    }
-    const places = quest.rewards.places.filter(Boolean);
-    if (places.length && quest.goal.kind !== 'target') chips.push(`🏅 ${places.join(' / ')} pts`);
-    if (quest.rewards.completion) chips.push(`+${quest.rewards.completion} pts for completing`);
-    return chips.map(c => `<span class="chip-rule">${escapeHtml(c)}</span>`).join('');
+    return QuestRules.ruleChips(quest, { paymentsEnabled })
+        .map(chip => `<span class="chip-rule">${escapeHtml(chip)}</span>`).join('');
 }
 
 function questCard(raw, status, now) {
@@ -1587,7 +1547,7 @@ function questCard(raw, status, now) {
         const pct = Math.round(Math.min(1, mine.value / target) * 100);
         you = `
             <div class="progress"><div style="width: ${pct}%"></div></div>
-            <div class="quest-you">${mine.completed ? `✓ Completed${mine.timeMs != null ? ` in ${QuestEngine.formatDuration(mine.timeMs)}` : ''}` : `You: ${progressText(quest, mine.value, target)}`}</div>`;
+            <div class="quest-you">${mine.completed ? `✓ Completed${mine.timeMs != null ? ` in ${QuestEngine.formatDuration(mine.timeMs)}` : ''}` : `You: ${QuestRules.progressText(quest, mine.value, target)}`}</div>`;
     } else if (mine && mine.rank > 5) {
         you = `<div class="quest-you">You: #${mine.rank} · ${formatQuestValue(quest, mine.value)}</div>`;
     }
@@ -1626,7 +1586,7 @@ function questCard(raw, status, now) {
             <div class="quest-meta">${timing} · ${escapeHtml(metric.label)}</div>
             <h4>${escapeHtml(quest.title)}</h4>
             ${quest.description ? `<p>${escapeHtml(quest.description)}</p>` : ''}
-            <div class="quest-goal">${escapeHtml(describeGoal(quest))}</div>
+            <div class="quest-goal">${escapeHtml(QuestRules.describeGoal(quest))}</div>
             <div class="quest-chips">${questChips(quest)}</div>
             ${flags}${markers}
             ${you}

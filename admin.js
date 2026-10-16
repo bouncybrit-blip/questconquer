@@ -22,7 +22,8 @@ const DEFAULT_MIN_PERIMETER_KM = RULES.MIN_PERIMETER_KM;
 let adminUser = null;
 let quests = [];
 let territories = [];       // [{ id, userId, teamId, feature }]
-let draftFlags = [];        // [{ lat, lng }] for the quest being published
+let players = {};           // userId -> { name, teamId } (names for the dry run)
+let teams = {};             // teamId -> { name }
 let auditStarted = false;
 
 function escapeHtml(text) {
@@ -87,13 +88,21 @@ auth.onAuthStateChanged(async (user) => {
 });
 
 function startAdmin() {
-    map.invalidateSize();
     db.collection('quests').onSnapshot((snapshot) => {
         quests = [];
         snapshot.forEach(doc => quests.push({ id: doc.id, ...doc.data() }));
         renderQuestList();
-        renderMap();
+        builderDataChanged();
     }, error => console.error('Failed to load quests:', error));
+
+    db.collection('players').onSnapshot((snapshot) => {
+        players = {};
+        snapshot.forEach(doc => { players[doc.id] = doc.data(); });
+    }, error => console.error('Failed to load players:', error));
+    db.collection('teams').onSnapshot((snapshot) => {
+        teams = {};
+        snapshot.forEach(doc => { teams[doc.id] = doc.data(); });
+    }, error => console.error('Failed to load teams:', error));
 
     db.collection('territories').onSnapshot((snapshot) => {
         territories = [];
@@ -107,7 +116,7 @@ function startAdmin() {
             }
             if (feature) territories.push({ id: doc.id, userId: data.userId, teamId: data.teamId || null, feature });
         });
-        renderMap();
+        builderDataChanged();
     }, error => console.error('Failed to load territories:', error));
 
     db.collection('settings').doc('game').onSnapshot((doc) => {
@@ -131,7 +140,7 @@ function showSection(name) {
     document.querySelectorAll('.admin-tabs button').forEach(b => b.classList.toggle('active', b.dataset.section === name));
     document.querySelectorAll('.admin-section').forEach(s => s.classList.toggle('active', s.id === `section-${name}`));
     history.replaceState(null, '', `#${name}`);
-    if (name === 'quests') map.invalidateSize();
+    if (name === 'builder') builderShown();
     if (name === 'audit' && !auditStarted) {
         auditStarted = true;
         startAudit();
@@ -144,36 +153,50 @@ function renderQuestList() {
     const now = Date.now();
     const order = { active: 0, upcoming: 1, ended: 2 };
     const rows = quests
-        .map(quest => ({ quest, status: QuestEngine.status(quest, now) }))
+        .map(quest => ({ quest, status: QuestRules.status(quest, now) }))
         .sort((a, b) => order[a.status] - order[b.status] ||
             (a.status === 'ended' ? b.quest.endsAt - a.quest.endsAt : a.quest.endsAt - b.quest.endsAt));
 
-    $('adminQuestList').innerHTML = rows.length === 0 ? '<div class="empty">No quests yet</div>' : rows.map(({ quest, status }) => {
-        const metric = QUEST_METRICS[QuestRules.normalize(quest).metric];
-        const type = QUEST_TYPES[quest.type] || { label: metric ? metric.label : quest.type };
-        const timing = status === 'active' ? `Live · ${QuestEngine.formatDuration(quest.endsAt - now)} left`
-            : status === 'upcoming' ? `Starts in ${QuestEngine.formatDuration(quest.startsAt - now)}`
-            : `Ended ${new Date(quest.endsAt).toLocaleString()}`;
+    $('adminQuestList').innerHTML = rows.length === 0 ? '<div class="empty">No quests yet. Create one with + New quest.</div>' : rows.map(({ quest: raw, status }) => {
+        const quest = QuestRules.normalize(raw);
+        const metric = QUEST_METRICS[quest.metric];
+        const timing = status === 'active' ? `Live · ${QuestRules.formatDuration(quest.endsAt - now)} left`
+            : status === 'upcoming' ? `Starts in ${QuestRules.formatDuration(quest.startsAt - now)}`
+            : `Ended ${new Date(quest.endsAt).toLocaleString()}${raw.finalized ? ' · final' : ''}`;
+        const leader = (raw.final || raw.live || {}).standings || [];
         return `
             <div class="quest-card ${status}">
-                <div class="quest-meta">${timing} · ${escapeHtml(type.label)}</div>
+                <div class="quest-meta">${timing} · ${escapeHtml(metric ? metric.label : quest.metric)}</div>
                 <h4>${escapeHtml(quest.title)}</h4>
-                ${quest.description ? `<p>${escapeHtml(quest.description)}</p>` : ''}
+                <div class="quest-goal">${escapeHtml(metric ? QuestRules.describeGoal(quest) : '')}</div>
+                <div class="quest-chips">${metric ? QuestRules.ruleChips(quest).map(c => `<span class="chip-rule">${escapeHtml(c)}</span>`).join('') : ''}</div>
                 <div class="quest-meta">
                     ${escapeHtml(new Date(quest.startsAt).toLocaleString())} → ${escapeHtml(new Date(quest.endsAt).toLocaleString())}
-                    ${quest.flags && quest.flags.length ? ` · ${quest.flags.length} flag${quest.flags.length === 1 ? '' : 's'}` : ''}
-                    · test mode ${quest.includeTestMode ? 'counts' : 'excluded'}
+                    · ${leader.length} taking part
                 </div>
-                ${status !== 'ended' ? `<button class="small secondary" data-end="${quest.id}">End now</button>` : ''}
-                <button class="small cancel" data-delete="${quest.id}">Delete</button>
+                ${!raw.finalized ? `<button class="small finish" data-edit="${raw.id}">Edit</button>` : ''}
+                <button class="small secondary" data-duplicate="${raw.id}">Duplicate</button>
+                ${status !== 'ended' ? `<button class="small secondary" data-end="${raw.id}">End now</button>` : ''}
+                <button class="small cancel" data-delete="${raw.id}">Delete</button>
             </div>`;
     }).join('');
 }
 
+$('newQuestBtn').addEventListener('click', () => {
+    builderNew();
+    showSection('builder');
+});
+
 $('adminQuestList').addEventListener('click', async (e) => {
-    const target = e.target.closest('[data-end], [data-delete]');
+    const target = e.target.closest('[data-edit], [data-duplicate], [data-end], [data-delete]');
     if (!target) return;
-    const quest = quests.find(q => q.id === (target.dataset.end || target.dataset.delete));
+    const id = target.dataset.edit || target.dataset.duplicate || target.dataset.end || target.dataset.delete;
+    const quest = quests.find(q => q.id === id);
+    if (target.dataset.edit || target.dataset.duplicate) {
+        builderLoad(quest, { asCopy: Boolean(target.dataset.duplicate) });
+        showSection('builder');
+        return;
+    }
     try {
         if (target.dataset.end && confirm(`End "${quest.title}" now? Its standings become final.`)) {
             await db.collection('quests').doc(quest.id).update({ endsAt: Date.now() });
@@ -191,137 +214,6 @@ $('adminQuestList').addEventListener('click', async (e) => {
 setInterval(() => {
     if (adminUser) renderQuestList();
 }, 30000);
-
-// --- Quests: publish (with a map for placing flags) ---
-
-const map = L.map('adminMap').setView([41.0926, -73.9182], 13);
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap contributors' }).addTo(map);
-const territoryLayer = L.layerGroup().addTo(map);
-const liveFlagLayer = L.layerGroup().addTo(map);
-const draftFlagLayer = L.layerGroup().addTo(map);
-const flagIcon = (draft) => L.divIcon({ className: `flag-marker${draft ? ' draft' : ''}`, html: '🚩', iconSize: [28, 28], iconAnchor: [8, 26] });
-
-function renderMap() {
-    territoryLayer.clearLayers();
-    for (const t of territories) {
-        const colour = colourFor(t.teamId || t.userId);
-        L.geoJSON(t.feature, { interactive: false, style: { color: colour, fillColor: colour, fillOpacity: 0.2, weight: 1 } }).addTo(territoryLayer);
-    }
-    liveFlagLayer.clearLayers();
-    for (const quest of quests) {
-        const q = QuestRules.normalize(quest);
-        if (QuestRules.status(q) !== 'ended') {
-            (q.map.flags || []).forEach(flag => L.marker([flag.lat, flag.lng], { icon: flagIcon(false), interactive: false }).addTo(liveFlagLayer));
-        }
-    }
-}
-
-const questType = $('questType');
-const questTitle = $('questTitle');
-const questStart = $('questStart');
-const questEnd = $('questEnd');
-const questFormMessage = $('questFormMessage');
-
-questType.innerHTML = Object.entries(QUEST_TYPES)
-    .map(([value, type]) => `<option value="${value}">${escapeHtml(type.label)}</option>`)
-    .join('');
-
-function isFlagQuest() {
-    return QUEST_TYPES[questType.value].metric === 'flag';
-}
-
-// datetime-local wants local time "YYYY-MM-DDTHH:MM"
-function toLocalInput(ms) {
-    const d = new Date(ms - new Date(ms).getTimezoneOffset() * 60000);
-    return d.toISOString().slice(0, 16);
-}
-
-function resetQuestForm() {
-    const start = Math.ceil(Date.now() / 900000) * 900000; // next quarter hour
-    questStart.value = toLocalInput(start);
-    questEnd.value = toLocalInput(start + 7 * DAY);
-    questTitle.value = '';
-    $('questDescription').value = '';
-    draftFlags = [];
-    renderDraftFlags();
-    onQuestTypeChange();
-}
-
-function onQuestTypeChange() {
-    $('flagControls').hidden = !isFlagQuest();
-    $('adminMap').classList.toggle('placing-flags', isFlagQuest());
-    if (!questTitle.value || questTitle.dataset.auto === 'true') {
-        questTitle.value = QUEST_TYPES[questType.value].label;
-        questTitle.dataset.auto = 'true';
-    }
-}
-
-questType.addEventListener('change', onQuestTypeChange);
-questTitle.addEventListener('input', () => questTitle.dataset.auto = 'false');
-
-map.on('click', (e) => {
-    if (!isFlagQuest()) return;
-    draftFlags.push({ lat: e.latlng.lat, lng: e.latlng.lng });
-    renderDraftFlags();
-});
-
-$('clearFlagsBtn').addEventListener('click', () => {
-    draftFlags = [];
-    renderDraftFlags();
-});
-
-function renderDraftFlags() {
-    draftFlagLayer.clearLayers();
-    draftFlags.forEach((flag, index) => {
-        L.marker([flag.lat, flag.lng], { icon: flagIcon(true) })
-            .on('click', () => {
-                draftFlags.splice(index, 1);
-                renderDraftFlags();
-            })
-            .addTo(draftFlagLayer);
-    });
-    $('flagCount').textContent = `${draftFlags.length} flag${draftFlags.length === 1 ? '' : 's'} placed`;
-}
-
-$('questForm').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const type = questType.value;
-    const title = questTitle.value.trim();
-    const startsAt = new Date(questStart.value).getTime();
-    const endsAt = new Date(questEnd.value).getTime();
-
-    if (!title) return showFormMessage(questFormMessage, 'Give the quest a title', 'error');
-    if (!(endsAt > startsAt)) return showFormMessage(questFormMessage, 'The end must be after the start', 'error');
-    if (endsAt <= Date.now()) return showFormMessage(questFormMessage, 'The end must be in the future', 'error');
-    if (isFlagQuest() && draftFlags.length === 0) return showFormMessage(questFormMessage, 'Place at least one flag on the map', 'error');
-
-    try {
-        const ref = await db.collection('quests').add({
-            type,
-            title,
-            description: $('questDescription').value.trim(),
-            startsAt,
-            endsAt,
-            includeTestMode: $('questTestMode').checked,
-            // Whoever holds each flag now holds it when the quest starts (unless it changes hands before then)
-            flags: isFlagQuest()
-                ? draftFlags.map((flag) => {
-                    const holder = QuestEngine.flagHolder(flag, territories);
-                    return { ...flag, initialHolder: holder ? holder.key : null };
-                })
-                : [],
-            createdBy: adminUser.uid,
-            createdAt: Date.now()
-        });
-        logAdminEvent('quest_publish', { questId: ref.id, questType: type, title, startsAt, endsAt, flags: draftFlags.length });
-        resetQuestForm();
-        showFormMessage(questFormMessage, `Published "${title}". Players will see it on their Quests tab.`, 'success');
-    } catch (error) {
-        showFormMessage(questFormMessage, 'Publish failed: ' + error.message, 'error');
-    }
-});
-
-resetQuestForm();
 
 // --- Settings ---
 

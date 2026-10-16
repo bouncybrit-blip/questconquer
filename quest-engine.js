@@ -27,10 +27,14 @@
 // --- Vocabulary: metrics (quest attributes) ---------------------------------------------
 // Each metric turns records into contributions: { playerId, teamId, value, at } (+ start for
 // time spans). Adding a new attribute means adding an entry here.
+//   integer      values are whole numbers (counts)
+//   uses         what it reads: 'activities' (so activity rules apply), 'flags' or 'territories'
+//   mapElements  what the quest builder must let organisers place: 'flags', 'markers', 'area'
 
 const QUEST_METRICS = {
   distance: {
     label: 'Distance',
+    integer: false, uses: 'activities', mapElements: [],
     unit: 'km',
     description: 'Distance of valid activities during the quest',
     contributions: (quest, records) => QuestRules.eligibleActivities(quest, records)
@@ -39,6 +43,7 @@ const QUEST_METRICS = {
 
   activities: {
     label: 'Activities',
+    integer: true, uses: 'activities', mapElements: [],
     unit: 'activities',
     description: 'Number of valid activities during the quest',
     contributions: (quest, records) => QuestRules.eligibleActivities(quest, records)
@@ -47,6 +52,7 @@ const QUEST_METRICS = {
 
   areaGained: {
     label: 'Territory gained',
+    integer: false, uses: 'activities', mapElements: [],
     unit: 'km²',
     description: 'Land won minus land lost during the quest (land counts for the team it was won for)',
     contributions: (quest, records) => {
@@ -66,6 +72,7 @@ const QUEST_METRICS = {
 
   areaHeld: {
     label: 'Territory held',
+    integer: false, uses: 'territories', mapElements: ['area'],
     unit: 'km²',
     description: 'Land held right now, optionally only the part inside the quest area',
     snapshot: true,   // a current value, not a running total; the server freezes it when the quest ends
@@ -81,6 +88,7 @@ const QUEST_METRICS = {
 
   flagCaptures: {
     label: 'Flag captures',
+    integer: true, uses: 'flags', mapElements: ['flags'],
     unit: 'captures',
     description: 'Times a flag was taken from someone else (re-enclosing your own flag does not count)',
     contributions: (quest, records) => {
@@ -100,6 +108,7 @@ const QUEST_METRICS = {
 
   flagHold: {
     label: 'Flag hold time',
+    integer: false, uses: 'flags', mapElements: ['flags'],
     unit: 'min',
     description: 'Total minutes the flags were held during the quest',
     contributions: (quest, records, now) => {
@@ -133,6 +142,7 @@ const QUEST_METRICS = {
 
   markers: {
     label: 'Markers reached',
+    integer: true, uses: 'activities', mapElements: ['markers'],
     unit: 'markers',
     description: 'GPS markers reached (by passing within their radius); optionally in order',
     contributions: (quest, records) => {
@@ -545,6 +555,105 @@ class QuestRules {
       ...o, questId: quest.id, id: [quest.id, o.key].map(slug).join('__')
     }));
     return { quest, standings, awards, outcomes, finalize };
+  }
+
+  // --- Wording, shared by the app's quest cards and the admin quest builder ---
+
+  // Short duration, e.g. "2d 4h", "3h 12m", "12m"
+  static formatDuration(ms) {
+    const minutes = Math.max(0, Math.floor(ms / 60000));
+    const d = Math.floor(minutes / 1440);
+    const h = Math.floor((minutes % 1440) / 60);
+    const m = minutes % 60;
+    if (d > 0) return `${d}d ${h}h`;
+    if (h > 0) return `${h}h ${m}m`;
+    return `${m}m`;
+  }
+
+  // A value in the quest's unit: "4.20 km", "3 captures", "1h 5m"
+  static formatValue(rawQuest, value) {
+    const quest = this.normalize(rawQuest);
+    const metric = QUEST_METRICS[quest.metric];
+    if (quest.metric === 'flagHold') return this.formatDuration(value * 60000);
+    if (metric.integer) return `${Math.round(value)} ${metric.unit}`;
+    return `${value.toFixed(2)} ${metric.unit}`;
+  }
+
+  // "2 of 4 markers", "13.40 of 20.00 km"
+  static progressText(rawQuest, value, target) {
+    const quest = this.normalize(rawQuest);
+    const metric = QUEST_METRICS[quest.metric];
+    if (quest.metric === 'flagHold') return `${this.formatValue(quest, value)} of ${this.formatValue(quest, target)}`;
+    return metric.integer
+      ? `${Math.round(value)} of ${Math.round(target)} ${metric.unit}`
+      : `${value.toFixed(2)} of ${target.toFixed(2)} ${metric.unit}`;
+  }
+
+  // The goal in plain words: "Teams: reach 15.00 km", "Players: most distance wins"
+  static describeGoal(rawQuest) {
+    const quest = this.normalize(rawQuest);
+    const metric = QUEST_METRICS[quest.metric];
+    const target = this.target(quest);
+    const targetText = quest.metric === 'markers' && quest.goal.target === 'all'
+      ? `all ${target} markers` : this.formatValue(quest, target || 0);
+    const who = quest.participants === 'teams' ? 'Teams' : 'Players';
+    const clock = quest.goal.clock === 'personal' ? ', timed from your first activity' : '';
+    if (quest.goal.kind === 'target') return `${who}: reach ${targetText}${clock}`;
+    if (quest.goal.kind === 'race') return `${who}: race to ${targetText}${clock}`;
+    return `${who}: most ${metric.label.toLowerCase()} wins`;
+  }
+
+  // Short labels for the quest's rules, entry and rewards
+  static ruleChips(rawQuest, options = {}) {
+    const quest = this.normalize(rawQuest);
+    const chips = [];
+    const r = quest.rules;
+    if (QUEST_METRICS[quest.metric].uses === 'activities') {
+      // Only mention which activities count when it differs from the usual (live GPS and GPX uploads)
+      const modeNames = { gps: 'live GPS', gpx: 'GPX uploads', click: 'test mode' };
+      const usual = r.modes.length === 2 && r.modes.includes('gps') && r.modes.includes('gpx');
+      if (!usual) chips.push(`Counts: ${r.modes.map(m => modeNames[m] || m).join(', ')}`);
+      if (r.maxSpeedMph != null) chips.push(`Max ${r.maxSpeedMph} mph`);
+      if (r.minActivityKm != null) chips.push(`Activities of ${r.minActivityKm} km+`);
+    }
+    if (quest.metric === 'markers') chips.push(r.markerOrder === 'sequential' ? 'Markers in order' : 'Markers in any order');
+    if (quest.map.area) chips.push('Inside the quest area');
+    if (quest.entry.required) {
+      const fee = quest.entry.fee && quest.entry.fee.amount > 0 ? quest.entry.fee : null;
+      chips.push(fee
+        ? `Entry ${fee.amount} ${fee.currency}${options.paymentsEnabled ? '' : ' (free while testing)'}`
+        : 'Entry required');
+    }
+    const places = quest.rewards.places.filter(Boolean);
+    if (places.length && quest.goal.kind !== 'target') chips.push(`🏅 ${places.join(' / ')} pts`);
+    if (quest.rewards.completion) chips.push(`+${quest.rewards.completion} pts for completing`);
+    return chips;
+  }
+
+  /**
+   * Problems that stop a quest definition being published (for the quest builder)
+   * @returns {Array<string>} empty if the quest is valid
+   */
+  static validate(rawQuest) {
+    const quest = this.normalize(rawQuest);
+    const metric = QUEST_METRICS[quest.metric];
+    const problems = [];
+    if (!quest.title || !String(quest.title).trim()) problems.push('Give the quest a title');
+    if (!metric) problems.push('Choose what the quest measures');
+    if (!QUEST_GOALS[quest.goal.kind]) problems.push('Choose a goal');
+    if (!(quest.endsAt > quest.startsAt)) problems.push('The end must be after the start');
+    if (!metric) return problems;
+    // ("all markers" with no markers yet is covered by the markers check below)
+    if (quest.goal.kind !== 'leaderboard' && quest.goal.target !== 'all') {
+      const target = this.target(quest);
+      if (!(target > 0)) problems.push('Set a target greater than zero');
+    }
+    if (metric.mapElements.includes('flags') && !(quest.map.flags || []).length) problems.push('Place at least one flag on the map');
+    if (metric.mapElements.includes('markers') && !(quest.map.markers || []).length) problems.push('Place at least one marker on the map');
+    if (metric.uses === 'activities' && !quest.rules.modes.length) problems.push('Choose at least one kind of activity that counts');
+    if (quest.rewards.places.some(p => !(p >= 0))) problems.push('Place points must be numbers');
+    if (quest.entry.fee && !(quest.entry.fee.amount >= 0)) problems.push('The entry fee must be a number');
+    return problems;
   }
 
   /**
