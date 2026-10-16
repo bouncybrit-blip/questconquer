@@ -76,6 +76,28 @@ can add `?env=prod` to look at production (careful: live data).
 The Firebase tool also defaults to **dev** (`.firebaserc`), so a plain `firebase deploy` never
 touches live players. Production deploys must say so with `--project prod`.
 
+## Branches
+
+```
+main                      → prod (live players)
+└── develop               → dev (questconquer-dev): the shared test environment
+    ├── feature/ios-app        native iPhone app (Capacitor, background GPS, Sign in with Apple, App Store)
+    ├── feature/android-app    native Android app (Capacitor, background GPS, Play Store)
+    ├── feature/quest-engine   quest types as pluggable definitions, easy to add new ones
+    └── feature/admin-quests   admin page for publishing quests and quest-specific rules
+```
+
+- Work happens on a feature branch; finished pieces merge into `develop`, which is what runs on
+  the dev site. When `develop` is solid it merges into `main` and is deployed to prod.
+- Only `develop` deploys **server functions and rules** to dev (there is one copy of each per
+  project). Feature branches test server changes locally first.
+- Feature branches can test **website** changes on their own preview link without replacing the
+  dev site: `firebase hosting:channel:deploy <name>` (dev project by default). Google sign-in on a
+  preview link may need its address added under Authentication → Settings → Authorized domains in
+  the dev project.
+- Shared native-app groundwork (the Capacitor project, background GPS, native sign-in, map tiles)
+  lands on `develop` first so both app branches build on it.
+
 ## Deploying
 
 Workflow: work on a git branch → deploy to **dev** and test → merge into `main` → deploy `main`
