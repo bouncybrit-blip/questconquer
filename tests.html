@@ -21,6 +21,7 @@
     <script src="conflict-resolver.js"></script>
     <script src="team-manager.js"></script>
     <script src="quests.js"></script>
+    <script src="quest-engine.js"></script>
     <script src="gpx.js"></script>
     <script src="claim-engine.js"></script>
 
@@ -746,6 +747,126 @@
             near(st.distanceKm, 1 + 1 + Math.hypot(1, 0.95), 0.02, 'km');
             assert(st.durationS === 1500 && st.largestGapS === 600 && st.gapsOver60s === 3, JSON.stringify(st));
             near(st.endToStartM, 50, 1, 'end to start m');
+        });
+
+        // --- Quest engine (quest-engine.js) ---
+
+        const QWEEK = 7 * 24 * HOUR;
+        const qdef = (extra) => ({ id: 'q', startsAt: T0, endsAt: T0 + QWEEK, ...extra });
+        const act = (userId, teamId, km, hoursIn, extra = {}) => ({ userId, teamId, distanceKm: km, mode: 'gps', counted: true, timestamp: T0 + hoursIn * HOUR, ...extra });
+        const afterEnd = T0 + QWEEK + HOUR;
+
+        test('Quest A: player distance leaderboard awards place points, credited to the team at the time', () => {
+            const records = { activities: [
+                act('alice', 'red', 5, 1), act('bob', 'red', 3, 2), act('diana', null, 4, 3),
+                act('charlie', 'blue', 8, 4, { mode: 'click' }),      // test mode: not counted by default
+                act('charlie', 'blue', 2, 5)
+            ] };
+            const quest = qdef({ metric: 'distance', participants: 'players' });
+            const st = QuestRules.standings(quest, records, afterEnd);
+            assert(st.map(r => r.key).join() === 'player:alice,player:diana,player:bob,player:charlie', st.map(r => r.key).join());
+            const totals = QuestRules.pointTotals(QuestRules.awards(quest, st, afterEnd));
+            assert(totals.players.alice === 100 && totals.players.diana === 60 && totals.players.bob === 30, JSON.stringify(totals.players));
+            assert(totals.teams.red === 130 && !totals.teams.blue, JSON.stringify(totals.teams));
+            assert(QuestRules.awards(quest, st, T0 + HOUR * 10).length === 0, 'leaderboard points awarded before the end');
+        });
+
+        test('Quest B: team distance target: completion time, and points shared by contribution', () => {
+            const records = { activities: [act('alice', 'red', 5, 1), act('bob', 'red', 3, 2), act('alice', 'red', 4, 6), act('cara', 'blue', 6, 3)] };
+            const quest = qdef({ metric: 'distance', participants: 'teams', goal: { kind: 'target', target: 10 }, rewards: { completion: 60 } });
+            const st = QuestRules.standings(quest, records, T0 + 10 * HOUR);
+            const red = st.find(r => r.key === 'team:red');
+            assert(red.completed && red.timeMs === 6 * HOUR && red.progress === 1, JSON.stringify(red));
+            assert(!st.find(r => r.key === 'team:blue').completed, 'blue completed');
+            const totals = QuestRules.pointTotals(QuestRules.awards(quest, st, T0 + 10 * HOUR));
+            near(totals.players.alice, 60 * 9 / 12, 0.001, 'alice share');
+            near(totals.players.bob, 60 * 3 / 12, 0.001, 'bob share');
+            near(totals.teams.red, 60, 0.001, 'red total');
+        });
+
+        test('Quest C: race to 2 flag captures; re-enclosing your own flag does not count', () => {
+            const cap = (userId, teamId, hoursIn) => ({ questId: 'q', flagIndex: 0, holderKey: `team:${teamId}`, userId, teamId, timestamp: T0 + hoursIn * HOUR });
+            const records = { questEvents: [cap('alice', 'red', 1), cap('alice', 'red', 2), cap('cara', 'blue', 3), cap('bob', 'red', 4), cap('cara', 'blue', 5), cap('dan', 'blue', 6)] };
+            const quest = qdef({ metric: 'flagCaptures', participants: 'teams', goal: { kind: 'race', target: 2 }, rewards: { places: [100, 50] }, map: { flags: [{ lat: 0, lng: 0 }] } });
+            const st = QuestRules.standings(quest, records, T0 + 10 * HOUR);
+            const red = st.find(r => r.key === 'team:red'), blue = st.find(r => r.key === 'team:blue');
+            assert(red.value === 2 && red.timeMs === 4 * HOUR && red.rank === 1, JSON.stringify(red));
+            assert(blue.value === 2 && blue.timeMs === 5 * HOUR && blue.rank === 2, JSON.stringify(blue));   // dan's capture came after blue already held it
+            const totals = QuestRules.pointTotals(QuestRules.awards(quest, st, T0 + 10 * HOUR));
+            assert(totals.teams.red === 100 && totals.teams.blue === 50, JSON.stringify(totals.teams));
+        });
+
+        test('Quest D: GPS markers in order vs any order, timed from each player\'s own start', () => {
+            const hit = (i, minutes) => ({ questId: 'q', kind: 'marker', markerIndex: i, userId: 'alice', teamId: 'red', timestamp: T0 + 5 * HOUR + minutes * 60e3 });
+            const records = { questEvents: [hit(0, 0), hit(2, 10), hit(1, 20), hit(2, 30)] };
+            const markers = [{ lat: 0, lng: 0 }, { lat: 0, lng: 0.01 }, { lat: 0, lng: 0.02 }];
+            const base = { metric: 'markers', participants: 'players', goal: { kind: 'race', target: 'all', clock: 'personal' }, map: { markers } };
+            const inOrder = QuestRules.standings(qdef({ ...base, rules: { markerOrder: 'sequential' } }), records, afterEnd)[0];
+            const anyOrder = QuestRules.standings(qdef(base), records, afterEnd)[0];
+            assert(inOrder.completed && inOrder.timeMs === 30 * 60e3, JSON.stringify(inOrder));
+            assert(anyOrder.completed && anyOrder.timeMs === 20 * 60e3, JSON.stringify(anyOrder));
+        });
+
+        test('Quest E: marker detection from a route (within the marker radius only)', () => {
+            const route = walk([0, 0], [1, 0], [2, 0]);
+            const times = [1, 2, 3];
+            const near1 = at(1, 0.02);      // 20 m off the route
+            const far = at(2, 0.1);         // 100 m off the route
+            const quest = qdef({ metric: 'markers', map: { markers: [{ lat: near1[0], lng: near1[1], radiusM: 30 }, { lat: far[0], lng: far[1], radiusM: 30 }] } });
+            const hits = QuestRules.markerHits(quest, route, times, 'alice', 'red');
+            assert(hits.length === 1 && hits[0].markerIndex === 0 && hits[0].timestamp === 2 && hits[0].kind === 'marker', JSON.stringify(hits));
+        });
+
+        test('Quest F: area held, counting only land inside the quest area', () => {
+            const territories = [{ userId: 'alice', teamId: 'red', feature: rect(0, 0, 2, 2) }, { userId: 'cara', teamId: 'blue', feature: rect(5, 5, 1.2, 1.2) }];
+            const questArea = rect(1, -1, 3, 4);   // covers the east half of alice's land, none of cara's
+            const st = QuestRules.standings(qdef({ metric: 'areaHeld', participants: 'teams', map: { area: questArea } }), { territories }, T0 + HOUR);
+            assert(st.length === 1 && st[0].key === 'team:red', JSON.stringify(st.map(r => r.key)));
+            near(st[0].value, TerritoryLib.areaKm2(rect(0, 0, 2, 2)) / 2, 0.08, 'km² inside the area');
+        });
+
+        test('Quest G: quest rules filter what counts (modes, speed, minimum distance; test-mode gains)', () => {
+            const records = {
+                activities: [
+                    act('alice', 'red', 5, 1, { maxSpeedMph: 20 }),         // too fast for this quest
+                    act('alice', 'red', 0.5, 2),                            // too short
+                    act('alice', 'red', 4, 3, { maxSpeedMph: 8 }),
+                    act('alice', 'red', 1.5, 4, { mode: 'click', territoryId: 'tc' })
+                ],
+                ledger: [
+                    { userId: 'alice', teamId: 'red', delta: 2, reason: 'gain', territoryId: 'tc', timestamp: T0 + 4 * HOUR },
+                    { userId: 'alice', teamId: 'red', delta: -0.5, reason: 'loss', territoryId: 'old', timestamp: T0 + 5 * HOUR }
+                ]
+            };
+            const dist = QuestRules.standings(qdef({ metric: 'distance', rules: { maxSpeedMph: 15, minActivityKm: 1 } }), records, afterEnd);
+            assert(dist[0].value === 4, `distance ${dist[0].value}`);
+            const gained = QuestRules.standings(qdef({ metric: 'areaGained' }), records, afterEnd);
+            assert(gained[0].value === -0.5, `area gained ${gained[0].value} (test-mode gain should not count)`);
+            const withTest = QuestRules.standings(qdef({ metric: 'areaGained', rules: { modes: ['gps', 'gpx', 'click'] } }), records, afterEnd);
+            assert(withTest[0].value === 1.5, `with test mode ${withTest[0].value}`);
+        });
+
+        test('Quest H: flag hold time, completing part-way through a hold', () => {
+            const records = { questEvents: [{ questId: 'q', flagIndex: 0, holderKey: 'team:blue', userId: 'cara', teamId: 'blue', timestamp: T0 + 2 * HOUR }] };
+            const quest = qdef({ metric: 'flagHold', participants: 'teams', goal: { kind: 'target', target: 90 }, map: { flags: [{ lat: 0, lng: 0, initialHolder: 'team:red' }] } });
+            const st = QuestRules.standings(quest, records, T0 + 3 * HOUR);
+            const red = st.find(r => r.key === 'team:red'), blue = st.find(r => r.key === 'team:blue');
+            assert(Math.round(red.value) === 120 && red.completed && red.timeMs === 90 * 60e3, JSON.stringify(red));
+            assert(Math.round(blue.value) === 60 && !blue.completed, JSON.stringify(blue));
+        });
+
+        test('Quest I: old fixed-type quests give the same standings through the new engine', () => {
+            const ledger = [
+                { teamId: 'red', userId: 'alice', delta: 3, timestamp: T0 + HOUR },
+                { teamId: 'blue', userId: 'charlie', delta: 4, timestamp: T0 + 3 * HOUR },
+                { teamId: 'red', userId: 'bob', delta: 2, timestamp: T0 + 2 * HOUR }
+            ];
+            const activities = [act('alice', 'red', 5, 1), act('alice', 'red', 3, 2, { mode: 'click' })];
+            for (const [type, records] of [['team_territory', { ledger }], ['player_territory', { ledger }], ['player_distance', { activities }]]) {
+                const old = QuestEngine.standings(quest(type), records, T0 + 5 * HOUR).map(r => `${r.key}=${r.value}`).join();
+                const now = QuestRules.standings(quest(type), records, T0 + 5 * HOUR).map(r => `${r.key}=${r.value}`).join();
+                assert(old === now, `${type}: old ${old} vs new ${now}`);
+            }
         });
 
         // --- Server claim engine (runs in Cloud Functions; tested here without a database) ---

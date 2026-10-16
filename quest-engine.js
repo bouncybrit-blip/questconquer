@@ -1,0 +1,404 @@
+/**
+ * Territory Conquest quest engine.
+ *
+ * A quest is data, built from a vocabulary the engine defines:
+ *   metric        what is measured        (distance, areaGained, areaHeld, flagCaptures, flagHold, markers, activities)
+ *   participants  who competes            ('players' | 'teams')
+ *   goal          what winning means      ({ kind: 'leaderboard' | 'target' | 'race', target, clock })
+ *   rules         what counts for it      ({ modes, maxSpeedMph, minActivityKm, markerOrder, ... })
+ *   map           things on the map       ({ flags, markers, area })
+ *   rewards       points awarded          ({ places: [100, 60, 30], completion: 25, split })
+ *
+ * Standings are computed from append-only records (activities, ledger, questEvents) plus the
+ * current territories, so the browser and the server always agree. Points follow the game's
+ * rule that land belongs to the team first: a player's points also count for the team they
+ * were on when they earned them, and team quests share the team's points among the members
+ * who contributed.
+ *
+ * Requires turf and TerritoryLib (for markers and quest areas).
+ */
+
+// --- Vocabulary: metrics (quest attributes) ---------------------------------------------
+// Each metric turns records into contributions: { playerId, teamId, value, at } (+ start for
+// time spans). Adding a new attribute means adding an entry here.
+
+const QUEST_METRICS = {
+  distance: {
+    label: 'Distance',
+    unit: 'km',
+    description: 'Distance of valid activities during the quest',
+    contributions: (quest, records) => QuestRules.eligibleActivities(quest, records)
+      .map(a => ({ playerId: a.userId, teamId: a.teamId || null, value: a.distanceKm || 0, at: a.timestamp }))
+  },
+
+  activities: {
+    label: 'Activities',
+    unit: 'activities',
+    description: 'Number of valid activities during the quest',
+    contributions: (quest, records) => QuestRules.eligibleActivities(quest, records)
+      .map(a => ({ playerId: a.userId, teamId: a.teamId || null, value: 1, at: a.timestamp }))
+  },
+
+  areaGained: {
+    label: 'Territory gained',
+    unit: 'km²',
+    description: 'Land won minus land lost during the quest (land counts for the team it was won for)',
+    contributions: (quest, records) => {
+      // Gains come from an activity; check the quest's rules against it. Losses always count.
+      const activityByTerritory = new Map((records.activities || []).filter(a => a.territoryId).map(a => [a.territoryId, a]));
+      const eligible = new Set(QuestRules.eligibleActivities(quest, records));
+      return (records.ledger || [])
+        .filter(e => QuestRules.inWindow(quest, e.timestamp))
+        .filter((e) => {
+          if (e.reason !== 'gain') return true;
+          const activity = activityByTerritory.get(e.territoryId);
+          return !activity || eligible.has(activity);
+        })
+        .map(e => ({ playerId: e.userId, teamId: e.teamId || null, value: e.delta, at: e.timestamp }));
+    }
+  },
+
+  areaHeld: {
+    label: 'Territory held',
+    unit: 'km²',
+    description: 'Land held right now, optionally only the part inside the quest area',
+    snapshot: true,   // a current value, not a running total; the server freezes it when the quest ends
+    contributions: (quest, records, now) => (records.territories || []).map((t) => {
+      let area = t.feature ? TerritoryLib.areaKm2(t.feature) : (t.area || 0);
+      if (quest.map.area && t.feature) {
+        const inside = TerritoryLib.intersect(t.feature, quest.map.area);
+        area = inside ? TerritoryLib.areaKm2(inside) : 0;
+      }
+      return { playerId: t.userId, teamId: t.teamId || null, value: area, at: now };
+    }).filter(c => c.value > 0)
+  },
+
+  flagCaptures: {
+    label: 'Flag captures',
+    unit: 'captures',
+    description: 'Times a flag was taken from someone else (re-enclosing your own flag does not count)',
+    contributions: (quest, records) => {
+      const out = [];
+      (quest.map.flags || []).forEach((flag, flagIndex) => {
+        let holder = flag.initialHolder || null;
+        for (const e of QuestRules.flagEvents(quest, records, flagIndex)) {
+          if (e.holderKey !== holder && QuestRules.inWindow(quest, e.timestamp)) {
+            out.push({ playerId: e.userId, teamId: e.teamId || null, value: 1, at: e.timestamp });
+          }
+          holder = e.holderKey;
+        }
+      });
+      return out;
+    }
+  },
+
+  flagHold: {
+    label: 'Flag hold time',
+    unit: 'min',
+    description: 'Total minutes the flags were held during the quest',
+    contributions: (quest, records, now) => {
+      const out = [];
+      const to = Math.min(quest.endsAt, now);
+      (quest.map.flags || []).forEach((flag, flagIndex) => {
+        const initial = flag.initialHolder || null;
+        let holder = { key: initial, playerId: QuestRules.playerFromKey(initial), teamId: QuestRules.teamFromKey(initial) };
+        let since = quest.startsAt;
+        const close = (until) => {
+          if (holder.key && until > since) {
+            out.push({ playerId: holder.playerId, teamId: holder.teamId, value: (until - since) / 60000, start: since, at: until });
+          }
+        };
+        for (const e of QuestRules.flagEvents(quest, records, flagIndex)) {
+          if (e.timestamp > to) break;
+          const next = { key: e.holderKey, playerId: e.userId || null, teamId: e.teamId || null };
+          if (e.timestamp <= quest.startsAt) {
+            holder = next;
+            continue;
+          }
+          close(e.timestamp);
+          holder = next;
+          since = e.timestamp;
+        }
+        close(to);
+      });
+      return out;
+    }
+  },
+
+  markers: {
+    label: 'Markers reached',
+    unit: 'markers',
+    description: 'GPS markers reached (by passing within their radius); optionally in order',
+    contributions: (quest, records) => {
+      const hits = (records.questEvents || [])
+        .filter(e => e.questId === quest.id && e.kind === 'marker' && QuestRules.inWindow(quest, e.timestamp))
+        .sort((a, b) => a.timestamp - b.timestamp);
+      // Count each marker once per participant; in order if the quest says so
+      const reached = new Map();   // participant key -> Set of marker indexes
+      const out = [];
+      for (const e of hits) {
+        const key = QuestRules.participantKey(quest, e.userId, e.teamId);
+        if (!key) continue;
+        const done = reached.get(key) || new Set();
+        const next = done.size;
+        if (done.has(e.markerIndex)) continue;
+        if (quest.rules.markerOrder === 'sequential' && e.markerIndex !== next) continue;
+        done.add(e.markerIndex);
+        reached.set(key, done);
+        out.push({ playerId: e.userId, teamId: e.teamId || null, value: 1, at: e.timestamp, markerIndex: e.markerIndex });
+      }
+      return out;
+    }
+  }
+};
+
+const QUEST_GOALS = {
+  leaderboard: { label: 'Leaderboard', description: 'Highest total when the quest ends wins' },
+  target: { label: 'Target', description: 'Everyone who reaches the target completes the quest' },
+  race: { label: 'Race', description: 'First to reach the target wins; ranked by time to complete' }
+};
+
+const QUEST_DEFAULTS = {
+  participants: 'players',
+  goal: { kind: 'leaderboard', target: null, clock: 'quest' },
+  rules: { modes: ['gps', 'gpx'], maxSpeedMph: null, minActivityKm: null, markerOrder: 'any' },
+  map: { flags: [], markers: [], area: null },
+  rewards: { places: [100, 60, 30], completion: 0, split: 'contribution' }
+};
+
+// Old quests (the five fixed types) expressed in the new vocabulary
+const LEGACY_QUEST_TYPES = {
+  team_territory: { metric: 'areaGained', participants: 'teams' },
+  player_territory: { metric: 'areaGained', participants: 'players' },
+  player_distance: { metric: 'distance', participants: 'players' },
+  team_distance: { metric: 'distance', participants: 'teams' },
+  capture_flag: { metric: 'flagHold', participants: 'teams' }
+};
+
+class QuestRules {
+  /**
+   * Fill in defaults, and translate old fixed-type quests into the quest vocabulary
+   * @returns {Object} a complete quest definition
+   */
+  static normalize(quest) {
+    const legacy = !quest.metric && LEGACY_QUEST_TYPES[quest.type];
+    const base = legacy ? {
+      ...quest,
+      ...legacy,
+      rules: { modes: quest.includeTestMode ? ['gps', 'gpx', 'click'] : ['gps', 'gpx'] },
+      map: { flags: quest.flags || [] }
+    } : quest;
+    return {
+      ...base,
+      participants: base.participants || QUEST_DEFAULTS.participants,
+      goal: { ...QUEST_DEFAULTS.goal, ...(base.goal || {}) },
+      rules: { ...QUEST_DEFAULTS.rules, ...(base.rules || {}) },
+      map: { ...QUEST_DEFAULTS.map, ...(base.map || {}) },
+      rewards: { ...QUEST_DEFAULTS.rewards, ...(base.rewards || {}) }
+    };
+  }
+
+  static status(quest, now = Date.now()) {
+    if (now < quest.startsAt) return 'upcoming';
+    if (now <= quest.endsAt) return 'active';
+    return 'ended';
+  }
+
+  static inWindow(quest, timestamp) {
+    return timestamp >= quest.startsAt && timestamp <= quest.endsAt;
+  }
+
+  // Activities that count for this quest under its rules
+  static eligibleActivities(quest, records) {
+    const r = quest.rules;
+    return (records.activities || []).filter(a =>
+      a.counted &&
+      this.inWindow(quest, a.timestamp) &&
+      r.modes.includes(a.mode) &&
+      (r.maxSpeedMph == null || a.maxSpeedMph == null || a.maxSpeedMph <= r.maxSpeedMph) &&
+      (r.minActivityKm == null || (a.distanceKm || 0) >= r.minActivityKm));
+  }
+
+  static flagEvents(quest, records, flagIndex) {
+    return (records.questEvents || [])
+      .filter(e => e.questId === quest.id && e.kind !== 'marker' && e.flagIndex === flagIndex)
+      .sort((a, b) => a.timestamp - b.timestamp);
+  }
+
+  // 'team:<id>' or 'player:<id>'; team quests skip players without a team
+  static participantKey(quest, playerId, teamId) {
+    if (quest.participants === 'teams') return teamId ? `team:${teamId}` : null;
+    return playerId ? `player:${playerId}` : null;
+  }
+
+  static teamFromKey(key) {
+    return key && key.startsWith('team:') ? key.slice(5) : null;
+  }
+
+  static playerFromKey(key) {
+    return key && key.startsWith('player:') ? key.slice(7) : null;
+  }
+
+  static target(quest) {
+    if (quest.goal.target === 'all') return (quest.map.markers || []).length;
+    return quest.goal.target;
+  }
+
+  /**
+   * Standings for a quest, best first
+   * @param {Object} quest - quest definition (old fixed-type quests are translated)
+   * @param {Object} records - { activities, ledger, questEvents, territories }
+   * @returns {Array} [{ key, value, progress, completed, completedAt, timeMs, rank, contributors }]
+   *   contributors: { playerId: { value, teamId } } (who earned it, and their team at the time)
+   */
+  static standings(rawQuest, records, now = Date.now()) {
+    const quest = this.normalize(rawQuest);
+    const metric = QUEST_METRICS[quest.metric];
+    if (!metric) return [];
+    const target = this.target(quest);
+    const upTo = Math.min(quest.endsAt, now);
+
+    const byKey = new Map();
+    for (const c of metric.contributions(quest, records, now)) {
+      if (!metric.snapshot && c.at > upTo) continue;
+      const key = this.participantKey(quest, c.playerId, c.teamId);
+      if (!key) continue;
+      if (!byKey.has(key)) byKey.set(key, []);
+      byKey.get(key).push(c);
+    }
+
+    const rows = [];
+    for (const [key, list] of byKey) {
+      list.sort((a, b) => a.at - b.at);
+      let total = 0;
+      let completedAt = null;
+      const contributors = {};
+      for (const c of list) {
+        const before = total;
+        total += c.value;
+        if (c.playerId) {
+          const entry = contributors[c.playerId] || (contributors[c.playerId] = { value: 0, teamId: c.teamId });
+          entry.value += c.value;
+          entry.teamId = c.teamId;   // the team they were on when they last contributed
+        }
+        if (target != null && completedAt === null && total >= target) {
+          // Time spans (flag holds) cross the target part-way through
+          completedAt = c.start != null && c.value > 0
+            ? c.start + (c.at - c.start) * ((target - before) / c.value)
+            : c.at;
+        }
+      }
+      const firstAt = list.length ? (list[0].start != null ? list[0].start : list[0].at) : null;
+      const clockStart = quest.goal.clock === 'personal' ? firstAt : quest.startsAt;
+      rows.push({
+        key,
+        value: total,
+        progress: target ? Math.min(1, total / target) : null,
+        completed: completedAt !== null,
+        completedAt,
+        timeMs: completedAt !== null ? completedAt - clockStart : null,
+        contributors
+      });
+    }
+
+    const kind = quest.goal.kind;
+    rows.sort((a, b) => {
+      if (kind !== 'leaderboard' && a.completed !== b.completed) return a.completed ? -1 : 1;
+      if (kind === 'race' && a.completed && b.completed) return a.timeMs - b.timeMs;
+      if (kind === 'target' && a.completed && b.completed) return a.completedAt - b.completedAt;
+      return b.value - a.value;
+    });
+    rows.forEach((row, i) => { row.rank = i + 1; });
+    return rows;
+  }
+
+  /**
+   * Points earned so far. Place points: at the end for leaderboards; on completion for races
+   * (a finishing order can't change). Completion points: when a participant reaches the target.
+   * @returns {Array} [{ playerId, teamId, points, reason, key }] - player totals sum by playerId,
+   *   team totals by teamId (a player's points count for the team they were on when earned)
+   */
+  static awards(rawQuest, standings, now = Date.now()) {
+    const quest = this.normalize(rawQuest);
+    const { places, completion, split } = quest.rewards;
+    const ended = this.status(quest, now) === 'ended';
+    const awards = [];
+    let raceFinishers = 0;
+
+    for (const row of standings) {
+      let points = 0;
+      const reasons = [];
+      if (quest.goal.kind === 'leaderboard' && ended && row.value > 0 && places[row.rank - 1]) {
+        points += places[row.rank - 1];
+        reasons.push(`place ${row.rank}`);
+      }
+      if (quest.goal.kind === 'race' && row.completed && places[raceFinishers]) {
+        points += places[raceFinishers];
+        reasons.push(`finished ${raceFinishers + 1}${['st', 'nd', 'rd'][raceFinishers] || 'th'}`);
+      }
+      if (row.completed) raceFinishers++;
+      if (quest.goal.kind !== 'leaderboard' && row.completed && completion) {
+        points += completion;
+        reasons.push('completed');
+      }
+      if (points > 0) awards.push(...this.share(quest, row, points, reasons.join(' + '), split));
+    }
+    return awards;
+  }
+
+  // Turn a participant's points into per-player entries (each counting for their team)
+  static share(quest, row, points, reason, split) {
+    const people = Object.entries(row.contributors);
+    if (quest.participants === 'players' || people.length === 0) {
+      const [playerId, info] = people[0] || [null, { teamId: this.teamFromKey(row.key) }];
+      return [{ key: row.key, playerId: playerId || row.key.replace(/^player:/, ''), teamId: info.teamId || null, points, reason }];
+    }
+    // Team quest: the team gets all the points; members share them by contribution (or equally)
+    const teamId = this.teamFromKey(row.key);
+    const positive = people.filter(([, info]) => info.value > 0);
+    const sharers = positive.length ? positive : people;
+    const total = sharers.reduce((sum, [, info]) => sum + info.value, 0);
+    return sharers.map(([playerId, info]) => ({
+      key: row.key,
+      playerId,
+      teamId,
+      points: split === 'equal' || total <= 0 ? points / sharers.length : points * info.value / total,
+      reason
+    }));
+  }
+
+  /**
+   * GPS markers a route reached: passing within a marker's radius (default 30 m). The server
+   * runs this on every valid activity during the quest and stores the hits as questEvents.
+   * @returns {Array} [{ questId, kind: 'marker', markerIndex, userId, teamId, timestamp }]
+   */
+  static markerHits(rawQuest, points, times, userId, teamId) {
+    const quest = this.normalize(rawQuest);
+    const hits = [];
+    (quest.map.markers || []).forEach((marker, markerIndex) => {
+      const radius = marker.radiusM || 30;
+      let best = null;
+      points.forEach((point, i) => {
+        const d = TerritoryLib.distanceMeters(point, [marker.lat, marker.lng]);
+        if (d <= radius && (!best || d < best.d)) best = { d, i };
+      });
+      if (best) hits.push({ questId: quest.id, kind: 'marker', markerIndex, userId, teamId: teamId || null, timestamp: times[best.i] });
+    });
+    return hits;
+  }
+
+  /**
+   * Total quest points per player and per team from awards (or stored point records)
+   */
+  static pointTotals(awards) {
+    const players = {};
+    const teams = {};
+    for (const a of awards) {
+      if (a.playerId) players[a.playerId] = (players[a.playerId] || 0) + a.points;
+      if (a.teamId) teams[a.teamId] = (teams[a.teamId] || 0) + a.points;
+    }
+    return { players, teams };
+  }
+}
+
+if (typeof module !== 'undefined') module.exports = { QUEST_METRICS, QUEST_GOALS, QUEST_DEFAULTS, LEGACY_QUEST_TYPES, QuestRules };
