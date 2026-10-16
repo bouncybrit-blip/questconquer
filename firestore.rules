@@ -54,7 +54,9 @@ service cloud.firestore {
       allow read: if signedIn() && (resource.data.userId == request.auth.uid || isAdmin());
       allow create: if member() && request.resource.data.userId == request.auth.uid
         && request.resource.data.status == 'recording'
-        && !('result' in request.resource.data);
+        && !('result' in request.resource.data)
+        // Click (test) mode is for organisers only
+        && (request.resource.data.mode != 'click' || isAdmin());
       allow update: if member() && resource.data.userId == request.auth.uid
         && resource.data.status == 'recording'
         && request.resource.data.status in ['recording', 'finished', 'cancelled']

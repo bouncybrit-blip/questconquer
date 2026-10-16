@@ -77,7 +77,7 @@
             <div class="account">Signed in as <span id="accountName"></span> · <a href="#" id="signOutLink">Sign out</a><span id="adminLink" hidden> · <a href="admin.html" target="_blank">Admin</a></span></div>
             <input type="text" id="userName" placeholder="Your player name" />
             <select id="teamSelect"></select>
-            <div class="mode desktop-only">
+            <div class="mode desktop-only" id="modeToggle" hidden>
                 <label><input type="radio" name="mode" value="gps" checked> GPS</label>
                 <label><input type="radio" name="mode" value="click"> Click (test)</label>
             </div>
@@ -172,8 +172,10 @@
             <h3>Quests</h3>
             <p>Organisers publish time-limited quests: most territory gained, most distance, capture the flag. In capture the flag, enclose a 🚩 in your territory to hold it. The longest total hold wins. Distance counts from every valid activity, whether or not it claimed land.</p>
 
-            <h3>Testing</h3>
-            <p><b>Click (test)</b> mode (desktop only) lets you draw a route by clicking the map. Clicks near your start point or your boundary snap onto it. The speed limit isn't checked in test mode, and each quest chooses whether test-mode activities count.</p>
+            <div id="helpTesting" hidden>
+            <h3>Testing (organisers)</h3>
+            <p><b>Click (test)</b> mode (organisers, on desktop) lets you draw a route by clicking the map. Clicks near your start point or your boundary snap onto it. The speed limit isn't checked in test mode, and each quest chooses whether test-mode activities count.</p>
+            </div>
 
             <h3>Organisers</h3>
             <p>Organisers run quests and settings from the admin page. To make someone an organiser, add a document to the <code>admins</code> collection in the Firebase console with their player ID. Yours is <code id="myUid">-</code></p>

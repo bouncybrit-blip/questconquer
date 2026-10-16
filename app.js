@@ -50,6 +50,7 @@ let routePoints = [];
 let routeTimes = [];              // Timestamp (ms) of each route point, for the speed limit
 let speedWarned = false;
 let lastAreaPreview = 0;
+let isAdmin = false;               // organisers get the admin link and Click (test) mode
 let session = null;                // Server session the current activity's route is uploaded to
 let gpsStats = null;               // Diagnostics for the audit log: what the GPS and browser did during a live activity
 let watchId = null;
@@ -174,6 +175,17 @@ menuBtn.addEventListener('click', () => {
 bannerStartBtn.addEventListener('click', () => (active ? finishBtn : startBtn).click());
 
 // Ranks live in the banner dropdown on desktop and in the menu's Ranks tab on phones
+// Click (test) mode is for organisers only (on desktop); the database rules enforce it too
+function applyModeAccess() {
+    const allowed = isAdmin && !isMobile();
+    $('modeToggle').hidden = !allowed;
+    $('helpTesting').hidden = !isAdmin;
+    if (!allowed && mode === 'click' && !active) {
+        mode = 'gps';
+        modeInputs.forEach(input => input.checked = input.value === 'gps');
+    }
+}
+
 function applyLayout() {
     panel.classList.remove('collapsed');
     if (isMobile()) {
@@ -189,6 +201,7 @@ function applyLayout() {
         closeMenu();
         if (document.querySelector('.tabs button.active').dataset.tab === 'ranks') showTab('play');
     }
+    applyModeAccess();
 }
 
 mobileQuery.addEventListener('change', applyLayout);
@@ -464,7 +477,9 @@ function loadData() {
 
     // Organisers get a link to the admin page (admin.html checks again before showing anything)
     db.collection('admins').doc(userId).get().then((doc) => {
-        $('adminLink').hidden = !doc.exists;
+        isAdmin = doc.exists;
+        $('adminLink').hidden = !isAdmin;
+        applyModeAccess();
     }).catch(() => {});
 }
 
@@ -1113,7 +1128,7 @@ resumeCard.addEventListener('click', async (e) => {
                     times.push(t[i]);
                 });
             });
-            mode = data.mode === 'click' && !isMobile() ? 'click' : 'gps';
+            mode = data.mode === 'click' && isAdmin && !isMobile() ? 'click' : 'gps';
             modeInputs.forEach(input => input.checked = input.value === mode);
             session = { ref, seq: chunks.size, pointCount: points.length, buffer: emptyChunk(), lastFlush: Date.now() };
             logEvent('activity_resume', { mode, sessionId: ref.id, points: points.length });

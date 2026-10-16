@@ -264,6 +264,11 @@ a {
     display: none;
 }
 
+/* Click (test) mode is only shown to organisers */
+.mode[hidden] {
+    display: none;
+}
+
 .mode label:has(input:checked) {
     background: #1e40af;
     border-color: #1e40af;

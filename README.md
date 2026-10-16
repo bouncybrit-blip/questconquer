@@ -163,8 +163,8 @@ channel URL may need adding under Firebase Console → Authentication → Settin
 
 ## Playing
 
-- **Play tab:** set your name and team, choose **GPS** (real activity) or **Click (test)** (draw a
-  route by clicking the map), then Start → Finish & Submit.
+- **Play tab:** set your name and team, choose **GPS** (real activity) or, for organisers on desktop, **Click (test)** (draw a
+  route by clicking the map; organisers only), then Start → Finish & Submit.
 - **Stats banner (top of screen):** total questors, how many are questing right now, top player, top team and your rank. **Ranks ▾** opens the full player and team rankings and who is out questing.
 - **Quests tab:** live, upcoming and finished quests with standings. Organisers publish quests here.
 - **Upload a GPX file** (Play tab): record with Strava, Garmin or another tracker and upload the
@@ -173,7 +173,7 @@ channel URL may need adding under Firebase Console → Authentication → Settin
   would fail. **Claim territory** then applies the same rules as live GPS (within 48 hours of
   finishing, once per file, timestamps required).
 - **Help tab:** the rules in short.
-- **On phones** (screens up to 700 px wide) the banner has one big **Start / Stop** button (with a timer) and a **☰** menu holding Play, Ranks, Quests and Help. Click (test) mode is desktop only, and messages appear as pop-up notices.
+- **On phones** (screens up to 700 px wide) the banner has one big **Start / Stop** button (with a timer) and a **☰** menu holding Play, Ranks, Quests and Help. Click (test) mode is for organisers on desktop only, and messages appear as pop-up notices.
 
 ## Admin page (organisers)
 
