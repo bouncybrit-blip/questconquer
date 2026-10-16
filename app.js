@@ -215,7 +215,8 @@ new ResizeObserver(() => {
 function playerName(id) {
     if (players[id] && players[id].name) return players[id].name;
     const territory = allTerritories.find(t => t.userId === id);
-    return (territory && territory.userName) || 'Unknown player';
+    // Players who haven't set a name yet get a short tag, so two of them can be told apart
+    return (territory && territory.userName) || `Player ${String(id || '').slice(0, 4)}`;
 }
 
 function teamName(id) {
@@ -302,9 +303,20 @@ function enterGame(user) {
     authPanel.classList.remove('open');
     $('accountName').textContent = user.email || user.displayName || 'player';
     $('myUid').textContent = user.uid;
-    if (!userNameInput.value && user.displayName) userNameInput.value = user.displayName;
     console.log('Signed in with user ID:', userId);
-    // Every signed-in player counts as a questor
+    // Every signed-in player counts as a questor. The name box shows this account's saved name
+    // (never one left over from another account), and a new player's sign-in name is saved straight
+    // away, so other players see a name rather than "Unknown player" before their first activity.
+    userNameInput.value = '';
+    db.collection('players').doc(userId).get().then((doc) => {
+        const saved = doc.exists && doc.data().name;
+        if (saved) {
+            if (!userNameInput.value) userNameInput.value = saved;
+        } else if (user.displayName) {
+            if (!userNameInput.value) userNameInput.value = user.displayName;
+            saveName();
+        }
+    }).catch(error => console.error('Failed to load player:', error));
     savePlayer({ lastSeenAt: Date.now() }).catch(error => console.error('Failed to save player:', error));
     if (!dataLoaded) {
         flushPendingEvents();
@@ -529,6 +541,15 @@ function teammateIds() {
 function savePlayer(fields) {
     return db.collection('players').doc(userId).set({ ...fields, updatedAt: Date.now() }, { merge: true });
 }
+
+// The player name is saved as soon as it's entered, not only when an activity starts
+function saveName() {
+    const name = userNameInput.value.trim();
+    if (!userId || !name || (players[userId] && players[userId].name === name)) return;
+    savePlayer({ name }).catch(error => console.error('Failed to save player name:', error));
+}
+
+userNameInput.addEventListener('change', saveName);
 
 // --- Audit event log (read by admins on audit.html) ---
 // Each event is kept in localStorage until the server confirms it, so events
@@ -1785,7 +1806,7 @@ function teamView(team) {
             <button type="submit" class="small finish">Invite</button>
         </form>
         ${sentInvites.length ? `<div class="quest-meta">Waiting for an answer:</div>${sentInvites.map(i => `
-            <div class="team-row"><span>${escapeHtml(i.toName || 'Player')}</span><span><button class="small secondary" data-team-action="cancelInvite" data-invite="${i.id}">Cancel</button></span></div>`).join('')}` : ''}
+            <div class="team-row"><span>${escapeHtml(playerName(i.toUserId))}</span><span><button class="small secondary" data-team-action="cancelInvite" data-invite="${i.id}">Cancel</button></span></div>`).join('')}` : ''}
         <label class="field">Who can join
             <select id="teamPolicy">
                 <option value="open" ${team.joinPolicy !== 'invite' ? 'selected' : ''}>Anyone (open team)</option>
