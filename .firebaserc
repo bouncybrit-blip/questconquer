@@ -1,5 +1,7 @@
 {
   "projects": {
-    "default": "territory-conquest-a668b"
+    "default": "questconquer-dev",
+    "prod": "territory-conquest-a668b",
+    "dev": "questconquer-dev"
   }
 }

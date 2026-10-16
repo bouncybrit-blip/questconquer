@@ -60,10 +60,29 @@ python3 -m http.server 8000
    cd path/to/v0.1/functions && npm install
    ```
 
+## Environments: dev and prod
+
+There are two Firebase projects:
+
+| | Project | Website | Used by |
+|---|---|---|---|
+| **prod** | `territory-conquest-a668b` | https://territory-conquest-a668b.web.app | Live players |
+| **dev** | `questconquer-dev` | https://questconquer-dev.web.app | Testing; also `http://localhost` |
+
+`firebase-config.js` picks the project from the page's address: only the live site's own
+addresses use prod; everything else uses dev and shows an orange **DEV** badge. On localhost you
+can add `?env=prod` to look at production (careful: live data).
+
+The Firebase tool also defaults to **dev** (`.firebaserc`), so a plain `firebase deploy` never
+touches live players. Production deploys must say so with `--project prod`.
+
 ## Deploying
 
-Deploy in this order. The new database rules stop browsers writing territories, so the server
-must be live first:
+Workflow: work on a git branch → deploy to **dev** and test → merge into `main` → deploy `main`
+to **prod**.
+
+Deploy in this order. The database rules stop browsers writing territories, so the server must be
+live first:
 
 ```bash
 cd path/to/v0.1
@@ -73,8 +92,10 @@ firebase deploy --only hosting            # the app
 firebase deploy --only firestore:rules    # lock territories, scores and records to the server
 ```
 
-The functions run in `us-central1`. If your Firestore database is in another region (Console →
-Firestore → the location shown at the top), tell the developer so the region can be matched.
+Those go to **dev**. For **prod**, run the same commands from `main` with `--project prod`, e.g.
+`firebase deploy --only hosting --project prod`.
+
+The functions run in `us-central1`, matching both projects' Firestore location (`nam5`, US).
 
 ## Hosting (Firebase Hosting)
 
