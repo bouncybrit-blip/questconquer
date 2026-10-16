@@ -164,7 +164,7 @@ channel URL may need adding under Firebase Console → Authentication → Settin
 ## Playing
 
 - **Play tab:** set your name and team, choose **GPS** (real activity) or, for organisers on desktop, **Click (test)** (draw a
-  route by clicking the map; organisers only), then Start → Finish & Submit.
+  route by clicking the map), then Start → Finish & Submit.
 - **Stats banner (top of screen):** total questors, how many are questing right now, top player, top team and your rank. **Ranks ▾** opens the full player and team rankings and who is out questing.
 - **Quests tab:** live, upcoming and finished quests with standings. Organisers publish quests here.
 - **Upload a GPX file** (Play tab): record with Strava, Garmin or another tracker and upload the
