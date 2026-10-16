@@ -38,6 +38,14 @@
             <h3>Teams (land won)</h3>
             <div id="teamRanks"><div class="empty">No team scores yet</div></div>
         </div>
+        <div>
+            <h3>Quest points: players</h3>
+            <div id="questPlayerRanks"><div class="empty">No quest points yet</div></div>
+        </div>
+        <div>
+            <h3>Quest points: teams</h3>
+            <div id="questTeamRanks"><div class="empty">No quest points yet</div></div>
+        </div>
     </div>
 
     <div id="toast" class="toast"></div>
@@ -104,6 +112,8 @@
                 <div class="stat"><div class="value" id="myTerritories">0</div><div class="label">Territories</div></div>
                 <div class="stat"><div class="value" id="myDistance">0</div><div class="label">Your distance (km)</div></div>
                 <div class="stat"><div class="value" id="myTeamScore">-</div><div class="label">Team score (km²)</div></div>
+                <div class="stat"><div class="value" id="myQuestPoints">0</div><div class="label">Quest points</div></div>
+                <div class="stat"><div class="value" id="myQuestRecord">0 / 0</div><div class="label">Quests won / failed</div></div>
             </div>
         </section>
 
@@ -180,6 +190,7 @@
     <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-functions-compat.js"></script>
 
     <!-- Firebase Config -->
     <script src="firebase-config.js"></script>

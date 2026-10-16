@@ -149,7 +149,8 @@ function renderQuestList() {
             (a.status === 'ended' ? b.quest.endsAt - a.quest.endsAt : a.quest.endsAt - b.quest.endsAt));
 
     $('adminQuestList').innerHTML = rows.length === 0 ? '<div class="empty">No quests yet</div>' : rows.map(({ quest, status }) => {
-        const type = QUEST_TYPES[quest.type] || { label: quest.type };
+        const metric = QUEST_METRICS[QuestRules.normalize(quest).metric];
+        const type = QUEST_TYPES[quest.type] || { label: metric ? metric.label : quest.type };
         const timing = status === 'active' ? `Live · ${QuestEngine.formatDuration(quest.endsAt - now)} left`
             : status === 'upcoming' ? `Starts in ${QuestEngine.formatDuration(quest.startsAt - now)}`
             : `Ended ${new Date(quest.endsAt).toLocaleString()}`;
@@ -208,8 +209,9 @@ function renderMap() {
     }
     liveFlagLayer.clearLayers();
     for (const quest of quests) {
-        if (QUEST_TYPES[quest.type] && QUEST_TYPES[quest.type].metric === 'flag' && QuestEngine.status(quest) !== 'ended') {
-            (quest.flags || []).forEach(flag => L.marker([flag.lat, flag.lng], { icon: flagIcon(false), interactive: false }).addTo(liveFlagLayer));
+        const q = QuestRules.normalize(quest);
+        if (QuestRules.status(q) !== 'ended') {
+            (q.map.flags || []).forEach(flag => L.marker([flag.lat, flag.lng], { icon: flagIcon(false), interactive: false }).addTo(liveFlagLayer));
         }
     }
 }

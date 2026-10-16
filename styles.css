@@ -1145,3 +1145,67 @@ body.audit-page {
         grid-template-columns: 1fr;
     }
 }
+
+/* --- Quest cards: goal, rule chips, progress, markers --- */
+
+.quest-goal {
+    font-size: 13px;
+    font-weight: 600;
+    margin: 2px 0 4px;
+}
+
+.quest-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-bottom: 6px;
+}
+
+.chip-rule {
+    font-size: 11px;
+    background: #eef2ff;
+    color: #3730a3;
+    border-radius: 10px;
+    padding: 1px 8px;
+}
+
+.progress {
+    height: 8px;
+    background: #e5e7eb;
+    border-radius: 4px;
+    overflow: hidden;
+    margin: 6px 0 2px;
+}
+
+.progress > div {
+    height: 100%;
+    background: #22c55e;
+}
+
+.quest-card button.small {
+    margin-top: 8px;
+}
+
+.leaderboard-item small {
+    color: #888;
+    font-weight: 400;
+}
+
+.quest-marker {
+    background: #7c3aed;
+    color: white;
+    font: 700 12px/20px sans-serif;
+    text-align: center;
+    border: 2px solid white;
+    border-radius: 50%;
+    box-shadow: 0 0 4px rgba(0,0,0,0.4);
+}
+
+.quest-marker.reached {
+    background: #16a34a;
+}
+
+/* Five rank lists on desktop */
+.ranks-drop {
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+}

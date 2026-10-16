@@ -198,12 +198,16 @@ class QuestRules {
       rules: { modes: quest.includeTestMode ? ['gps', 'gpx', 'click'] : ['gps', 'gpx'] },
       map: { flags: quest.flags || [] }
     } : quest;
+    // Quest areas are stored as GeoJSON text (Firestore can't hold nested arrays)
+    const map = { ...QUEST_DEFAULTS.map, ...(base.map || {}) };
+    if (typeof map.area === 'string') map.area = JSON.parse(map.area);
+    if (map.area && map.area.type !== 'Feature') map.area = turf.feature(map.area);
     return {
       ...base,
       participants: base.participants || QUEST_DEFAULTS.participants,
       goal: { ...QUEST_DEFAULTS.goal, ...(base.goal || {}) },
       rules: { ...QUEST_DEFAULTS.rules, ...(base.rules || {}) },
-      map: { ...QUEST_DEFAULTS.map, ...(base.map || {}) },
+      map,
       rewards: { ...QUEST_DEFAULTS.rewards, ...(base.rewards || {}) },
       entry: { ...QUEST_DEFAULTS.entry, ...(base.entry || {}) }
     };

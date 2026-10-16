@@ -63,7 +63,9 @@ let teams = [];                  // [{ id, name, founder, score }]
 let quests = [];                 // [{ id, title, description, type, startsAt, endsAt, includeTestMode, flags }]
 let ledger = [];                 // [{ teamId, userId, delta, reason, timestamp }]
 let activities = [];             // [{ userId, teamId, mode, distanceKm, counted, timestamp }]
-let questEvents = [];            // [{ questId, flagIndex, holderKey, timestamp }]
+let questEvents = [];
+let entries = [];                // quest entries (written by the server's enterQuest / withdrawQuest)
+let paymentsEnabled = false;      // game setting; paid quest entry stays off during testing            // [{ questId, flagIndex, holderKey, timestamp }]
 const flagMarkers = new Map();   // '<questId>:<index>' -> marker
 
 // DOM elements
@@ -450,9 +452,14 @@ function loadData() {
         (error) => console.error('Failed to load settings:', error)
     );
 
+    listen('entries', (docs) => {
+        entries = docs;
+        invalidate('panel');
+    });
+
     listen('questEvents', (docs) => {
         questEvents = docs;
-        invalidate('panel');
+        invalidate('flags', 'panel');
     });
 
     // Organisers get a link to the admin page (admin.html checks again before showing anything)
@@ -1336,27 +1343,56 @@ function renderTerritories() {
     }
 }
 
+// Quest elements on the map: flags, GPS markers (with their radius) and quest areas
 function renderFlags() {
     flagLayer.clearLayers();
     flagMarkers.clear();
     const now = Date.now();
-    for (const quest of quests) {
-        const type = QUEST_TYPES[quest.type];
-        const status = QuestEngine.status(quest, now);
-        if (!type || type.metric !== 'flag' || status === 'ended') continue;
-        (quest.flags || []).forEach((flag, index) => {
+    for (const raw of quests) {
+        const quest = QuestRules.normalize(raw);
+        const status = QuestRules.status(quest, now);
+        if (status === 'ended') continue;
+        const when = status === 'active' ? 'live' : 'starts ' + new Date(quest.startsAt).toLocaleString();
+        if (quest.map.area) {
+            L.geoJSON(quest.map.area, { interactive: false, style: { color: '#1e40af', dashArray: '6 6', weight: 2, fillOpacity: 0.04 } }).addTo(flagLayer);
+        }
+        (quest.map.flags || []).forEach((flag, index) => {
             const holder = QuestEngine.flagHolder(flag, allTerritories);
             const marker = L.marker([flag.lat, flag.lng], {
                 icon: L.divIcon({ className: 'flag-marker', html: '🚩', iconSize: [28, 28], iconAnchor: [8, 26] })
             }).bindPopup(`
                 <b>${escapeHtml(quest.title)}</b><br>
-                Flag ${index + 1} · ${status === 'active' ? 'live' : 'starts ' + new Date(quest.startsAt).toLocaleString()}<br>
+                Flag ${index + 1} · ${when}<br>
                 Held by: ${holder ? escapeHtml(competitorName(holder.key)) : 'nobody'}<br>
                 <small>Enclose it in your territory to capture it.</small>
             `).addTo(flagLayer);
-            flagMarkers.set(`${quest.id}:${index}`, marker);
+            flagMarkers.set(`${quest.id}:f${index}`, marker);
+        });
+        const reached = myMarkerIndexes(quest);
+        (quest.map.markers || []).forEach((m, index) => {
+            const radius = m.radiusM || 30;
+            L.circle([m.lat, m.lng], { radius, interactive: false, color: '#7c3aed', weight: 2, fillOpacity: 0.12 }).addTo(flagLayer);
+            const marker = L.marker([m.lat, m.lng], {
+                icon: L.divIcon({ className: `quest-marker${reached.has(index) ? ' reached' : ''}`, html: reached.has(index) ? '✓' : String(index + 1), iconSize: [24, 24], iconAnchor: [12, 12] })
+            }).bindPopup(`
+                <b>${escapeHtml(quest.title)}</b><br>
+                Marker ${index + 1}${m.name ? `: ${escapeHtml(m.name)}` : ''} · ${when}<br>
+                ${reached.has(index) ? '✓ You have reached it' : `Pass within ${radius} m to reach it`}
+                ${quest.rules.markerOrder === 'sequential' ? '<br><small>Markers count in order.</small>' : ''}
+            `).addTo(flagLayer);
+            flagMarkers.set(`${quest.id}:m${index}`, marker);
         });
     }
+}
+
+// Markers this player (or their team, in a team quest) has reached
+function myMarkerIndexes(quest) {
+    const mine = new Set();
+    for (const e of questEvents) {
+        if (e.questId !== quest.id || e.kind !== 'marker') continue;
+        if (quest.participants === 'teams' ? (myTeamId() && e.teamId === myTeamId()) : e.userId === userId) mine.add(e.markerIndex);
+    }
+    return mine;
 }
 
 // --- Panel rendering ---
@@ -1389,7 +1425,8 @@ function renderBanner() {
     `).join('');
     $('statTopPlayer').textContent = leaders.length ? `${playerName(leaders[0].playerId)} · ${leaders[0].total.toFixed(1)} km²` : '-';
     const me = leaders.find(entry => entry.playerId === userId);
-    $('statYou').textContent = me ? `#${me.rank} · ${me.total.toFixed(1)} km²` : 'no land yet';
+    const myPoints = Math.round((players[userId] && players[userId].questPoints) || 0);
+    $('statYou').textContent = (me ? `#${me.rank} · ${me.total.toFixed(1)} km²` : 'no land yet') + (myPoints ? ` · ${myPoints} pts` : '');
 
     const board = teams
         .filter(t => t.name)
@@ -1403,6 +1440,26 @@ function renderBanner() {
         </div>
     `).join('');
     $('statTopTeam').textContent = board.length ? `${board[0].name} · ${board[0].score.toFixed(1)} km²` : '-';
+
+    // Quest points, with quests won / failed (kept by the server)
+    const record = r => `${r.questsWon || 0}W · ${r.questsFailed || 0}F`;
+    const questPlayers = Object.entries(players)
+        .filter(([, p]) => p.questPoints || p.questsWon || p.questsFailed || p.questsCompleted)
+        .sort((a, b) => (b[1].questPoints || 0) - (a[1].questPoints || 0)).slice(0, 20);
+    $('questPlayerRanks').innerHTML = questPlayers.length === 0 ? '<div class="empty">No quest points yet</div>' : questPlayers.map(([id, p], i) => `
+        <div class="leaderboard-item ${id === userId ? 'me' : ''}">
+            <span>${i + 1}. ${escapeHtml(playerName(id))} <small>${record(p)}</small></span>
+            <span>${Math.round(p.questPoints || 0)} pts</span>
+        </div>
+    `).join('');
+    const questTeams = teams.filter(t => t.name && (t.questPoints || t.questsWon || t.questsFailed || t.questsCompleted))
+        .sort((a, b) => (b.questPoints || 0) - (a.questPoints || 0)).slice(0, 20);
+    $('questTeamRanks').innerHTML = questTeams.length === 0 ? '<div class="empty">No quest points yet</div>' : questTeams.map((t, i) => `
+        <div class="leaderboard-item ${t.id === myTeamId() ? 'me' : ''}">
+            <span>${i + 1}. ${escapeHtml(t.name)} <small>${record(t)}</small></span>
+            <span>${Math.round(t.questPoints || 0)} pts</span>
+        </div>
+    `).join('');
 }
 
 const ranksToggle = $('ranksToggle');
@@ -1428,14 +1485,17 @@ function renderMyStats() {
         .toFixed(1);
     const team = teams.find(t => t.id === myTeamId());
     $('myTeamScore').textContent = team ? (team.score || 0).toFixed(2) : '-';
+    const me = players[userId] || {};
+    $('myQuestPoints').textContent = Math.round(me.questPoints || 0);
+    $('myQuestRecord').textContent = `${me.questsWon || 0} / ${me.questsFailed || 0}`;
 }
 
 function renderQuests() {
     const now = Date.now();
     const order = { active: 0, upcoming: 1, ended: 2 };
     const visible = quests
-        .filter(q => QUEST_TYPES[q.type])
-        .map(q => ({ quest: q, status: QuestEngine.status(q, now) }))
+        .filter(q => QUEST_METRICS[QuestRules.normalize(q).metric])
+        .map(q => ({ quest: q, status: QuestRules.status(q, now) }))
         .filter(({ quest, status }) => status !== 'ended' || now - quest.endsAt < 30 * DAY)
         .sort((a, b) => order[a.status] - order[b.status] ||
             (a.status === 'ended' ? b.quest.endsAt - a.quest.endsAt : a.quest.endsAt - b.quest.endsAt));
@@ -1447,52 +1507,164 @@ function renderQuests() {
         : visible.map(({ quest, status }) => questCard(quest, status, now)).join('');
 }
 
-function questCard(quest, status, now) {
-    const type = QUEST_TYPES[quest.type];
+function questRecords() {
+    return { activities, ledger, questEvents, entries, territories: allTerritories };
+}
+
+// A value in the quest's unit, e.g. "4.20 km", "3 captures", "1h 05m"
+function formatQuestValue(quest, value) {
+    const metric = QUEST_METRICS[quest.metric];
+    if (quest.metric === 'flagHold') return QuestEngine.formatDuration(value * 60000);
+    if (['flagCaptures', 'markers', 'activities'].includes(quest.metric)) return `${Math.round(value)} ${metric.unit}`;
+    return `${value.toFixed(2)} ${metric.unit}`;
+}
+
+// "2 of 4 markers", "13.40 of 20.00 km"
+function progressText(quest, value, target) {
+    const whole = ['flagCaptures', 'markers', 'activities'].includes(quest.metric);
+    const unit = quest.metric === 'flagHold' ? '' : ` ${QUEST_METRICS[quest.metric].unit}`;
+    if (quest.metric === 'flagHold') return `${formatQuestValue(quest, value)} of ${formatQuestValue(quest, target)}`;
+    return whole ? `${Math.round(value)} of ${Math.round(target)}${unit}` : `${value.toFixed(2)} of ${target.toFixed(2)}${unit}`;
+}
+
+function describeGoal(quest) {
+    const metric = QUEST_METRICS[quest.metric];
+    const target = QuestRules.target(quest);
+    const targetText = quest.metric === 'markers' && quest.goal.target === 'all' ? `all ${target} markers` : formatQuestValue(quest, target || 0);
+    const who = quest.participants === 'teams' ? 'Teams' : 'Players';
+    const clock = quest.goal.clock === 'personal' ? ', timed from your first activity' : '';
+    if (quest.goal.kind === 'target') return `${who}: reach ${targetText}${clock}`;
+    if (quest.goal.kind === 'race') return `${who}: race to ${targetText}${clock}`;
+    return `${who}: most ${metric.label.toLowerCase()} wins`;
+}
+
+function questChips(quest) {
+    const chips = [];
+    const r = quest.rules;
+    // Only mention which activities count when it differs from the usual (live GPS and GPX uploads)
+    const modeNames = { gps: 'live GPS', gpx: 'GPX uploads', click: 'test mode' };
+    const usual = r.modes.length === 2 && r.modes.includes('gps') && r.modes.includes('gpx');
+    if (!usual) chips.push(`Counts: ${r.modes.map(m => modeNames[m] || m).join(', ')}`);
+    if (r.maxSpeedMph != null) chips.push(`Max ${r.maxSpeedMph} mph`);
+    if (r.minActivityKm != null) chips.push(`Activities of ${r.minActivityKm} km+`);
+    if (quest.metric === 'markers') chips.push(r.markerOrder === 'sequential' ? 'Markers in order' : 'Markers in any order');
+    if (quest.map.area) chips.push('Inside the quest area');
+    if (quest.entry.required) {
+        const fee = quest.entry.fee && quest.entry.fee.amount > 0 ? quest.entry.fee : null;
+        chips.push(fee ? (paymentsEnabled ? `Entry ${fee.amount} ${fee.currency}` : `Entry ${fee.amount} ${fee.currency} (free while testing)`) : 'Entry required');
+    }
+    const places = quest.rewards.places.filter(Boolean);
+    if (places.length && quest.goal.kind !== 'target') chips.push(`🏅 ${places.join(' / ')} pts`);
+    if (quest.rewards.completion) chips.push(`+${quest.rewards.completion} pts for completing`);
+    return chips.map(c => `<span class="chip-rule">${escapeHtml(c)}</span>`).join('');
+}
+
+function questCard(raw, status, now) {
+    const quest = QuestRules.normalize(raw);
+    const metric = QUEST_METRICS[quest.metric];
+    const target = QuestRules.target(quest);
     const timing = status === 'active' ? `Live · ${QuestEngine.formatDuration(quest.endsAt - now)} left`
         : status === 'upcoming' ? `Starts in ${QuestEngine.formatDuration(quest.startsAt - now)}`
         : `Ended ${new Date(quest.endsAt).toLocaleDateString()}`;
 
-    const standings = status === 'upcoming' ? [] : QuestEngine.standings(quest, { ledger, activities, questEvents }, now);
-    const top = standings.slice(0, 5).map(s => `
-        <li class="${isMine(s.key) ? 'me' : ''}">${escapeHtml(competitorName(s.key))}<span>${QuestEngine.formatValue(quest, s.value)}</span></li>
-    `).join('');
-    const myIndex = standings.findIndex(s => isMine(s.key));
-    const you = myIndex >= 5
-        ? `<div class="quest-you">You: #${myIndex + 1} · ${QuestEngine.formatValue(quest, standings[myIndex].value)}</div>`
-        : '';
-    const winner = status === 'ended' && standings.length > 0
-        ? `<div class="quest-winner">🏆 ${escapeHtml(competitorName(standings[0].key))} wins</div>`
-        : '';
-    const empty = status !== 'upcoming' && standings.length === 0 ? '<div class="quest-meta">No scores yet</div>' : '';
+    // The server's standings are authoritative (and final once the quest is settled);
+    // until its first run, work them out here from the same records
+    const saved = raw.final || raw.live;
+    const standings = status === 'upcoming' ? []
+        : saved && saved.standings ? saved.standings
+        : QuestRules.standings(quest, questRecords(), now, { paymentsEnabled });
 
-    const flags = type.metric !== 'flag' ? '' : (quest.flags || []).map((flag, index) => {
+    const doneMark = (row) => quest.goal.kind !== 'leaderboard' && row.completed
+        ? ` ✓${row.timeMs != null ? ` ${QuestEngine.formatDuration(row.timeMs)}` : ''}` : '';
+    const top = standings.slice(0, 5).map(row => `
+        <li class="${isMine(row.key) ? 'me' : ''}">${escapeHtml(competitorName(row.key))}<span>${formatQuestValue(quest, row.value)}${doneMark(row)}</span></li>
+    `).join('');
+
+    // Your progress
+    const mine = standings.find(row => isMine(row.key));
+    let you = '';
+    if (mine && target) {
+        const pct = Math.round(Math.min(1, mine.value / target) * 100);
+        you = `
+            <div class="progress"><div style="width: ${pct}%"></div></div>
+            <div class="quest-you">${mine.completed ? `✓ Completed${mine.timeMs != null ? ` in ${QuestEngine.formatDuration(mine.timeMs)}` : ''}` : `You: ${progressText(quest, mine.value, target)}`}</div>`;
+    } else if (mine && mine.rank > 5) {
+        you = `<div class="quest-you">You: #${mine.rank} · ${formatQuestValue(quest, mine.value)}</div>`;
+    }
+
+    // Outcome once it's over
+    let result = '';
+    if (status === 'ended' && standings.length) {
+        result = `<div class="quest-winner">🏆 ${escapeHtml(competitorName(standings[0].key))} wins</div>`;
+        const outcome = QuestRules.outcomes(quest, standings, quest.endsAt + QUEST_SETTLE_GRACE_MS + 1).find(o => isMine(o.key));
+        if (outcome) result += `<div class="quest-you">Your result: ${{ won: '🏆 Won', completed: '✓ Completed', failed: '✗ Failed' }[outcome.outcome]}</div>`;
+    }
+
+    // Entering
+    const myEntry = entries.find(e => e.questId === quest.id && e.userId === userId && e.status === 'active');
+    let entry = '';
+    if (quest.entry.required && status !== 'ended') {
+        entry = myEntry
+            ? `<div class="quest-meta">✓ You entered ${escapeHtml(new Date(myEntry.enteredAt).toLocaleString())}</div>
+               <button class="small secondary" data-withdraw="${quest.id}">Withdraw</button>`
+            : `<button class="small start" data-enter="${quest.id}">Enter quest</button>`;
+    }
+
+    // Flags and markers, with links to show them on the map
+    const flags = (quest.map.flags || []).map((flag, index) => {
         const holder = QuestEngine.flagHolder(flag, allTerritories);
-        const link = status === 'ended' ? '' : ` · <a href="#" data-flag="${quest.id}:${index}">show</a>`;
+        const link = status === 'ended' ? '' : ` · <a href="#" data-show="${quest.id}:f${index}">show</a>`;
         return `<div class="quest-meta">🚩 Flag ${index + 1}: ${holder ? escapeHtml(competitorName(holder.key)) : 'unclaimed'}${link}</div>`;
     }).join('');
+    const markerCount = (quest.map.markers || []).length;
+    const markers = markerCount && status !== 'ended'
+        ? `<div class="quest-meta">📍 ${myMarkerIndexes(quest).size} of ${markerCount} markers reached · <a href="#" data-show="${quest.id}:m0">show</a></div>`
+        : '';
 
     return `
         <div class="quest-card ${status}">
-            <div class="quest-meta">${timing} · ${escapeHtml(type.label)}</div>
+            <div class="quest-meta">${timing} · ${escapeHtml(metric.label)}</div>
             <h4>${escapeHtml(quest.title)}</h4>
             ${quest.description ? `<p>${escapeHtml(quest.description)}</p>` : ''}
-            ${flags}
-            ${top ? `<ol>${top}</ol>` : empty}
+            <div class="quest-goal">${escapeHtml(describeGoal(quest))}</div>
+            <div class="quest-chips">${questChips(quest)}</div>
+            ${flags}${markers}
             ${you}
-            ${winner}
+            ${top ? `<ol>${top}</ol>` : status !== 'upcoming' ? '<div class="quest-meta">No scores yet</div>' : ''}
+            ${result}
+            ${entry}
         </div>`;
 }
 
-questList.addEventListener('click', (e) => {
-    const target = e.target.closest('[data-flag]');
+// Quest entry goes through the server (it records the time and checks the rules)
+function callServer(name, data) {
+    return firebase.app().functions('us-central1').httpsCallable(name)(data);
+}
+
+questList.addEventListener('click', async (e) => {
+    const target = e.target.closest('[data-show], [data-enter], [data-withdraw]');
     if (!target) return;
     e.preventDefault();
-    const marker = flagMarkers.get(target.dataset.flag);
-    if (marker) {
-        map.setView(marker.getLatLng(), Math.max(map.getZoom(), 14));
-        marker.openPopup();
-        if (isMobile()) closeMenu();
+    if (target.dataset.show) {
+        const marker = flagMarkers.get(target.dataset.show);
+        if (marker) {
+            map.setView(marker.getLatLng(), Math.max(map.getZoom(), 15));
+            marker.openPopup();
+            if (isMobile()) closeMenu();
+        }
+        return;
+    }
+    const questId = target.dataset.enter || target.dataset.withdraw;
+    const entering = Boolean(target.dataset.enter);
+    target.disabled = true;
+    target.textContent = entering ? 'Entering…' : 'Withdrawing…';
+    try {
+        await callServer(entering ? 'enterQuest' : 'withdrawQuest', { questId });
+        showToast(entering ? "You're in! Activities from now on count for this quest." : 'You have withdrawn from the quest.', 'quests');
+    } catch (error) {
+        showToast((entering ? 'Could not enter: ' : 'Could not withdraw: ') + error.message, 'quests');
+        target.disabled = false;
+        target.textContent = entering ? 'Enter quest' : 'Withdraw';
     }
 });
 
@@ -1503,6 +1675,7 @@ const DEFAULT_MIN_PERIMETER_KM = RULES.MIN_PERIMETER_KM;
 function applySettings(settings) {
     const km = Number(settings && settings.minPerimeterKm);
     RULES.MIN_PERIMETER_KM = km > 0 ? km : DEFAULT_MIN_PERIMETER_KM;
+    paymentsEnabled = Boolean(settings && settings.paymentsEnabled);
     document.querySelectorAll('.rule-min-perimeter').forEach(el => el.textContent = RULES.MIN_PERIMETER_KM);
 }
 
