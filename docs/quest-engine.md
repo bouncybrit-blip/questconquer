@@ -20,6 +20,7 @@ Tests: "Quest A" to "Quest I" in [`tests.html`](../tests.html).
 | `rewards` | Points awarded | `places`, `completion`, `split` |
 | `entry` | Who takes part | `required`, `fee` |
 | `startsAt`, `endsAt` | The quest window | timestamps |
+| `units` | How distances, areas and speeds are shown | `km` (default) or `mi` |
 
 Only activities and records **inside the window** count. The base game's rules (loops, perimeter,
 speed, 8 hours) always apply first; quest rules can only narrow what counts, never loosen the game.
@@ -58,6 +59,14 @@ the admin page) and a function turning records into contributions
 - `target`: a number in the metric's unit, or `'all'` for markers (all of them).
 - `clock`: `'quest'` (time from the quest start) or `'personal'` (from the participant's first
   contribution: a time trial, so starting late doesn't matter).
+
+## Units
+
+Each quest is shown in **kilometres** (km, km², km/h) or **miles** (mi, mi², mph), never a mix, on
+the quest builder and on players' quest cards. Stored values don't change with the units: distances
+in km, areas in km², speeds in mph (the game's own limit is in mph), so the server and existing
+quests are unaffected. `QuestRules.toUnits` / `fromUnits` convert, and `formatValue`,
+`progressText`, `describeGoal` and `ruleChips` all use the quest's units.
 
 ## Quest-specific rules
 

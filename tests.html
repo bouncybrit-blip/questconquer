@@ -869,6 +869,21 @@
             }
         });
 
+        test('Quest I2: a quest in miles shows distances, areas and speeds in miles only; stored values stay km/mph', () => {
+            const miles = qdef({ metric: 'distance', units: 'mi', goal: { kind: 'target', target: 8.04672 }, rules: { maxSpeedMph: 12, minActivityKm: 1.609344 } });
+            assert(QuestRules.formatValue(miles, 1.609344) === '1.00 mi', QuestRules.formatValue(miles, 1.609344));
+            assert(QuestRules.describeGoal(miles) === 'Players: reach 5.00 mi', QuestRules.describeGoal(miles));
+            const chips = QuestRules.ruleChips(miles).join(' | ');
+            assert(chips.includes('Max 12 mph') && chips.includes('Activities of 1 mi+') && !/km/.test(chips), chips);
+            const metric = qdef({ metric: 'distance', rules: { maxSpeedMph: 12 } });
+            const kmChips = QuestRules.ruleChips(metric).join(' | ');
+            assert(kmChips.includes('Max 19.3 km/h') && !/mph/.test(kmChips), kmChips);
+            const area = qdef({ metric: 'areaGained', units: 'mi' });
+            assert(QuestRules.formatValue(area, 2.589988110336) === '1.00 mi²', QuestRules.formatValue(area, 2.589988110336));
+            assert(QuestRules.fromUnits('mi', 'distance', 5).toFixed(3) === '8.047', 'miles to km');
+            assert(QuestRules.normalize({ metric: 'distance' }).units === 'km', 'quests default to km');
+        });
+
         test('Quest J: entry quests count only entrants, from when they entered; idle entrants still appear', () => {
             const records = {
                 activities: [act('alice', 'red', 5, 1), act('alice', 'red', 4, 6), act('bob', 'red', 9, 2)],

@@ -9,6 +9,7 @@
  *   map           things on the map       ({ flags, markers, area })
  *   rewards       points awarded          ({ places: [100, 60, 30], completion: 25, split })
  *   entry         who takes part          ({ required, fee: { amount, currency } })
+ *   units         how it's shown          ('km' | 'mi'; values are always stored in km, km² and mph)
  *
  * Entry: a quest can require players to enter it; then only entrants count, from when they
  * entered. A quest can carry an entry fee, but fees only apply when payments are switched on
@@ -30,12 +31,13 @@
 //   integer      values are whole numbers (counts)
 //   uses         what it reads: 'activities' (so activity rules apply), 'flags' or 'territories'
 //   mapElements  what the quest builder must let organisers place: 'flags', 'markers', 'area'
+//   dimension    'distance' or 'area' when the value is shown in the quest's units (stored in km / km²)
 
 const QUEST_METRICS = {
   distance: {
     label: 'Distance',
     integer: false, uses: 'activities', mapElements: [],
-    unit: 'km',
+    unit: 'km', dimension: 'distance',
     description: 'Distance of valid activities during the quest',
     contributions: (quest, records) => QuestRules.eligibleActivities(quest, records)
       .map(a => ({ playerId: a.userId, teamId: a.teamId || null, value: a.distanceKm || 0, at: a.timestamp }))
@@ -53,7 +55,7 @@ const QUEST_METRICS = {
   areaGained: {
     label: 'Territory gained',
     integer: false, uses: 'activities', mapElements: [],
-    unit: 'km²',
+    unit: 'km²', dimension: 'area',
     description: 'Land won minus land lost during the quest (land counts for the team it was won for)',
     contributions: (quest, records) => {
       // Gains come from an activity; check the quest's rules against it. Losses always count.
@@ -73,7 +75,7 @@ const QUEST_METRICS = {
   areaHeld: {
     label: 'Territory held',
     integer: false, uses: 'territories', mapElements: ['area'],
-    unit: 'km²',
+    unit: 'km²', dimension: 'area',
     description: 'Land held right now, optionally only the part inside the quest area',
     snapshot: true,   // a current value, not a running total; the server freezes it when the quest ends
     contributions: (quest, records, now) => (records.territories || []).map((t) => {
@@ -171,6 +173,13 @@ const QUEST_METRICS = {
 // After a quest ends, wait this long for late uploads (e.g. phones syncing) before final results
 const QUEST_SETTLE_GRACE_MS = 15 * 60 * 1000;
 
+// Units a quest is shown in. Stored values never change: distances in km, areas in km², speeds in mph.
+const KM_PER_MILE = 1.609344;
+const QUEST_UNITS = {
+  km: { label: 'Kilometres', distance: 'km', area: 'km²', speed: 'km/h', perKm: 1, perKm2: 1, perMph: KM_PER_MILE },
+  mi: { label: 'Miles', distance: 'mi', area: 'mi²', speed: 'mph', perKm: 1 / KM_PER_MILE, perKm2: 1 / (KM_PER_MILE * KM_PER_MILE), perMph: 1 }
+};
+
 const QUEST_GOALS = {
   leaderboard: { label: 'Leaderboard', description: 'Highest total when the quest ends wins' },
   target: { label: 'Target', description: 'Everyone who reaches the target completes the quest' },
@@ -183,7 +192,8 @@ const QUEST_DEFAULTS = {
   rules: { modes: ['gps', 'gpx'], maxSpeedMph: null, minActivityKm: null, markerOrder: 'any' },
   map: { flags: [], markers: [], area: null },
   rewards: { places: [100, 60, 30], completion: 0, split: 'contribution' },
-  entry: { required: false, fee: null }   // fee: { amount, currency }; ignored while payments are off
+  entry: { required: false, fee: null },  // fee: { amount, currency }; ignored while payments are off
+  units: 'km'
 };
 
 // Old quests (the five fixed types) expressed in the new vocabulary
@@ -219,7 +229,8 @@ class QuestRules {
       rules: { ...QUEST_DEFAULTS.rules, ...(base.rules || {}) },
       map,
       rewards: { ...QUEST_DEFAULTS.rewards, ...(base.rewards || {}) },
-      entry: { ...QUEST_DEFAULTS.entry, ...(base.entry || {}) }
+      entry: { ...QUEST_DEFAULTS.entry, ...(base.entry || {}) },
+      units: QUEST_UNITS[base.units] ? base.units : QUEST_DEFAULTS.units
     };
   }
 
@@ -570,13 +581,41 @@ class QuestRules {
     return `${m}m`;
   }
 
-  // A value in the quest's unit: "4.20 km", "3 captures", "1h 5m"
+  // --- Units: stored values (km, km², mph) <-> the quest's units ---
+
+  // kind: 'distance' (km), 'area' (km²) or 'speed' (mph)
+  static toUnits(units, kind, value) {
+    if (value == null) return value;
+    const u = QUEST_UNITS[units] || QUEST_UNITS.km;
+    return value * { distance: u.perKm, area: u.perKm2, speed: u.perMph }[kind];
+  }
+
+  static fromUnits(units, kind, value) {
+    if (value == null) return value;
+    const u = QUEST_UNITS[units] || QUEST_UNITS.km;
+    return value / { distance: u.perKm, area: u.perKm2, speed: u.perMph }[kind];
+  }
+
+  // The unit label for a quest's metric, e.g. "mi", "km²", "captures"
+  static unitLabel(rawQuest) {
+    const quest = this.normalize(rawQuest);
+    const metric = QUEST_METRICS[quest.metric];
+    return metric.dimension ? QUEST_UNITS[quest.units][metric.dimension] : metric.unit;
+  }
+
+  // A metric value (as stored) in the quest's units
+  static displayValue(quest, value) {
+    const metric = QUEST_METRICS[quest.metric];
+    return metric.dimension ? this.toUnits(quest.units, metric.dimension, value) : value;
+  }
+
+  // A value in the quest's unit: "4.20 km", "2.61 mi", "3 captures", "1h 5m"
   static formatValue(rawQuest, value) {
     const quest = this.normalize(rawQuest);
     const metric = QUEST_METRICS[quest.metric];
     if (quest.metric === 'flagHold') return this.formatDuration(value * 60000);
     if (metric.integer) return `${Math.round(value)} ${metric.unit}`;
-    return `${value.toFixed(2)} ${metric.unit}`;
+    return `${this.displayValue(quest, value).toFixed(2)} ${this.unitLabel(quest)}`;
   }
 
   // "2 of 4 markers", "13.40 of 20.00 km"
@@ -586,7 +625,7 @@ class QuestRules {
     if (quest.metric === 'flagHold') return `${this.formatValue(quest, value)} of ${this.formatValue(quest, target)}`;
     return metric.integer
       ? `${Math.round(value)} of ${Math.round(target)} ${metric.unit}`
-      : `${value.toFixed(2)} of ${target.toFixed(2)} ${metric.unit}`;
+      : `${this.displayValue(quest, value).toFixed(2)} of ${this.displayValue(quest, target).toFixed(2)} ${this.unitLabel(quest)}`;
   }
 
   // The goal in plain words: "Teams: reach 15.00 km", "Players: most distance wins"
@@ -613,8 +652,10 @@ class QuestRules {
       const modeNames = { gps: 'live GPS', gpx: 'GPX uploads', click: 'test mode' };
       const usual = r.modes.length === 2 && r.modes.includes('gps') && r.modes.includes('gpx');
       if (!usual) chips.push(`Counts: ${r.modes.map(m => modeNames[m] || m).join(', ')}`);
-      if (r.maxSpeedMph != null) chips.push(`Max ${r.maxSpeedMph} mph`);
-      if (r.minActivityKm != null) chips.push(`Activities of ${r.minActivityKm} km+`);
+      const u = QUEST_UNITS[quest.units];
+      const round = value => +value.toFixed(1);
+      if (r.maxSpeedMph != null) chips.push(`Max ${round(this.toUnits(quest.units, 'speed', r.maxSpeedMph))} ${u.speed}`);
+      if (r.minActivityKm != null) chips.push(`Activities of ${round(this.toUnits(quest.units, 'distance', r.minActivityKm))} ${u.distance}+`);
     }
     if (quest.metric === 'markers') chips.push(r.markerOrder === 'sequential' ? 'Markers in order' : 'Markers in any order');
     if (quest.map.area) chips.push('Inside the quest area');
@@ -670,4 +711,4 @@ class QuestRules {
   }
 }
 
-if (typeof module !== 'undefined') module.exports = { QUEST_METRICS, QUEST_GOALS, QUEST_DEFAULTS, LEGACY_QUEST_TYPES, QUEST_SETTLE_GRACE_MS, QuestRules };
+if (typeof module !== 'undefined') module.exports = { QUEST_METRICS, QUEST_GOALS, QUEST_UNITS, QUEST_DEFAULTS, LEGACY_QUEST_TYPES, QUEST_SETTLE_GRACE_MS, QuestRules };

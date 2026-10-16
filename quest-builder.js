@@ -145,6 +145,52 @@ $('bGoal').innerHTML = Object.entries(QUEST_GOALS).map(([key, g]) => `<option va
 
 const numberOrNull = value => (value === '' || value == null ? null : Number(value));
 
+// --- Units: the form shows the quest's units, the quest stores km, km² and mph ---
+
+const builderUnits = () => document.querySelector('input[name="bUnits"]:checked').value;
+let shownUnits = 'km';          // the units the number fields currently hold
+const shownValues = {};         // field id -> { kind, text, value }: the stored value behind what's shown, so
+                                // an untouched field saves exactly what was loaded (no rounding drift)
+
+// What each number field measures ('distance', 'area', 'speed'), or null if it has no units
+function fieldKind(id) {
+  if (id === 'bMaxSpeed') return 'speed';
+  if (id === 'bMinKm') return 'distance';
+  return QUEST_METRICS[$('bMetric').value].dimension || null;
+}
+
+// Show a stored value (km, km², mph) in a field, in the given units
+function showStored(id, value, units = builderUnits()) {
+  const kind = fieldKind(id);
+  if (value == null || value === '' || !kind) {
+    $(id).value = value ?? '';
+    delete shownValues[id];
+    return;
+  }
+  const text = String(+QuestRules.toUnits(units, kind, value).toFixed(2));
+  $(id).value = text;
+  shownValues[id] = { kind, text, value };
+}
+
+// A field's value as stored (km, km², mph)
+function readStored(id) {
+  const number = numberOrNull($(id).value);
+  const kind = fieldKind(id);
+  if (number == null || !kind) return number;
+  const shown = shownValues[id];
+  if (shown && shown.kind === kind && shown.text === $(id).value) return shown.value;
+  return QuestRules.fromUnits(shownUnits, kind, number);
+}
+
+const UNIT_FIELDS = ['bTarget', 'bMaxSpeed', 'bMinKm'];
+
+// Switching units converts what's in the fields, so they keep their meaning
+document.querySelectorAll('input[name="bUnits"]').forEach(input => input.addEventListener('change', () => {
+  const stored = UNIT_FIELDS.map(id => [id, readStored(id)]);
+  shownUnits = builderUnits();
+  stored.forEach(([id, value]) => showStored(id, value));
+}));
+
 function toLocalInput(ms) {
   const d = new Date(ms - new Date(ms).getTimezoneOffset() * 60000);
   return d.toISOString().slice(0, 16);
@@ -165,13 +211,13 @@ function readDraft() {
     participants: document.querySelector('input[name="bParticipants"]:checked').value,
     goal: {
       kind: goal,
-      target: goal === 'leaderboard' ? null : allMarkers ? 'all' : numberOrNull($('bTarget').value),
+      target: goal === 'leaderboard' ? null : allMarkers ? 'all' : readStored('bTarget'),
       clock: goal === 'leaderboard' ? 'quest' : $('bClock').value
     },
     rules: {
       modes: [...document.querySelectorAll('#bModes input:checked')].map(i => i.value),
-      maxSpeedMph: numberOrNull($('bMaxSpeed').value),
-      minActivityKm: numberOrNull($('bMinKm').value),
+      maxSpeedMph: readStored('bMaxSpeed'),
+      minActivityKm: readStored('bMinKm'),
       markerOrder: $('bMarkerOrder').value
     },
     map: {
@@ -185,6 +231,7 @@ function readDraft() {
       split: $('bSplit').value
     },
     entry: { required, fee: required && fee > 0 ? { amount: fee, currency: ($('bCurrency').value || 'USD').toUpperCase() } : null },
+    units: builderUnits(),
     startsAt: new Date($('bStart').value).getTime(),
     endsAt: new Date($('bEnd').value).getTime()
   };
@@ -195,14 +242,16 @@ function fillForm(raw) {
   $('bTitle').value = q.title || '';
   $('bDescription').value = q.description || '';
   $('bMetric').value = q.metric;
+  document.querySelectorAll('input[name="bUnits"]').forEach(i => { i.checked = i.value === q.units; });
+  shownUnits = q.units;
   document.querySelectorAll('input[name="bParticipants"]').forEach(i => { i.checked = i.value === q.participants; });
   $('bGoal').value = q.goal.kind;
   $('bAllMarkers').checked = q.goal.target === 'all';
-  $('bTarget').value = q.goal.target === 'all' || q.goal.target == null ? '' : q.goal.target;
+  showStored('bTarget', q.goal.target === 'all' ? null : q.goal.target);
   $('bClock').value = q.goal.clock || 'quest';
   document.querySelectorAll('#bModes input').forEach(i => { i.checked = q.rules.modes.includes(i.value); });
-  $('bMaxSpeed').value = q.rules.maxSpeedMph ?? '';
-  $('bMinKm').value = q.rules.minActivityKm ?? '';
+  showStored('bMaxSpeed', q.rules.maxSpeedMph);
+  showStored('bMinKm', q.rules.minActivityKm);
   $('bMarkerOrder').value = q.rules.markerOrder || 'any';
   $('bPlaces').value = (q.rewards.places || []).join(', ');
   $('bCompletion').value = q.rewards.completion || '';
@@ -233,7 +282,11 @@ function refresh() {
   show('bClockRow', goal !== 'leaderboard');
   show('bAllMarkersRow', metricKey === 'markers');
   $('bTarget').disabled = metricKey === 'markers' && $('bAllMarkers').checked;
-  $('bTargetUnit').textContent = metric.unit;
+  const units = QUEST_UNITS[builderUnits()];
+  $('bTargetUnit').textContent = QuestRules.unitLabel({ metric: metricKey, units: builderUnits() });
+  $('bSpeedUnit').textContent = units.speed;
+  $('bMinUnit').textContent = units.distance;
+  $('bMaxSpeed').placeholder = `game limit: ${+QuestRules.toUnits(builderUnits(), 'speed', RULES.MAX_SPEED_MPH).toFixed(1)}`;
   show('bRulesSet', metric.uses === 'activities');
   show('bOrderRow', metricKey === 'markers');
   show('bMapSet', metric.mapElements.length > 0);

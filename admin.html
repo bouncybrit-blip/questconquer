@@ -47,6 +47,10 @@
                         <legend>Basics</legend>
                         <input type="text" id="bTitle" placeholder="Title" maxlength="80" />
                         <textarea id="bDescription" placeholder="Description players will see (optional)" maxlength="500"></textarea>
+                        <div class="segmented" id="bUnits" title="Distances, areas and speeds in this quest, for the form and for players">
+                            <label><input type="radio" name="bUnits" value="km" checked> Kilometres</label>
+                            <label><input type="radio" name="bUnits" value="mi"> Miles</label>
+                        </div>
                     </fieldset>
 
                     <fieldset>
@@ -84,8 +88,8 @@
                             <label class="check"><input type="checkbox" value="click"> Test mode (click)</label>
                         </div>
                         <div class="inline-fields">
-                            <label class="field">Max speed (mph) <input type="number" id="bMaxSpeed" min="1" step="0.5" placeholder="game limit" /></label>
-                            <label class="field">Min activity (km) <input type="number" id="bMinKm" min="0" step="0.1" placeholder="none" /></label>
+                            <label class="field">Max speed (<span id="bSpeedUnit">km/h</span>) <input type="number" id="bMaxSpeed" min="1" step="0.5" placeholder="game limit" /></label>
+                            <label class="field">Min activity (<span id="bMinUnit">km</span>) <input type="number" id="bMinKm" min="0" step="0.1" placeholder="none" /></label>
                         </div>
                         <label class="field" id="bOrderRow">Markers count
                             <select id="bMarkerOrder">
