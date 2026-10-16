@@ -14,6 +14,10 @@
  * backdated). evaluateQuests runs every 5 minutes: it saves live standings on each quest,
  * records points and outcomes (won / completed / failed) exactly once, keeps running
  * totals on players and teams, and freezes final results after a quest ends.
+ *
+ * Teams: teamAction handles every membership change (create, join, leave, invite,
+ * respond to an invite, remove a member, hand over captaincy, join policy, dissolve), so
+ * membership can't be changed from the browser. Whoever creates a team is its captain.
  */
 
 const { onDocumentWritten } = require('firebase-functions/v2/firestore');
@@ -29,6 +33,7 @@ Object.assign(global, require('./shared/territory-lib'));
 Object.assign(global, require('./shared/conflict-resolver'));
 Object.assign(global, require('./shared/quests'));
 Object.assign(global, require('./shared/quest-engine'));
+const { TeamManager } = require('./shared/team-manager');
 const { ClaimEngine } = require('./shared/claim-engine');
 
 initializeApp();
@@ -252,6 +257,10 @@ exports.enterQuest = onCall(async (request) => {
   }
 
   const player = (await db.collection('players').doc(userId).get()).data() || {};
+  if (quest.participants === 'teams' && !player.teamId) {
+    // The app sends the player to the Team page, then enters them once they've joined
+    throw new HttpsError('failed-precondition', 'This is a team quest: join or create a team to enter it', { reason: 'needs-team' });
+  }
   const ref = db.collection('entries').doc(`${quest.id}_${userId}`);
   const existing = await ref.get();
   if (existing.exists && existing.data().status === 'active') return { entered: true, enteredAt: existing.data().enteredAt };
@@ -393,4 +402,202 @@ async function evaluateQuest(rawQuest, now, options) {
 
   logger.info('Evaluated quest', { questId: quest.id, participants: standings.length, awards: awards.length, outcomes: outcomes.length, finalize });
 }
+
+// --- Teams ---
+
+const captainOf = team => team.captainId || team.founder || null;   // older teams: the founder is captain
+
+async function logTeamEvent(type, userId, details) {
+  const player = (await db.collection('players').doc(userId).get()).data() || {};
+  await db.collection('events').add(clean({
+    type, source: 'server', userId, userName: player.name || null, teamId: player.teamId || null,
+    timestamp: Date.now(), ...details
+  }));
+}
+
+async function loadTeam(teamId) {
+  if (typeof teamId !== 'string' || !teamId) throw new HttpsError('invalid-argument', 'Which team?');
+  const doc = await db.collection('teams').doc(teamId).get();
+  if (!doc.exists || doc.data().dissolved) throw new HttpsError('not-found', 'That team no longer exists');
+  return { id: doc.id, ...doc.data() };
+}
+
+async function membersOf(teamId) {
+  const snap = await db.collection('players').where('teamId', '==', teamId).get();
+  return snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+}
+
+// Leave the current team first (captains of a team with other members must hand over first)
+async function leaveCurrentTeam(userId, player) {
+  if (!player.teamId) return;
+  const current = await db.collection('teams').doc(player.teamId).get();
+  if (current.exists && !current.data().dissolved && captainOf(current.data()) === userId) {
+    const others = (await membersOf(player.teamId)).filter(m => m.id !== userId);
+    if (others.length) {
+      throw new HttpsError('failed-precondition', `You're captain of ${current.data().name}: make another member captain (or dissolve the team) first`);
+    }
+    await dissolve(player.teamId, userId, 'captain left');
+    return;
+  }
+  await db.collection('players').doc(userId).set({ teamId: null, teamJoinedAt: null }, { merge: true });
+}
+
+async function joinTeam(userId, team) {
+  await db.collection('players').doc(userId).set({ teamId: team.id, teamJoinedAt: Date.now() }, { merge: true });
+  // Any other pending invitations to this team are no longer needed
+  const invites = await db.collection('invites').where('toUserId', '==', userId).where('status', '==', 'pending').get();
+  for (const doc of invites.docs) {
+    if (doc.data().teamId === team.id) await doc.ref.update({ status: 'accepted', respondedAt: Date.now() });
+  }
+}
+
+async function dissolve(teamId, userId, reason) {
+  const members = await membersOf(teamId);
+  const batch = db.batch();
+  for (const m of members) batch.set(db.collection('players').doc(m.id), { teamId: null, teamJoinedAt: null }, { merge: true });
+  batch.set(db.collection('teams').doc(teamId), { dissolved: true, dissolvedAt: Date.now(), dissolvedBy: userId }, { merge: true });
+  const invites = await db.collection('invites').where('teamId', '==', teamId).where('status', '==', 'pending').get();
+  for (const doc of invites.docs) batch.update(doc.ref, { status: 'cancelled', respondedAt: Date.now() });
+  await batch.commit();
+  await logTeamEvent('team_dissolve', userId, { dissolvedTeamId: teamId, members: members.length, reason });
+}
+
+function requireCaptain(team, userId) {
+  if (captainOf(team) !== userId) throw new HttpsError('permission-denied', 'Only the team captain can do that');
+}
+
+exports.teamAction = onCall(async (request) => {
+  const userId = requireMember(request);
+  const data = request.data || {};
+  const player = (await db.collection('players').doc(userId).get()).data() || {};
+
+  switch (data.action) {
+    case 'create': {
+      const name = String(data.name || '').trim();
+      const check = TeamManager.validateTeamName(name);
+      if (!check.valid) throw new HttpsError('invalid-argument', check.error);
+      const taken = (await db.collection('teams').get()).docs
+        .some(doc => !doc.data().dissolved && String(doc.data().name || '').toLowerCase() === name.toLowerCase());
+      if (taken) throw new HttpsError('already-exists', 'A team with that name already exists');
+      await leaveCurrentTeam(userId, player);
+      const ref = await db.collection('teams').add({
+        name, captainId: userId, founder: userId, joinPolicy: data.joinPolicy === 'invite' ? 'invite' : 'open',
+        createdAt: new Date().toISOString()
+      });
+      await joinTeam(userId, { id: ref.id });
+      await logTeamEvent('team_create', userId, { newTeamId: ref.id, teamName: name });
+      return { teamId: ref.id };
+    }
+
+    case 'join': {
+      const team = await loadTeam(data.teamId);
+      if (player.teamId === team.id) return { teamId: team.id };
+      if (team.joinPolicy === 'invite') {
+        const invited = await db.collection('invites').where('toUserId', '==', userId).where('status', '==', 'pending').get();
+        if (!invited.docs.some(doc => doc.data().teamId === team.id)) {
+          throw new HttpsError('permission-denied', `${team.name} is invite only: ask the captain to invite you`);
+        }
+      }
+      const fromTeamId = player.teamId || null;
+      await leaveCurrentTeam(userId, player);
+      await joinTeam(userId, team);
+      await logTeamEvent('team_change', userId, { fromTeamId, toTeamId: team.id, toTeamName: team.name });
+      return { teamId: team.id };
+    }
+
+    case 'leave': {
+      if (!player.teamId) return { teamId: null };
+      const fromTeamId = player.teamId;
+      await leaveCurrentTeam(userId, player);
+      await logTeamEvent('team_change', userId, { fromTeamId, toTeamId: null });
+      return { teamId: null };
+    }
+
+    case 'invite': {
+      const team = await loadTeam(player.teamId);
+      requireCaptain(team, userId);
+      const target = await db.collection('players').doc(String(data.toUserId || '')).get();
+      if (!target.exists) throw new HttpsError('not-found', 'That player no longer exists');
+      if (target.data().teamId === team.id) throw new HttpsError('already-exists', `${target.data().name || 'They'} is already in your team`);
+      const pending = await db.collection('invites').where('toUserId', '==', target.id).where('status', '==', 'pending').get();
+      if (pending.docs.some(doc => doc.data().teamId === team.id)) return { invited: true };
+      await db.collection('invites').add({
+        teamId: team.id, teamName: team.name, fromUserId: userId, fromName: player.name || null,
+        toUserId: target.id, toName: target.data().name || null, status: 'pending', createdAt: Date.now()
+      });
+      await logTeamEvent('team_invite', userId, { invitedUserId: target.id, invitedName: target.data().name || null });
+      return { invited: true };
+    }
+
+    case 'cancelInvite': {
+      const ref = db.collection('invites').doc(String(data.inviteId || ''));
+      const invite = await ref.get();
+      if (!invite.exists || invite.data().status !== 'pending') return { cancelled: true };
+      const team = await loadTeam(invite.data().teamId);
+      if (captainOf(team) !== userId && invite.data().fromUserId !== userId) {
+        throw new HttpsError('permission-denied', 'Only the team captain can cancel invitations');
+      }
+      await ref.update({ status: 'cancelled', respondedAt: Date.now() });
+      return { cancelled: true };
+    }
+
+    case 'respond': {
+      const ref = db.collection('invites').doc(String(data.inviteId || ''));
+      const invite = await ref.get();
+      if (!invite.exists || invite.data().toUserId !== userId) throw new HttpsError('not-found', 'That invitation no longer exists');
+      if (invite.data().status !== 'pending') throw new HttpsError('failed-precondition', 'That invitation has already been answered or cancelled');
+      if (!data.accept) {
+        await ref.update({ status: 'declined', respondedAt: Date.now() });
+        return { teamId: player.teamId || null };
+      }
+      const team = await loadTeam(invite.data().teamId);
+      const fromTeamId = player.teamId || null;
+      await leaveCurrentTeam(userId, player);
+      await joinTeam(userId, team);
+      await ref.update({ status: 'accepted', respondedAt: Date.now() });
+      await logTeamEvent('team_change', userId, { fromTeamId, toTeamId: team.id, toTeamName: team.name, viaInvite: true });
+      return { teamId: team.id };
+    }
+
+    case 'remove': {
+      const team = await loadTeam(player.teamId);
+      requireCaptain(team, userId);
+      if (data.userId === userId) throw new HttpsError('invalid-argument', 'Captains leave with "Leave team" (after handing over), not by removing themselves');
+      const member = await db.collection('players').doc(String(data.userId || '')).get();
+      if (!member.exists || member.data().teamId !== team.id) throw new HttpsError('not-found', 'That player is not in your team');
+      await member.ref.set({ teamId: null, teamJoinedAt: null }, { merge: true });
+      await logTeamEvent('team_remove_member', userId, { removedUserId: member.id, removedName: member.data().name || null });
+      return { removed: true };
+    }
+
+    case 'makeCaptain': {
+      const team = await loadTeam(player.teamId);
+      requireCaptain(team, userId);
+      const member = await db.collection('players').doc(String(data.userId || '')).get();
+      if (!member.exists || member.data().teamId !== team.id) throw new HttpsError('not-found', 'That player is not in your team');
+      await db.collection('teams').doc(team.id).update({ captainId: member.id });
+      await logTeamEvent('team_captain', userId, { newCaptainId: member.id, newCaptainName: member.data().name || null });
+      return { captainId: member.id };
+    }
+
+    case 'setPolicy': {
+      const team = await loadTeam(player.teamId);
+      requireCaptain(team, userId);
+      const joinPolicy = data.joinPolicy === 'invite' ? 'invite' : 'open';
+      await db.collection('teams').doc(team.id).update({ joinPolicy });
+      await logTeamEvent('team_policy', userId, { joinPolicy });
+      return { joinPolicy };
+    }
+
+    case 'dissolve': {
+      const team = await loadTeam(player.teamId);
+      requireCaptain(team, userId);
+      await dissolve(team.id, userId, 'dissolved by captain');
+      return { dissolved: true };
+    }
+
+    default:
+      throw new HttpsError('invalid-argument', 'Unknown team action');
+  }
+});
 

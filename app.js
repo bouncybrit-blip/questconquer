@@ -65,7 +65,9 @@ let quests = [];                 // [{ id, title, description, type, startsAt, e
 let ledger = [];                 // [{ teamId, userId, delta, reason, timestamp }]
 let activities = [];             // [{ userId, teamId, mode, distanceKm, counted, timestamp }]
 let questEvents = [];
-let entries = [];                // quest entries (written by the server's enterQuest / withdrawQuest)
+let entries = [];
+let invites = [];                // team invitations (written by the server's teamAction)
+let pendingQuestEntry = null;     // team quest to enter once the player has a team                // quest entries (written by the server's enterQuest / withdrawQuest)
 let paymentsEnabled = false;      // game setting; paid quest entry stays off during testing            // [{ questId, flagIndex, holderKey, timestamp }]
 const flagMarkers = new Map();   // '<questId>:<index>' -> marker
 
@@ -83,7 +85,6 @@ const closureEl = $('closure');
 const durationEl = $('duration');
 const messageEl = $('message');
 const userNameInput = $('userName');
-const teamSelect = $('teamSelect');
 const timeRemainingEl = $('timeRemaining');
 const speedEl = $('speed');
 const speedWarningEl = $('speedWarning');
@@ -250,7 +251,8 @@ function invalidate(...parts) {
             renderBanner();
             renderMyStats();
             renderQuests();
-            renderTeamSelect();
+            renderTeamLine();
+            renderTeamPage();
         }
     });
 }
@@ -465,6 +467,12 @@ function loadData() {
         (error) => console.error('Failed to load settings:', error)
     );
 
+    listen('invites', (docs) => {
+        invites = docs;
+        announceInvites();
+        invalidate('panel');
+    });
+
     listen('entries', (docs) => {
         entries = docs;
         invalidate('panel');
@@ -516,15 +524,6 @@ function teammateIds() {
     const teamId = myTeamId();
     if (!teamId) return [];
     return Object.keys(players).filter(id => id !== userId && players[id].teamId === teamId);
-}
-
-function renderTeamSelect() {
-    if (document.activeElement === teamSelect) return;
-    const options = [`<option value="">No team</option>`]
-        .concat(teams.filter(t => t.name).map(t => `<option value="${t.id}">Team: ${escapeHtml(t.name)}</option>`))
-        .concat([`<option value="__new">+ Create team…</option>`]);
-    teamSelect.innerHTML = options.join('');
-    teamSelect.value = myTeamId();
 }
 
 function savePlayer(fields) {
@@ -592,31 +591,6 @@ function flushPendingEvents() {
 function routeForLog(points) {
     return JSON.stringify(TerritoryLib.simplifyRoute(points).map(([lat, lng]) => [+lng.toFixed(6), +lat.toFixed(6)]));
 }
-
-teamSelect.addEventListener('change', async () => {
-    let teamId = teamSelect.value;
-    try {
-        if (teamId === '__new') {
-            const name = (prompt('Team name') || '').trim();
-            const check = TeamManager.validateTeamName(name);
-            if (!check.valid) {
-                if (name) showMessage(check.error, 'error');
-                teamSelect.value = myTeamId();
-                return;
-            }
-            const ref = await db.collection('teams').add({ name, founder: userId, createdAt: new Date().toISOString() });
-            teamId = ref.id;
-            logEvent('team_create', { newTeamId: teamId, teamName: name });
-        }
-        const fromTeam = teamOf(userId);
-        await savePlayer({ teamId: teamId || null });
-        logEvent('team_change', { fromTeamId: fromTeam, toTeamId: teamId || null, toTeamName: teamId ? teamName(teamId) : null });
-    } catch (error) {
-        showMessage('Failed to change team: ' + error.message, 'error');
-        logEvent('team_change_failed', { toTeamId: teamId || null, reason: error.message, errorCode: error.code || null });
-        teamSelect.value = myTeamId();
-    }
-});
 
 // --- Recording an activity ---
 
@@ -918,7 +892,6 @@ function setControlsActive(isActive) {
     finishBtn.disabled = !isActive;
     cancelBtn.disabled = !isActive;
     userNameInput.disabled = isActive;
-    teamSelect.disabled = isActive;
     modeInputs.forEach(input => input.disabled = isActive);
     statusEl.classList.toggle('active', isActive);
     bannerStartBtn.disabled = false;
@@ -1450,7 +1423,7 @@ function renderBanner() {
         .sort((a, b) => b.score - a.score);
     $('teamRanks').innerHTML = board.length === 0 ? '<div class="empty">No team scores yet</div>' : board.slice(0, 20).map((t, i) => `
         <div class="leaderboard-item ${t.id === myTeamId() ? 'me' : ''}">
-            <span>${i + 1}. ${escapeHtml(t.name)} (${t.memberCount})</span>
+            <span>${i + 1}. ${escapeHtml(t.name)}${t.dissolved ? ' <small>dissolved</small>' : ` (${t.memberCount})`}</span>
             <span>${t.score.toFixed(2)} km²</span>
         </div>
     `).join('');
@@ -1591,6 +1564,8 @@ function questCard(raw, status, now) {
         const link = status === 'ended' ? '' : ` · <a href="#" data-show="${quest.id}:f${index}">show</a>`;
         return `<div class="quest-meta">🚩 Flag ${index + 1}: ${holder ? escapeHtml(competitorName(holder.key)) : 'unclaimed'}${link}</div>`;
     }).join('');
+    const teamless = quest.participants === 'teams' && !myTeamId() && status !== 'ended'
+        ? '<div class="quest-meta team-needed">👥 Team quest: <a href="#" data-goto-team>join or create a team</a> to take part</div>' : '';
     const markerCount = (quest.map.markers || []).length;
     const markers = markerCount && status !== 'ended'
         ? `<div class="quest-meta">📍 ${myMarkerIndexes(quest).size} of ${markerCount} markers reached · <a href="#" data-show="${quest.id}:m0">show</a></div>`
@@ -1603,6 +1578,7 @@ function questCard(raw, status, now) {
             ${quest.description ? `<p>${escapeHtml(quest.description)}</p>` : ''}
             <div class="quest-goal">${escapeHtml(QuestRules.describeGoal(quest))}</div>
             <div class="quest-chips">${questChips(quest)}</div>
+            ${teamless}
             ${flags}${markers}
             ${you}
             ${top ? `<ol>${top}</ol>` : status !== 'upcoming' ? '<div class="quest-meta">No scores yet</div>' : ''}
@@ -1617,6 +1593,11 @@ function callServer(name, data) {
 }
 
 questList.addEventListener('click', async (e) => {
+    if (e.target.closest('[data-goto-team]')) {
+        e.preventDefault();
+        goToTeamPage();
+        return;
+    }
     const target = e.target.closest('[data-show], [data-enter], [data-withdraw]');
     if (!target) return;
     e.preventDefault();
@@ -1637,9 +1618,257 @@ questList.addEventListener('click', async (e) => {
         await callServer(entering ? 'enterQuest' : 'withdrawQuest', { questId });
         showToast(entering ? "You're in! Activities from now on count for this quest." : 'You have withdrawn from the quest.', 'quests');
     } catch (error) {
+        if (error.details && error.details.reason === 'needs-team') {
+            // Team quest without a team: pick one, then they're entered automatically
+            pendingQuestEntry = questId;
+            goToTeamPage();
+            showToast('This is a team quest: join or create a team and you\'ll be entered automatically.', 'team');
+            target.disabled = false;
+            target.textContent = 'Enter quest';
+            return;
+        }
         showToast((entering ? 'Could not enter: ' : 'Could not withdraw: ') + error.message, 'quests');
         target.disabled = false;
         target.textContent = entering ? 'Enter quest' : 'Withdraw';
+    }
+});
+
+// --- Teams: team line on Play, and the Team page ---
+// Membership changes go through the server (teamAction); whoever creates a team is its captain.
+
+const teamPage = $('teamPage');
+
+function captainOf(team) {
+    return team ? (team.captainId || team.founder || null) : null;
+}
+
+function myTeam() {
+    return teams.find(t => t.id === myTeamId() && !t.dissolved) || null;
+}
+
+function goToTeamPage() {
+    if (isMobile()) openMenu('team');
+    else showTab('team');
+}
+
+function renderTeamLine() {
+    const team = myTeam();
+    $('teamLine').innerHTML = team
+        ? `Team: <b>${escapeHtml(team.name)}</b>${captainOf(team) === userId ? ' 👑 captain' : ''} · <a href="#" data-goto-team>Team page</a>`
+        : `No team · <a href="#" data-goto-team>Join or create a team</a>`;
+}
+
+$('teamLine').addEventListener('click', (e) => {
+    if (!e.target.closest('[data-goto-team]')) return;
+    e.preventDefault();
+    goToTeamPage();
+});
+
+// Pop up new invitations once per device
+function announceInvites() {
+    const seen = Number(storageGet('tc.invitesSeen')) || 0;
+    const fresh = invites.filter(i => i.toUserId === userId && i.status === 'pending' && i.createdAt > seen)
+        .sort((a, b) => b.createdAt - a.createdAt);
+    if (fresh.length) showToast(`👥 ${fresh[0].fromName || 'A captain'} invited you to join ${fresh[0].teamName}. Open the Team tab to answer.`, 'team');
+    storageSet('tc.invitesSeen', String(Math.max(seen, ...invites.map(i => i.createdAt || 0))));
+}
+
+function landHeld(id) {
+    return allTerritories.filter(t => t.userId === id).reduce((sum, t) => sum + t.area, 0);
+}
+
+function renderTeamPage() {
+    if (!teamPage) return;
+    // Don't redraw under someone who is typing in a team form
+    if (teamPage.contains(document.activeElement) && ['INPUT', 'SELECT'].includes(document.activeElement.tagName)) return;
+    const myInvites = invites.filter(i => i.toUserId === userId && i.status === 'pending');
+    $('teamBadge').textContent = myInvites.length || '';
+    const team = myTeam();
+    teamPage.innerHTML = team ? teamView(team) : noTeamView(myInvites);
+}
+
+function noTeamView(myInvites) {
+    const quest = pendingQuestEntry && quests.find(q => q.id === pendingQuestEntry);
+    const open = teams.filter(t => t.name && !t.dissolved)
+        .map(t => ({ ...t, members: Object.values(players).filter(p => p.teamId === t.id).length }))
+        .sort((a, b) => b.members - a.members);
+    return `
+        ${quest ? `<div class="notice">Join or create a team to enter <b>${escapeHtml(quest.title)}</b>. You'll be entered automatically.</div>` : ''}
+        ${myInvites.length ? `<h3>Invitations</h3>${myInvites.map(i => `
+            <div class="team-row">
+                <span><b>${escapeHtml(i.teamName)}</b><br><small>Invited by ${escapeHtml(i.fromName || 'the captain')}</small></span>
+                <span><button class="small start" data-team-action="respond" data-invite="${i.id}" data-accept="1">Join</button>
+                <button class="small secondary" data-team-action="respond" data-invite="${i.id}">Decline</button></span>
+            </div>`).join('')}` : ''}
+        <h3>You're not in a team</h3>
+        <p class="quest-meta">Teams share territory credit, compete in team quests and protect each other's land.</p>
+        <h3>Teams</h3>
+        ${open.length ? open.map(t => `
+            <div class="team-row">
+                <span><b>${escapeHtml(t.name)}</b><br><small>${t.members} member${t.members === 1 ? '' : 's'} · captain ${escapeHtml(playerName(captainOf(t)))} · ${(t.score || 0).toFixed(1)} km² won</small></span>
+                <span>${t.joinPolicy === 'invite' ? '<small>Invite only</small>' : `<button class="small start" data-team-action="join" data-team="${t.id}">Join</button>`}</span>
+            </div>`).join('') : '<div class="empty">No teams yet. Start one!</div>'}
+        <h3>Create a team</h3>
+        <form id="createTeamForm">
+            <input type="text" id="newTeamName" placeholder="Team name" maxlength="50" />
+            <select id="newTeamPolicy">
+                <option value="open">Open: anyone can join</option>
+                <option value="invite">Invite only</option>
+            </select>
+            <button type="submit" class="small finish">Create team</button>
+        </form>
+        <p class="quest-meta">You'll be the captain: you can invite and remove members, hand over the captaincy and dissolve the team.</p>`;
+}
+
+function teamView(team) {
+    const now = Date.now();
+    const captainId = captainOf(team);
+    const amCaptain = captainId === userId;
+    const members = Object.entries(players).filter(([, p]) => p.teamId === team.id)
+        .sort((a, b) => (b[0] === captainId) - (a[0] === captainId) || landHeld(b[0]) - landHeld(a[0]));
+    const heldNow = members.reduce((sum, [id]) => sum + landHeld(id), 0);
+
+    const memberRows = members.map(([id, p]) => `
+        <div class="team-row ${id === userId ? 'me' : ''}">
+            <span>${isQuesting(p, now) ? '<span class="live-dot" title="Questing now"></span>' : ''}<b>${escapeHtml(playerName(id))}</b>${id === captainId ? ' 👑' : ''}
+                <br><small>${landHeld(id).toFixed(2)} km² held · ${Math.round(p.questPoints || 0)} quest pts · ${p.questsWon || 0}W ${p.questsFailed || 0}F</small></span>
+            <span>${amCaptain && id !== userId ? `
+                <button class="small secondary" data-team-action="makeCaptain" data-user="${id}">Make captain</button>
+                <button class="small cancel" data-team-action="remove" data-user="${id}">Remove</button>` : ''}</span>
+        </div>`).join('');
+
+    // Team quests: our progress, and which members are taking part
+    const teamQuests = quests.map(raw => ({ raw, quest: QuestRules.normalize(raw), status: QuestRules.status(raw, now) }))
+        .filter(({ quest, status }) => quest.participants === 'teams' && QUEST_METRICS[quest.metric] && (status !== 'ended' || now - quest.endsAt < 7 * DAY))
+        .sort((a, b) => a.quest.endsAt - b.quest.endsAt);
+    const questRows = teamQuests.map(({ raw, quest, status }) => {
+        const standings = status === 'upcoming' ? [] : QuestRules.standings(quest, questRecords(), now, { paymentsEnabled });
+        const row = standings.find(r => r.key === `team:${team.id}`);
+        const target = QuestRules.target(quest);
+        const contributors = row ? Object.entries(row.contributors).sort((a, b) => b[1].value - a[1].value) : [];
+        const entered = entries.filter(e => e.questId === quest.id && e.status === 'active' && players[e.userId] && players[e.userId].teamId === team.id);
+        const myEntry = entered.find(e => e.userId === userId);
+        const timing = status === 'active' ? `${QuestRules.formatDuration(quest.endsAt - now)} left`
+            : status === 'upcoming' ? `starts in ${QuestRules.formatDuration(quest.startsAt - now)}` : 'ended';
+        return `
+            <div class="quest-card ${status}">
+                <div class="quest-meta">${timing} · ${escapeHtml(QUEST_METRICS[quest.metric].label)}</div>
+                <h4>${escapeHtml(quest.title)}</h4>
+                <div class="quest-goal">${escapeHtml(QuestRules.describeGoal(quest))}</div>
+                ${row && target ? `<div class="progress"><div style="width: ${Math.round(Math.min(1, row.value / target) * 100)}%"></div></div>` : ''}
+                <div class="quest-you">${row ? `${row.completed ? '✓ Completed · ' : ''}Team: ${target ? QuestRules.progressText(quest, row.value, target) : QuestRules.formatValue(quest, row.value)} · #${row.rank}` : status === 'upcoming' ? 'Not started yet' : 'No score yet'}</div>
+                ${contributors.length ? `<div class="quest-meta">Taking part:</div><ul class="contributors">${contributors.map(([pid, c]) => `<li>${escapeHtml(playerName(pid))}<span>${QuestRules.formatValue(quest, c.value)}</span></li>`).join('')}</ul>` : ''}
+                ${quest.entry.required ? `<div class="quest-meta">${entered.length} of ${members.length} members entered</div>
+                    ${status !== 'ended' && !myEntry ? `<button class="small start" data-enter="${quest.id}">Enter quest</button>` : ''}` : ''}
+            </div>`;
+    }).join('');
+
+    // Captain tools
+    const outsiders = Object.entries(players).filter(([id, p]) => p.teamId !== team.id && p.name).sort((a, b) => a[1].name.localeCompare(b[1].name));
+    const sentInvites = invites.filter(i => i.teamId === team.id && i.status === 'pending');
+    const captainTools = amCaptain ? `
+        <h3>Captain tools</h3>
+        <form id="inviteForm" class="inline-row">
+            <select id="inviteWho"><option value="">Invite a player…</option>${outsiders.map(([id, p]) => `<option value="${id}">${escapeHtml(p.name)}${p.teamId ? ` (in ${escapeHtml(teamName(p.teamId))})` : ''}</option>`).join('')}</select>
+            <button type="submit" class="small finish">Invite</button>
+        </form>
+        ${sentInvites.length ? `<div class="quest-meta">Waiting for an answer:</div>${sentInvites.map(i => `
+            <div class="team-row"><span>${escapeHtml(i.toName || 'Player')}</span><span><button class="small secondary" data-team-action="cancelInvite" data-invite="${i.id}">Cancel</button></span></div>`).join('')}` : ''}
+        <label class="field">Who can join
+            <select id="teamPolicy">
+                <option value="open" ${team.joinPolicy !== 'invite' ? 'selected' : ''}>Anyone (open team)</option>
+                <option value="invite" ${team.joinPolicy === 'invite' ? 'selected' : ''}>Invited players only</option>
+            </select>
+        </label>
+        <button class="small cancel" data-team-action="dissolve">Dissolve team</button>
+        ${members.length > 1 ? '<p class="quest-meta">To leave, make another member captain first.</p>' : '<button class="small secondary" data-team-action="leave">Leave (dissolves the team)</button>'}`
+        : '<button class="small secondary" data-team-action="leave">Leave team</button>';
+
+    return `
+        <h3>${escapeHtml(team.name)}</h3>
+        <div class="quest-meta">Captain ${escapeHtml(playerName(captainId))} · ${team.joinPolicy === 'invite' ? 'invite only' : 'open team'} · ${members.length} member${members.length === 1 ? '' : 's'}</div>
+        <div class="my-stats">
+            <div class="stat"><div class="value">${(team.score || 0).toFixed(2)}</div><div class="label">Land won (km²)</div></div>
+            <div class="stat"><div class="value">${heldNow.toFixed(2)}</div><div class="label">Members' land now (km²)</div></div>
+            <div class="stat"><div class="value">${Math.round(team.questPoints || 0)}</div><div class="label">Quest points</div></div>
+            <div class="stat"><div class="value">${team.questsWon || 0} / ${team.questsFailed || 0}</div><div class="label">Quests won / failed</div></div>
+        </div>
+        <h3>Members</h3>
+        ${memberRows}
+        <h3>Team quests</h3>
+        ${questRows || '<div class="empty">No team quests right now</div>'}
+        ${captainTools}`;
+}
+
+// Team actions go through the server, then the page updates from the database
+async function teamAction(payload, confirmText) {
+    if (confirmText && !confirm(confirmText)) return;
+    try {
+        await callServer('teamAction', payload);
+        const team = myTeam();
+        const joined = payload.action === 'create' || payload.action === 'join' || (payload.action === 'respond' && payload.accept);
+        if (joined && pendingQuestEntry) {
+            const questId = pendingQuestEntry;
+            pendingQuestEntry = null;
+            try {
+                await callServer('enterQuest', { questId });
+                showToast("You're in a team and entered in the quest!", 'quests');
+            } catch (error) {
+                showToast('Joined the team, but could not enter the quest: ' + error.message, 'quests');
+            }
+        } else if (payload.action === 'create') {
+            showToast(`Team created. You're the captain${team ? ` of ${team.name}` : ''}.`, 'team');
+        }
+    } catch (error) {
+        showToast(error.message, 'team');
+    }
+}
+
+teamPage.addEventListener('click', (e) => {
+    if (e.target.closest('[data-enter]')) {
+        // Entering from the Team page works like the Quests tab
+        e.preventDefault();
+        const button = e.target.closest('[data-enter]');
+        button.disabled = true;
+        callServer('enterQuest', { questId: button.dataset.enter })
+            .then(() => showToast("You're in! Activities from now on count for this quest.", 'team'))
+            .catch(error => { showToast('Could not enter: ' + error.message, 'team'); button.disabled = false; });
+        return;
+    }
+    const button = e.target.closest('[data-team-action]');
+    if (!button) return;
+    const { teamAction: action, team, user, invite, accept } = button.dataset;
+    const name = user ? playerName(user) : '';
+    const confirms = {
+        remove: `Remove ${name} from the team?`,
+        makeCaptain: `Make ${name} captain? You'll stay in the team as a member.`,
+        dissolve: 'Dissolve the team? Everyone will be removed. Its history (land won, points) is kept.',
+        leave: myTeam() && captainOf(myTeam()) === userId ? 'Leave and dissolve the team?' : 'Leave the team?'
+    };
+    button.disabled = true;
+    teamAction({ action, teamId: team, userId: user, inviteId: invite, accept: Boolean(accept) }, confirms[action])
+        .finally(() => { button.disabled = false; });
+});
+
+teamPage.addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (e.target.id === 'createTeamForm') {
+        const name = $('newTeamName').value.trim();
+        const check = TeamManager.validateTeamName(name);
+        if (!check.valid) return showToast(check.error, 'team');
+        teamAction({ action: 'create', name, joinPolicy: $('newTeamPolicy').value });
+        $('newTeamName').blur();
+    }
+    if (e.target.id === 'inviteForm' && $('inviteWho').value) {
+        teamAction({ action: 'invite', toUserId: $('inviteWho').value });
+        $('inviteWho').blur();
+    }
+});
+
+teamPage.addEventListener('change', (e) => {
+    if (e.target.id === 'teamPolicy') {
+        teamAction({ action: 'setPolicy', joinPolicy: e.target.value });
+        e.target.blur();
     }
 });
 

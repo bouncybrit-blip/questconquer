@@ -1419,3 +1419,77 @@ ol.dry-run li span {
         position: static;
     }
 }
+
+/* --- Team page --- */
+
+.team-line {
+    font-size: 13px;
+    margin-bottom: 10px;
+}
+
+.team-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 0;
+    border-bottom: 1px solid #eee;
+    font-size: 13px;
+}
+
+.team-row.me {
+    color: #1e40af;
+}
+
+.team-row small {
+    color: #777;
+}
+
+.team-row > span:last-child {
+    display: flex;
+    gap: 4px;
+    flex-shrink: 0;
+}
+
+.team-row button.small {
+    margin: 0;
+}
+
+.notice {
+    background: #fef3c7;
+    color: #92400e;
+    border-radius: 6px;
+    padding: 8px 10px;
+    font-size: 13px;
+    margin-bottom: 8px;
+}
+
+ul.contributors {
+    list-style: none;
+    font-size: 13px;
+    margin: 2px 0 4px;
+}
+
+ul.contributors li span {
+    float: right;
+    color: #555;
+}
+
+.inline-row {
+    display: flex;
+    gap: 6px;
+    align-items: flex-start;
+}
+
+.inline-row select {
+    flex: 1;
+}
+
+.inline-row button.small {
+    margin: 0;
+    padding: 9px 12px;
+}
+
+.team-needed a {
+    font-weight: 700;
+}

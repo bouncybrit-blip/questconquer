@@ -163,7 +163,12 @@ channel URL may need adding under Firebase Console → Authentication → Settin
 
 ## Playing
 
-- **Play tab:** set your name and team, choose **GPS** (real activity) or, for organisers on desktop, **Click (test)** (draw a
+- **Team tab:** join a team, accept invitations, or create a team (you become its **captain**).
+  Captains invite and remove members, hand over the captaincy, choose open or invite-only, and
+  dissolve the team. The tab shows the team's stats, members (land, quest points, who's out
+  questing) and team quests with which members are taking part. Entering a team quest without a
+  team sends you here, and you're entered automatically once you've joined.
+- **Play tab:** set your name, choose **GPS** (real activity) or, for organisers on desktop, **Click (test)** (draw a
   route by clicking the map), then Start → Finish & Submit.
 - **Stats banner (top of screen):** total questors, how many are questing right now, top player, top team and your rank. **Ranks ▾** opens the full player and team rankings and who is out questing.
 - **Quests tab:** live, upcoming and finished quests with standings. Organisers publish quests here.
@@ -217,9 +222,10 @@ or just before the app closed are sent the next time the player opens the game.
 | Collection | What it holds |
 |---|---|
 | `territories` | Each territory: owner, the team it was won for, GeoJSON shape (`geometry`), area |
-| `players` | Player name, current team, and whether they're questing now (`activeSince`, `lastActiveAt`) |
+| `players` | Player name, current team (`teamId`, set by the server), quest totals, and whether they're questing now (`activeSince`, `lastActiveAt`) |
 | `sessions` | Activities in progress or finished: status, mode, timing, diagnostics and the server's `result`; the route is in `sessions/{id}/chunks`. Players read and write only their own; only the server writes results |
-| `teams` | Team name and running score |
+| `teams` | Team name, `captainId`, `joinPolicy` (`open` / `invite`), running score and quest totals; `dissolved` once dissolved (history kept) |
+| `invites` | Team invitations: team, from (captain), to, `status` (pending / accepted / declined / cancelled) |
 | `ledger` | Every land gain/loss (km²) per player and the team it counts for. Append-only |
 | `activities` | Every finished activity: distance, duration, mode, outcome. Append-only |
 | `conflicts` | Log of claims that took or merged land. Append-only |
@@ -249,7 +255,7 @@ or just before the app closed are sent the next time the player opens the game.
 | `tests.html` | Rule tests. Serve the folder and open `/tests.html` |
 | `firebase-config.js` | Firebase project settings |
 | `claim-engine.js` | Turns a finished activity into its outcome and all database writes (used by the server) |
-| `functions/` | Server (Cloud Functions): `processSession`, `finishStaleSessions`, `enterQuest`, `withdrawQuest`, `evaluateQuests` |
+| `functions/` | Server (Cloud Functions): `processSession`, `finishStaleSessions`, `enterQuest`, `withdrawQuest`, `evaluateQuests`, `teamAction` |
 | `quest-engine.js` | Quest rules engine: metrics, goals, rules, rewards, entry, outcomes (see `docs/quest-engine.md`) |
 | `firestore.indexes.json` | Database index for finding abandoned activities |
 | `firebase.json`, `.firebaserc` | Firebase Hosting and deploy settings |

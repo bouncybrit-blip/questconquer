@@ -41,7 +41,7 @@
         "*.log"
       ],
       "predeploy": [
-        "mkdir -p \"$RESOURCE_DIR/shared\" && cp territory-lib.js conflict-resolver.js quests.js quest-engine.js claim-engine.js \"$RESOURCE_DIR/shared/\""
+        "mkdir -p \"$RESOURCE_DIR/shared\" && cp territory-lib.js conflict-resolver.js quests.js quest-engine.js claim-engine.js team-manager.js \"$RESOURCE_DIR/shared/\""
       ]
     }
   ]

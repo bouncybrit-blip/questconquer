@@ -5,8 +5,8 @@ service cloud.firestore {
     function member() { return signedIn() && request.auth.token.firebase.sign_in_provider != 'anonymous'; }
     function isAdmin() { return member() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)); }
 
-    // Players edit their own name, team and presence; quest totals are kept by the server
-    function serverTotals() { return ['questPoints', 'questsWon', 'questsCompleted', 'questsFailed']; }
+    // Players edit their own name and presence; team membership and quest totals are kept by the server
+    function serverTotals() { return ['teamId', 'teamJoinedAt', 'questPoints', 'questsWon', 'questsCompleted', 'questsFailed']; }
     match /players/{uid} {
       allow read: if signedIn();
       allow create: if member() && request.auth.uid == uid
@@ -19,11 +19,12 @@ service cloud.firestore {
     match /territories/{id} {
       allow read: if signedIn();
     }
+    // Teams and invitations are created and changed by the server (teamAction)
     match /teams/{id} {
       allow read: if signedIn();
-      // Players create teams; only the server changes a team's score
-      allow create: if member() && request.resource.data.founder == request.auth.uid
-        && !('score' in request.resource.data);
+    }
+    match /invites/{id} {
+      allow read: if signedIn();
     }
     match /conflicts/{id} {
       allow read: if signedIn();

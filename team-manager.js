@@ -365,3 +365,6 @@ class TeamManager {
     return { valid: true };
   }
 }
+
+// Shared with the server (functions/), which loads these files as Node modules
+if (typeof module !== 'undefined') module.exports = { TeamManager };
