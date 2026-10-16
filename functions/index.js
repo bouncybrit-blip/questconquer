@@ -9,10 +9,16 @@
  * finishStaleSessions finishes activities whose device stopped sending data, and
  * retries any finished activity the server hasn't processed (e.g. finished before the
  * functions were deployed, or interrupted mid-processing).
+ *
+ * Quests: enterQuest / withdrawQuest record entries (server time, so they can't be
+ * backdated). evaluateQuests runs every 5 minutes: it saves live standings on each quest,
+ * records points and outcomes (won / completed / failed) exactly once, keeps running
+ * totals on players and teams, and freezes final results after a quest ends.
  */
 
 const { onDocumentWritten } = require('firebase-functions/v2/firestore');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
+const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const logger = require('firebase-functions/logger');
 const { initializeApp } = require('firebase-admin/app');
 const { getFirestore, FieldValue } = require('firebase-admin/firestore');
@@ -22,6 +28,7 @@ global.turf = require('@turf/turf');
 Object.assign(global, require('./shared/territory-lib'));
 Object.assign(global, require('./shared/conflict-resolver'));
 Object.assign(global, require('./shared/quests'));
+Object.assign(global, require('./shared/quest-engine'));
 const { ClaimEngine } = require('./shared/claim-engine');
 
 initializeApp();
@@ -211,3 +218,179 @@ async function retryUnprocessedSessions() {
     }
   }
 }
+
+// --- Quests: entering ---
+
+async function gameSettings() {
+  const doc = await db.collection('settings').doc('game').get();
+  return doc.exists ? doc.data() : {};
+}
+
+function requireMember(request) {
+  if (!request.auth || request.auth.token.firebase.sign_in_provider === 'anonymous') {
+    throw new HttpsError('unauthenticated', 'Sign in to enter quests');
+  }
+  return request.auth.uid;
+}
+
+async function loadQuest(questId) {
+  if (typeof questId !== 'string' || !questId) throw new HttpsError('invalid-argument', 'Which quest?');
+  const doc = await db.collection('quests').doc(questId).get();
+  if (!doc.exists) throw new HttpsError('not-found', 'That quest no longer exists');
+  return QuestRules.normalize({ id: doc.id, ...doc.data() });
+}
+
+exports.enterQuest = onCall(async (request) => {
+  const userId = requireMember(request);
+  const quest = await loadQuest(request.data && request.data.questId);
+  if (QuestRules.status(quest) === 'ended') throw new HttpsError('failed-precondition', 'This quest has ended');
+  if (!quest.entry.required) throw new HttpsError('failed-precondition', 'This quest is open to everyone, so there is nothing to enter');
+  const settings = await gameSettings();
+  if (QuestRules.paymentRequired(quest, { paymentsEnabled: Boolean(settings.paymentsEnabled) })) {
+    // Paid entry is designed in but not built yet; payments stay off during testing
+    throw new HttpsError('failed-precondition', 'Paid entry is not available yet');
+  }
+
+  const player = (await db.collection('players').doc(userId).get()).data() || {};
+  const ref = db.collection('entries').doc(`${quest.id}_${userId}`);
+  const existing = await ref.get();
+  if (existing.exists && existing.data().status === 'active') return { entered: true, enteredAt: existing.data().enteredAt };
+
+  const enteredAt = Date.now();
+  await ref.set({
+    questId: quest.id, userId, userName: player.name || null, teamId: player.teamId || null,
+    enteredAt, status: 'active', payment: { status: 'not_required' }
+  });
+  await db.collection('events').add({
+    type: 'quest_enter', source: 'server', userId, userName: player.name || null, teamId: player.teamId || null,
+    questId: quest.id, title: quest.title || null, timestamp: enteredAt
+  });
+  return { entered: true, enteredAt };
+});
+
+exports.withdrawQuest = onCall(async (request) => {
+  const userId = requireMember(request);
+  const quest = await loadQuest(request.data && request.data.questId);
+  if (QuestRules.status(quest) === 'ended') throw new HttpsError('failed-precondition', 'This quest has ended');
+  const ref = db.collection('entries').doc(`${quest.id}_${userId}`);
+  const existing = await ref.get();
+  if (!existing.exists || existing.data().status !== 'active') return { entered: false };
+  await ref.update({ status: 'withdrawn', withdrawnAt: Date.now() });
+  await db.collection('events').add({
+    type: 'quest_withdraw', source: 'server', userId, teamId: existing.data().teamId || null,
+    questId: quest.id, title: quest.title || null, timestamp: Date.now()
+  });
+  return { entered: false };
+});
+
+// --- Quests: standings, points and outcomes ---
+
+exports.evaluateQuests = onSchedule('every 5 minutes', async () => {
+  const now = Date.now();
+  const settings = await gameSettings();
+  const quests = (await db.collection('quests').get()).docs
+    .map(doc => ({ id: doc.id, ...doc.data() }))
+    .filter(q => !q.finalized && q.startsAt <= now);
+  for (const quest of quests) {
+    try {
+      await evaluateQuest(quest, now, { paymentsEnabled: Boolean(settings.paymentsEnabled) });
+    } catch (error) {
+      logger.error('Failed to evaluate quest', { questId: quest.id, error: error.message, stack: error.stack });
+    }
+  }
+});
+
+async function questRecords(quest) {
+  const [activities, ledger, questEvents, entries, territories] = await Promise.all([
+    db.collection('activities').where('timestamp', '>=', quest.startsAt).get(),
+    db.collection('ledger').where('timestamp', '>=', quest.startsAt).get(),
+    db.collection('questEvents').where('questId', '==', quest.id).get(),
+    db.collection('entries').where('questId', '==', quest.id).get(),
+    db.collection('territories').get()
+  ]);
+  const data = snap => snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+  return {
+    activities: data(activities),
+    ledger: data(ledger),
+    questEvents: data(questEvents),
+    entries: data(entries),
+    territories: territories.docs.map((doc) => {
+      const t = doc.data();
+      let feature = null;
+      try {
+        feature = TerritoryLib.deserializeTerritory(t);
+      } catch (error) {
+        // skip unreadable territories
+      }
+      return { id: doc.id, userId: t.userId, teamId: t.teamId || null, area: t.area, feature };
+    }).filter(t => t.feature)
+  };
+}
+
+async function evaluateQuest(rawQuest, now, options) {
+  const records = await questRecords(QuestRules.normalize(rawQuest));
+  const { quest, standings, awards, outcomes, finalize } = QuestRules.settle(rawQuest, records, now, options);
+  const questRef = db.collection('quests').doc(quest.id);
+  const trimmed = standings.slice(0, 50).map(r => ({
+    key: r.key, value: r.value, progress: r.progress, completed: r.completed,
+    completedAt: r.completedAt, timeMs: r.timeMs, rank: r.rank
+  }));
+
+  await db.runTransaction(async (tx) => {
+    // Write each point award and outcome once, ever (their IDs are stable)
+    const [pointSnap, outcomeSnap] = await Promise.all([
+      tx.get(db.collection('points').where('questId', '==', quest.id)),
+      tx.get(db.collection('questOutcomes').where('questId', '==', quest.id))
+    ]);
+    const havePoints = new Set(pointSnap.docs.map(d => d.id));
+    const haveOutcomes = new Set(outcomeSnap.docs.map(d => d.id));
+
+    const playerTotals = {};
+    const teamTotals = {};
+    const add = (table, id, field, amount) => {
+      if (!id) return;
+      const row = table[id] || (table[id] = {});
+      row[field] = (row[field] || 0) + amount;
+    };
+
+    for (const award of awards) {
+      if (havePoints.has(award.id)) continue;
+      tx.set(db.collection('points').doc(award.id), clean({
+        questId: quest.id, key: award.key, playerId: award.playerId, teamId: award.teamId,
+        points: award.points, reason: award.reason, timestamp: now
+      }));
+      add(playerTotals, award.playerId, 'questPoints', award.points);
+      add(teamTotals, award.teamId, 'questPoints', award.points);
+    }
+
+    const fields = { won: 'questsWon', completed: 'questsCompleted', failed: 'questsFailed' };
+    for (const outcome of outcomes) {
+      if (haveOutcomes.has(outcome.id)) continue;
+      tx.set(db.collection('questOutcomes').doc(outcome.id), clean({
+        questId: quest.id, key: outcome.key, outcome: outcome.outcome,
+        players: Object.keys(outcome.contributors || {}), timestamp: now
+      }));
+      const totals = QuestRules.outcomeTotals([[outcome]]);
+      for (const [id, row] of Object.entries(totals.players)) {
+        for (const [result, n] of Object.entries(row)) if (n) add(playerTotals, id, fields[result], n);
+      }
+      for (const [id, row] of Object.entries(totals.teams)) {
+        for (const [result, n] of Object.entries(row)) if (n) add(teamTotals, id, fields[result], n);
+      }
+    }
+
+    const increments = row => Object.fromEntries(Object.entries(row).map(([field, n]) => [field, FieldValue.increment(n)]));
+    for (const [id, row] of Object.entries(playerTotals)) tx.set(db.collection('players').doc(id), increments(row), { merge: true });
+    for (const [id, row] of Object.entries(teamTotals)) tx.set(db.collection('teams').doc(id), increments(row), { merge: true });
+
+    const update = { live: clean({ updatedAt: now, standings: trimmed }) };
+    if (finalize) {
+      update.finalized = true;
+      update.final = clean({ finalizedAt: now, standings: trimmed });
+    }
+    tx.set(questRef, update, { merge: true });
+  });
+
+  logger.info('Evaluated quest', { questId: quest.id, participants: standings.length, awards: awards.length, outcomes: outcomes.length, finalize });
+}
+

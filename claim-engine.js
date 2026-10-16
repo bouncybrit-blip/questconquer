@@ -2,7 +2,7 @@
  * Territory Conquest claim engine: turns a finished activity into its outcome and
  * every database write it causes. Pure (no database access), so the server
  * (functions/index.js) applies the writes in one transaction, and tests.html can
- * test it directly. Requires turf, RULES, TerritoryLib, ConflictResolver, QuestEngine.
+ * test it directly. Requires turf, RULES, TerritoryLib, ConflictResolver, QuestRules.
  */
 
 const MIN_LEFTOVER_KM2 = 0.001;   // A claim with less than this left after cutting out teammates' land is rejected
@@ -80,6 +80,19 @@ class ClaimEngine {
       };
     }
 
+    // GPS markers reached on this route, for every live marker quest whose rules this activity meets
+    if (writes.activity && counted) {
+      const markerTimes = times || points.map(() => activity.finishedAt);
+      for (const raw of quests) {
+        const quest = QuestRules.normalize(raw);
+        if (quest.metric !== 'markers' || !QuestRules.eligibleActivities(quest, { activities: [writes.activity] }).length) continue;
+        for (const hit of QuestRules.markerHits(quest, points, markerTimes, playerId, teamOf(playerId))) {
+          writes.questEvents.push({ ...hit, sessionId: activity.sessionId || null });
+        }
+      }
+    }
+    outcome.markersReached = writes.questEvents.filter(e => e.kind === 'marker').length;
+
     writes.event = {
       type: 'activity_finish',
       userId: playerId,
@@ -127,7 +140,7 @@ class ClaimEngine {
     }
 
     const entries = ConflictResolver.ledgerEntries(result, ownerId, territories, ownerTeam);
-    const captures = QuestEngine.flagCaptures(quests, result.feature, ownerId, ownerTeam, now);
+    const captures = QuestRules.flagCaptures(quests, result.feature, ownerId, ownerTeam, now);
 
     writes.territory = {
       id: newTerritoryId,

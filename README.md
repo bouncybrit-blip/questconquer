@@ -226,7 +226,10 @@ or just before the app closed are sent the next time the player opens the game.
 | `quests` | Quests published by organisers |
 | `questEvents` | Flag captures. Append-only |
 | `events` | Audit log of everything players do (sign-ins, activities with outcome and failure reason, team and quest changes). Only admins can read it. Append-only |
-| `settings` | Game settings organisers change in the app (`game.minPerimeterKm`) |
+| `settings` | Game settings organisers change in the app (`game.minPerimeterKm`, `game.paymentsEnabled`) |
+| `entries` | Quest entries (`{questId}_{userId}`), written by the server's `enterQuest` / `withdrawQuest` |
+| `points` | Quest points awarded (once each), per player and the team they were on |
+| `questOutcomes` | Quest results: won / completed / failed per participant |
 | `admins` | Player IDs allowed to publish quests, change settings and read the audit log (managed in the console) |
 
 ## Files
@@ -246,7 +249,8 @@ or just before the app closed are sent the next time the player opens the game.
 | `tests.html` | Rule tests. Serve the folder and open `/tests.html` |
 | `firebase-config.js` | Firebase project settings |
 | `claim-engine.js` | Turns a finished activity into its outcome and all database writes (used by the server) |
-| `functions/` | Server: `processSession` and `finishStaleSessions` (Cloud Functions) |
+| `functions/` | Server (Cloud Functions): `processSession`, `finishStaleSessions`, `enterQuest`, `withdrawQuest`, `evaluateQuests` |
+| `quest-engine.js` | Quest rules engine: metrics, goals, rules, rewards, entry, outcomes (see `docs/quest-engine.md`) |
 | `firestore.indexes.json` | Database index for finding abandoned activities |
 | `firebase.json`, `.firebaserc` | Firebase Hosting and deploy settings |
 | `firestore.rules` | Database security rules |

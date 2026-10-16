@@ -158,6 +158,9 @@ const QUEST_METRICS = {
   }
 };
 
+// After a quest ends, wait this long for late uploads (e.g. phones syncing) before final results
+const QUEST_SETTLE_GRACE_MS = 15 * 60 * 1000;
+
 const QUEST_GOALS = {
   leaderboard: { label: 'Leaderboard', description: 'Highest total when the quest ends wins' },
   target: { label: 'Target', description: 'Everyone who reaches the target completes the quest' },
@@ -498,6 +501,49 @@ class QuestRules {
   }
 
   /**
+   * Flag captures caused by a claim (run on the server): flags of upcoming or live flag quests
+   * inside the claimant's resulting territory. Works for new and original quest types.
+   * @returns {Array} [{ questId, flagIndex, holderKey, teamId, userId, timestamp }]
+   */
+  static flagCaptures(quests, feature, ownerId, teamId, now = Date.now()) {
+    const events = [];
+    for (const raw of quests) {
+      const quest = this.normalize(raw);
+      if (!['flagCaptures', 'flagHold'].includes(quest.metric) || this.status(quest, now) === 'ended') continue;
+      (quest.map.flags || []).forEach((flag, flagIndex) => {
+        if (turf.booleanPointInPolygon(turf.point([flag.lng, flag.lat]), feature)) {
+          events.push({
+            questId: quest.id, flagIndex, holderKey: teamId ? `team:${teamId}` : `player:${ownerId}`,
+            teamId: teamId || null, userId: ownerId, timestamp: now
+          });
+        }
+      });
+    }
+    return events;
+  }
+
+  /**
+   * What the server should record for a quest right now: standings, points and outcomes, each
+   * with a stable ID so they're written once. Results that late uploads could still change
+   * (leaderboard places, failures) wait until QUEST_SETTLE_GRACE_MS after the end.
+   * @returns {Object} { quest, standings, awards: [{ id, ... }], outcomes: [{ id, ... }], finalize }
+   */
+  static settle(rawQuest, records, now = Date.now(), options = {}) {
+    const quest = this.normalize(rawQuest);
+    const finalize = now > quest.endsAt + QUEST_SETTLE_GRACE_MS;
+    const decideAt = finalize ? now : Math.min(now, quest.endsAt);   // "ended" only once final
+    const standings = this.standings(quest, records, now, options);
+    const slug = text => String(text).replace(/[^a-zA-Z0-9]+/g, '-');
+    const awards = this.awards(quest, standings, decideAt).map(a => ({
+      ...a, questId: quest.id, id: [quest.id, a.key, a.playerId, slug(a.reason)].map(slug).join('__')
+    }));
+    const outcomes = this.outcomes(quest, standings, decideAt).map(o => ({
+      ...o, questId: quest.id, id: [quest.id, o.key].map(slug).join('__')
+    }));
+    return { quest, standings, awards, outcomes, finalize };
+  }
+
+  /**
    * Total quest points per player and per team from awards (or stored point records)
    */
   static pointTotals(awards) {
@@ -511,4 +557,4 @@ class QuestRules {
   }
 }
 
-if (typeof module !== 'undefined') module.exports = { QUEST_METRICS, QUEST_GOALS, QUEST_DEFAULTS, LEGACY_QUEST_TYPES, QuestRules };
+if (typeof module !== 'undefined') module.exports = { QUEST_METRICS, QUEST_GOALS, QUEST_DEFAULTS, LEGACY_QUEST_TYPES, QUEST_SETTLE_GRACE_MS, QuestRules };

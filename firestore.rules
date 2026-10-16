@@ -5,9 +5,14 @@ service cloud.firestore {
     function member() { return signedIn() && request.auth.token.firebase.sign_in_provider != 'anonymous'; }
     function isAdmin() { return member() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)); }
 
+    // Players edit their own name, team and presence; quest totals are kept by the server
+    function serverTotals() { return ['questPoints', 'questsWon', 'questsCompleted', 'questsFailed']; }
     match /players/{uid} {
       allow read: if signedIn();
-      allow write: if member() && request.auth.uid == uid;
+      allow create: if member() && request.auth.uid == uid
+        && !request.resource.data.keys().hasAny(serverTotals());
+      allow update: if member() && request.auth.uid == uid
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(serverTotals());
     }
     // Claims are processed on the server (functions/), which bypasses these rules.
     // Players can read the results but can't write territories, scores or records themselves.
@@ -30,6 +35,16 @@ service cloud.firestore {
       allow read: if signedIn();
     }
     match /questEvents/{id} {
+      allow read: if signedIn();
+    }
+    // Quest entries (via the enterQuest/withdrawQuest functions), points and outcomes: server only
+    match /entries/{id} {
+      allow read: if signedIn();
+    }
+    match /points/{id} {
+      allow read: if signedIn();
+    }
+    match /questOutcomes/{id} {
       allow read: if signedIn();
     }
 

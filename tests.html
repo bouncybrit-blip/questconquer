@@ -929,6 +929,30 @@
             assert(totals.players.cara.failed === 2, JSON.stringify(totals.players.cara));
         });
 
+        test('Quest N: settle gives stable IDs and keeps places and failures until the grace period after the end', () => {
+            const quest = qdef({ metric: 'distance', goal: { kind: 'leaderboard' }, rewards: { places: [100] } });
+            const records = { activities: [act('alice', 'red', 5, 1), act('bob', 'red', 3, 2)] };
+            const justEnded = QuestRules.settle(quest, records, T0 + QWEEK + 60e3);
+            assert(!justEnded.finalize && justEnded.awards.length === 0 && justEnded.outcomes.length === 0, 'decided before the grace period');
+            const final1 = QuestRules.settle(quest, records, T0 + QWEEK + QUEST_SETTLE_GRACE_MS + 60e3);
+            const final2 = QuestRules.settle(quest, records, T0 + QWEEK + QUEST_SETTLE_GRACE_MS + 120e3);
+            assert(final1.finalize && final1.awards.length === 1 && final1.outcomes.length === 2, JSON.stringify([final1.awards.length, final1.outcomes.length]));
+            assert(final1.awards[0].id === final2.awards[0].id && final1.outcomes[1].id === final2.outcomes[1].id, 'IDs changed between runs');
+            assert(final1.awards.every(a => !a.id.includes('/')), 'IDs must be valid document IDs');
+        });
+
+        test('Quest O: flag captures from a claim, for new and original flag quests', () => {
+            const flagAt = at(1, 1);
+            const live = { startsAt: Date.now() - HOUR, endsAt: Date.now() + HOUR };
+            const quests = [
+                { id: 'new', metric: 'flagCaptures', participants: 'teams', ...live, map: { flags: [{ lat: flagAt[0], lng: flagAt[1] }] } },
+                { id: 'old', type: 'capture_flag', ...live, flags: [{ lat: flagAt[0], lng: flagAt[1] }] },
+                { id: 'over', metric: 'flagHold', startsAt: Date.now() - 3 * HOUR, endsAt: Date.now() - HOUR, map: { flags: [{ lat: flagAt[0], lng: flagAt[1] }] } }
+            ];
+            const caps = QuestRules.flagCaptures(quests, rect(0, 0, 2, 2), 'alice', 'red');
+            assert(caps.map(c => c.questId).join() === 'new,old' && caps.every(c => c.holderKey === 'team:red'), JSON.stringify(caps));
+        });
+
         // --- Server claim engine (runs in Cloud Functions; tested here without a database) ---
 
         const T_START = Date.now() - 3 * HOUR;
@@ -999,6 +1023,20 @@
         test('Server: an activity with no route is rejected without an activity record', () => {
             const r = engine(sessionOf('gps', [], [], { startedAt: T_START, finishedAt: T_START + 60000 }));
             assert(r.outcome.result === 'rejected' && !r.writes.activity && r.writes.event, r.outcome.reason);
+        });
+
+        test('Server: activities record the GPS markers they reach, per the quest\'s rules', () => {
+            const { points, times } = timedSquare(5);
+            const corner = points[Math.floor(points.length / 4)];
+            const liveWindow = { startsAt: times[0] - HOUR, endsAt: times[times.length - 1] + HOUR };
+            const quests = [
+                { id: 'm1', metric: 'markers', ...liveWindow, map: { markers: [{ lat: corner[0], lng: corner[1], radiusM: 25 }, { lat: 0, lng: 0 }] } },
+                { id: 'm2', metric: 'markers', ...liveWindow, rules: { modes: ['gpx'] }, map: { markers: [{ lat: corner[0], lng: corner[1] }] } }
+            ];
+            const { outcome, writes } = engine(sessionOf('gps', points, times), [], undefined, { quests });
+            const hits = writes.questEvents.filter(e => e.kind === 'marker');
+            assert(hits.length === 1 && hits[0].questId === 'm1' && hits[0].markerIndex === 0 && hits[0].teamId === 'red', JSON.stringify(hits));
+            assert(outcome.markersReached === 1, `markersReached ${outcome.markersReached}`);
         });
 
         // --- Scoring ---

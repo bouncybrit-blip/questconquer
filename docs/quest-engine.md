@@ -162,9 +162,21 @@ When a quest ends, everyone who took part gets an outcome for the scoreboard:
 The five original quest types still work: `QuestRules.normalize()` translates them
 (e.g. `team_territory` → `areaGained` for teams), and a test checks the results are unchanged.
 
-## How it fits together (next steps)
+## How it fits together
 
-The engine is pure: records in, standings and awards out. Wiring it in:
+The engine is pure: records in, standings and awards out. Server side (`functions/index.js`), built:
+
+- `processSession` records GPS markers reached and flag captures (via `QuestRules.markerHits` and
+  `QuestRules.flagCaptures`) while processing each activity.
+- `enterQuest` / `withdrawQuest` (callable functions) write `entries/{questId}_{userId}` with the
+  server's time; while payments are off every entry is free; with payments on, paid entry is refused until payments are built.
+- `evaluateQuests` (every 5 minutes) runs `QuestRules.settle()` for each started, unfinalized quest:
+  saves `live` standings on the quest, writes each point award to `points` and each outcome to
+  `questOutcomes` once (stable IDs), keeps running totals on players and teams (`questPoints`,
+  `questsWon`, `questsCompleted`, `questsFailed`), and 15 minutes after the end freezes `final`
+  standings and marks the quest `finalized`.
+
+Original plan, for reference:
 
 1. **Markers (server).** When processing an activity, the server runs `QuestRules.markerHits()`
    for each live quest with markers and stores the hits as `questEvents` (`kind: 'marker'`). Any
