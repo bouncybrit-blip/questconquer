@@ -18,6 +18,7 @@ Tests: "Quest A" to "Quest I" in [`tests.html`](../tests.html).
 | `rules` | What counts for this quest | modes, speed, minimum activity, marker order |
 | `map` | Things placed on the map | `flags`, `markers`, `area` |
 | `rewards` | Points awarded | `places`, `completion`, `split` |
+| `entry` | Who takes part | `required`, `fee` |
 | `startsAt`, `endsAt` | The quest window | timestamps |
 
 Only activities and records **inside the window** count. The base game's rules (loops, perimeter,
@@ -83,6 +84,47 @@ rewards: { places: [100, 60, 30], completion: 25, split: 'contribution' }
     proportion to their contribution (`split: 'contribution'`) or equally (`split: 'equal'`).
 - Team totals are always the sum of members' points, so nothing is counted twice.
 
+## Entry (and fees, switched off for now)
+
+```js
+entry: { required: true, fee: { amount: 5, currency: 'USD' } }
+```
+
+- `required: false` (default): anyone whose activities qualify takes part automatically.
+- `required: true`: players **enter** the quest (an `entries` record:
+  `{ questId, userId, teamId, enteredAt, status, payment }`). Only entrants count, and only from
+  the moment they entered. A team takes part through the members who entered. Entrants who haven't
+  done anything yet still appear in the standings, so they can fail.
+- **Fees** are stored with the quest but only apply when **payments are switched on**
+  (`options.paymentsEnabled`; a game setting, off during development and testing). While off,
+  every entry is free; when on, entries count only once `payment.status` is `'paid'`.
+
+When payments are built (later, not now):
+
+- **Website:** a payment provider such as Stripe Checkout; a server function marks the entry paid
+  when the provider confirms.
+- **iPhone and Android apps:** Apple and Google generally require their own in-app purchase systems
+  (and take a commission) for paid digital entry. Plan for both.
+- **Legal:** paid entry with prizes can count as a contest or gambling depending on where players
+  are. Get advice before switching payments on.
+
+## Outcomes: quests won and failed
+
+When a quest ends, everyone who took part gets an outcome for the scoreboard:
+
+| Goal | Won | Completed | Failed |
+|---|---|---|---|
+| `target` | reached the target | — | didn't |
+| `race` | finished 1st | finished, not 1st | didn't finish |
+| `leaderboard` | 1st | earned place points (2nd, 3rd…) | the rest |
+
+- Wins and completions count as soon as they happen (they can't be undone); failures only once
+  the quest ends.
+- A team quest's outcome counts for the team and for each member who took part. A player's own
+  quest result also counts towards their team's record, like their points.
+- `QuestRules.outcomes()` gives one quest's outcomes; `QuestRules.outcomeTotals()` adds them up
+  per player and team (won / completed / failed).
+
 ## Examples
 
 ```js
@@ -127,24 +169,31 @@ The engine is pure: records in, standings and awards out. Wiring it in:
 1. **Markers (server).** When processing an activity, the server runs `QuestRules.markerHits()`
    for each live quest with markers and stores the hits as `questEvents` (`kind: 'marker'`). Any
    valid activity counts, whether or not it claimed land.
-2. **Points (server).** A scheduled function evaluates live quests every few minutes and when they
-   end, writes new awards to a `points` collection (`{ questId, playerId, teamId, points, reason }`,
+2. **Points and outcomes (server).** A scheduled function evaluates live quests every few minutes
+   and when they end, records outcomes (won / completed / failed), writes new awards to a `points`
+   collection (`{ questId, playerId, teamId, points, reason }`,
    one per award, never duplicated), and keeps running totals on players and teams. When a quest
    ends, its final standings are frozen on the quest (needed for `areaHeld`, which is a
    point-in-time value).
-3. **App.** Quest cards show progress bars, completion times and points; the stats banner and ranks
-   gain quest points for players and teams.
+3. **App.** Quest cards show progress bars, completion times and points, and an **Enter quest**
+   button for entry quests; the stats banner and ranks gain quest points and **quests won / failed**
+   for players and teams.
 4. **Admin page (feature/admin-quests).** Forms built from `QUEST_METRICS`, `QUEST_GOALS` and the
    rules table: pick a metric, participants and goal, then only the relevant settings appear, plus
    map tools for flags, markers and areas.
 
+## Decisions
+
+- **Quest points and territory are separate rankings**, not one combined score.
+- **Points stay with the team a player was on when they earned them**, even if they later switch
+  teams (as with land).
+- **One activity counts for every quest it qualifies for**, so players can be in several quests at
+  once.
+- **Entry fees** are part of the design for the final version, but switched off (free) during
+  development and testing.
+
 ## Open questions
 
-- Should quest points and territory be **one score** (e.g. 1 point per 0.01 km²) or two separate
-  rankings? (Currently separate.)
-- Should points from a team quest go to members who joined the team **after** contributing, or
-  stay with the team they contributed to? (Currently: shared by the team they were on when they
-  contributed.)
-- Can a player be in more than one quest at once? (Yes: quests only read records, so one activity
-  can count for several quests.)
-- Do quests ever **cost** something (entry, or points lost for failing)? (Currently no.)
+- Should a player's own quest results (wins and failures) count towards their **team's** won/failed
+  record, or only team quests? (Currently both, matching points.)
+- Should failing a quest ever **cost** points? (Currently no.)

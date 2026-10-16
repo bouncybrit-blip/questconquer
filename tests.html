@@ -869,6 +869,66 @@
             }
         });
 
+        test('Quest J: entry quests count only entrants, from when they entered; idle entrants still appear', () => {
+            const records = {
+                activities: [act('alice', 'red', 5, 1), act('alice', 'red', 4, 6), act('bob', 'red', 9, 2)],
+                entries: [
+                    { questId: 'q', userId: 'alice', teamId: 'red', enteredAt: T0 + 3 * HOUR },
+                    { questId: 'q', userId: 'cara', teamId: 'blue', enteredAt: T0 + HOUR },
+                    { questId: 'q', userId: 'dan', teamId: 'blue', enteredAt: T0 + HOUR, status: 'withdrawn' }
+                ]
+            };
+            const st = QuestRules.standings(qdef({ metric: 'distance', entry: { required: true } }), records, afterEnd);
+            const keys = Object.fromEntries(st.map(r => [r.key, r.value]));
+            assert(keys['player:alice'] === 4, 'alice: only distance after entering should count');
+            assert(keys['player:cara'] === 0, 'cara entered but did nothing: should appear with 0');
+            assert(!('player:bob' in keys) && !('player:dan' in keys), 'non-entrant or withdrawn player counted');
+        });
+
+        test('Quest K: entry fees are ignored while payments are off; unpaid entries drop out when on', () => {
+            const quest = qdef({ metric: 'distance', entry: { required: true, fee: { amount: 5, currency: 'USD' } } });
+            const records = {
+                activities: [act('alice', 'red', 5, 2), act('cara', 'blue', 6, 2)],
+                entries: [
+                    { questId: 'q', userId: 'alice', teamId: 'red', enteredAt: T0, payment: { status: 'paid' } },
+                    { questId: 'q', userId: 'cara', teamId: 'blue', enteredAt: T0 }
+                ]
+            };
+            assert(!QuestRules.paymentRequired(quest), 'payment required with payments off');
+            const testing = QuestRules.standings(quest, records, afterEnd);
+            assert(testing.length === 2, `testing: ${testing.length} entrants counted`);
+            const live = QuestRules.standings(quest, records, afterEnd, { paymentsEnabled: true });
+            assert(live.length === 1 && live[0].key === 'player:alice', `payments on: ${live.map(r => r.key)}`);
+        });
+
+        test('Quest L: outcomes (won / completed / failed) for target, race and leaderboard quests', () => {
+            const records = { activities: [act('alice', 'red', 12, 1), act('bob', 'red', 11, 2), act('cara', 'blue', 4, 3), act('dan', null, 2, 4)] };
+            const outcomeOf = (goal, places, at) => {
+                const q = qdef({ metric: 'distance', goal, rewards: { places } });
+                return Object.fromEntries(QuestRules.outcomes(q, QuestRules.standings(q, records, at), at).map(o => [o.key.slice(7), o.outcome]));
+            };
+            const target = outcomeOf({ kind: 'target', target: 10 }, [], afterEnd);
+            assert(target.alice === 'won' && target.bob === 'won' && target.cara === 'failed', JSON.stringify(target));
+            const race = outcomeOf({ kind: 'race', target: 10 }, [100], afterEnd);
+            assert(race.alice === 'won' && race.bob === 'completed' && race.cara === 'failed', JSON.stringify(race));
+            const board = outcomeOf({ kind: 'leaderboard' }, [100, 60], afterEnd);
+            assert(board.alice === 'won' && board.bob === 'completed' && board.cara === 'failed' && board.dan === 'failed', JSON.stringify(board));
+            const midRace = outcomeOf({ kind: 'race', target: 10 }, [100], T0 + 5 * HOUR);
+            assert(midRace.alice === 'won' && !midRace.cara, 'failures counted before the quest ended');
+        });
+
+        test('Quest M: won/failed totals: a team quest counts for the team and each member who took part', () => {
+            const teamQuest = qdef({ id: 't', metric: 'distance', participants: 'teams', goal: { kind: 'target', target: 10 } });
+            const records = { activities: [act('alice', 'red', 6, 1), act('bob', 'red', 5, 2), act('cara', 'blue', 3, 3)] };
+            const teamOutcomes = QuestRules.outcomes(teamQuest, QuestRules.standings(teamQuest, records, afterEnd), afterEnd);
+            const soloQuest = qdef({ id: 's', metric: 'distance', goal: { kind: 'target', target: 6 } });
+            const soloOutcomes = QuestRules.outcomes(soloQuest, QuestRules.standings(soloQuest, records, afterEnd), afterEnd);
+            const totals = QuestRules.outcomeTotals([teamOutcomes, soloOutcomes]);
+            assert(totals.teams.red.won === 2 && totals.teams.blue.failed === 2, JSON.stringify(totals.teams));
+            assert(totals.players.alice.won === 2 && totals.players.bob.won === 1 && totals.players.bob.failed === 1, JSON.stringify(totals.players));
+            assert(totals.players.cara.failed === 2, JSON.stringify(totals.players.cara));
+        });
+
         // --- Server claim engine (runs in Cloud Functions; tested here without a database) ---
 
         const T_START = Date.now() - 3 * HOUR;

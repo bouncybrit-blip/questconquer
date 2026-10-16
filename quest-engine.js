@@ -8,6 +8,12 @@
  *   rules         what counts for it      ({ modes, maxSpeedMph, minActivityKm, markerOrder, ... })
  *   map           things on the map       ({ flags, markers, area })
  *   rewards       points awarded          ({ places: [100, 60, 30], completion: 25, split })
+ *   entry         who takes part          ({ required, fee: { amount, currency } })
+ *
+ * Entry: a quest can require players to enter it; then only entrants count, from when they
+ * entered. A quest can carry an entry fee, but fees only apply when payments are switched on
+ * (options.paymentsEnabled); during testing every entry is free. When a quest ends, everyone who
+ * took part gets an outcome (won / completed / failed) for the scoreboard.
  *
  * Standings are computed from append-only records (activities, ledger, questEvents) plus the
  * current territories, so the browser and the server always agree. Points follow the game's
@@ -163,7 +169,8 @@ const QUEST_DEFAULTS = {
   goal: { kind: 'leaderboard', target: null, clock: 'quest' },
   rules: { modes: ['gps', 'gpx'], maxSpeedMph: null, minActivityKm: null, markerOrder: 'any' },
   map: { flags: [], markers: [], area: null },
-  rewards: { places: [100, 60, 30], completion: 0, split: 'contribution' }
+  rewards: { places: [100, 60, 30], completion: 0, split: 'contribution' },
+  entry: { required: false, fee: null }   // fee: { amount, currency }; ignored while payments are off
 };
 
 // Old quests (the five fixed types) expressed in the new vocabulary
@@ -194,8 +201,34 @@ class QuestRules {
       goal: { ...QUEST_DEFAULTS.goal, ...(base.goal || {}) },
       rules: { ...QUEST_DEFAULTS.rules, ...(base.rules || {}) },
       map: { ...QUEST_DEFAULTS.map, ...(base.map || {}) },
-      rewards: { ...QUEST_DEFAULTS.rewards, ...(base.rewards || {}) }
+      rewards: { ...QUEST_DEFAULTS.rewards, ...(base.rewards || {}) },
+      entry: { ...QUEST_DEFAULTS.entry, ...(base.entry || {}) }
     };
+  }
+
+  // --- Entry ---
+
+  // A fee only has to be paid when payments are switched on
+  static paymentRequired(quest, options = {}) {
+    const fee = this.normalize(quest).entry.fee;
+    return Boolean(options.paymentsEnabled && fee && fee.amount > 0);
+  }
+
+  /**
+   * Valid entries for a quest: not withdrawn, and paid if payment is required
+   * @param {Array} records.entries - [{ questId, userId, teamId, enteredAt, status, payment: { status } }]
+   * @returns {Map} userId -> entry
+   */
+  static entrants(rawQuest, records, options = {}) {
+    const quest = this.normalize(rawQuest);
+    const mustPay = this.paymentRequired(quest, options);
+    const valid = new Map();
+    for (const e of records.entries || []) {
+      if (e.questId !== quest.id || e.status === 'withdrawn') continue;
+      if (mustPay && !(e.payment && e.payment.status === 'paid')) continue;
+      valid.set(e.userId, e);
+    }
+    return valid;
   }
 
   static status(quest, now = Date.now()) {
@@ -251,20 +284,36 @@ class QuestRules {
    * @returns {Array} [{ key, value, progress, completed, completedAt, timeMs, rank, contributors }]
    *   contributors: { playerId: { value, teamId } } (who earned it, and their team at the time)
    */
-  static standings(rawQuest, records, now = Date.now()) {
+  static standings(rawQuest, records, now = Date.now(), options = {}) {
     const quest = this.normalize(rawQuest);
     const metric = QUEST_METRICS[quest.metric];
     if (!metric) return [];
     const target = this.target(quest);
     const upTo = Math.min(quest.endsAt, now);
 
+    // Entry quests: only entrants count, from the moment they entered
+    const entrants = quest.entry.required ? this.entrants(quest, records, options) : null;
+    const enteredTeams = new Set(entrants ? [...entrants.values()].map(e => e.teamId).filter(Boolean) : []);
+    const counts = (c) => {
+      if (!entrants) return true;
+      if (!c.playerId) return quest.participants === 'teams' && enteredTeams.has(c.teamId);   // e.g. a team's starting flag hold
+      const entry = entrants.get(c.playerId);
+      return Boolean(entry) && (metric.snapshot || c.at >= entry.enteredAt);
+    };
+
     const byKey = new Map();
     for (const c of metric.contributions(quest, records, now)) {
       if (!metric.snapshot && c.at > upTo) continue;
+      if (!counts(c)) continue;
       const key = this.participantKey(quest, c.playerId, c.teamId);
       if (!key) continue;
       if (!byKey.has(key)) byKey.set(key, []);
       byKey.get(key).push(c);
+    }
+    // Entrants who haven't contributed yet still appear (and can fail)
+    for (const e of entrants ? entrants.values() : []) {
+      const key = this.participantKey(quest, e.userId, e.teamId);
+      if (key && !byKey.has(key)) byKey.set(key, []);
     }
 
     const rows = [];
@@ -286,6 +335,12 @@ class QuestRules {
           completedAt = c.start != null && c.value > 0
             ? c.start + (c.at - c.start) * ((target - before) / c.value)
             : c.at;
+        }
+      }
+      // Entrants take part even with nothing contributed yet
+      for (const e of entrants ? entrants.values() : []) {
+        if (this.participantKey(quest, e.userId, e.teamId) === key && !contributors[e.userId]) {
+          contributors[e.userId] = { value: 0, teamId: e.teamId || null };
         }
       }
       const firstAt = list.length ? (list[0].start != null ? list[0].start : list[0].at) : null;
@@ -344,6 +399,61 @@ class QuestRules {
       if (points > 0) awards.push(...this.share(quest, row, points, reasons.join(' + '), split));
     }
     return awards;
+  }
+
+  /**
+   * Quest outcomes for the scoreboard. Wins and completions count as soon as they happen
+   * (a finished race place or a reached target can't be undone); failures once the quest ends.
+   *   target:      reached the target -> won; otherwise failed
+   *   race:        finished 1st -> won; finished -> completed; didn't finish -> failed
+   *   leaderboard: 1st -> won; earned place points -> completed; otherwise failed
+   * @returns {Array} [{ key, outcome: 'won'|'completed'|'failed', contributors }]
+   */
+  static outcomes(rawQuest, standings, now = Date.now()) {
+    const quest = this.normalize(rawQuest);
+    const ended = this.status(quest, now) === 'ended';
+    const placed = quest.rewards.places.length;
+    const out = [];
+    let finishers = 0;
+    for (const row of standings) {
+      let outcome = null;
+      if (quest.goal.kind === 'target') {
+        outcome = row.completed ? 'won' : ended ? 'failed' : null;
+      } else if (quest.goal.kind === 'race') {
+        if (row.completed) outcome = finishers++ === 0 ? 'won' : 'completed';
+        else if (ended) outcome = 'failed';
+      } else if (ended) {
+        outcome = row.rank === 1 && row.value > 0 ? 'won' : row.rank <= placed && row.value > 0 ? 'completed' : 'failed';
+      }
+      if (outcome) out.push({ key: row.key, outcome, contributors: row.contributors });
+    }
+    return out;
+  }
+
+  /**
+   * Won / completed / failed totals across quests, for players and teams.
+   * A team quest's outcome counts for the team and for each member who took part.
+   * @param {Array} outcomeLists - one outcomes() result per quest
+   */
+  static outcomeTotals(outcomeLists) {
+    const players = {};
+    const teams = {};
+    const bump = (table, id, outcome) => {
+      const row = table[id] || (table[id] = { won: 0, completed: 0, failed: 0 });
+      row[outcome]++;
+    };
+    for (const list of outcomeLists) {
+      for (const o of list) {
+        const teamId = this.teamFromKey(o.key);
+        if (teamId) bump(teams, teamId, o.outcome);
+        for (const [playerId, info] of Object.entries(o.contributors || {})) {
+          bump(players, playerId, o.outcome);
+          if (!teamId && info.teamId) bump(teams, info.teamId, o.outcome);   // a player's result counts for their team too
+        }
+        if (!teamId && Object.keys(o.contributors || {}).length === 0) bump(players, this.playerFromKey(o.key), o.outcome);
+      }
+    }
+    return { players, teams };
   }
 
   // Turn a participant's points into per-player entries (each counting for their team)
