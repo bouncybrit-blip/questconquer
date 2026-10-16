@@ -1677,6 +1677,8 @@ function landHeld(id) {
     return allTerritories.filter(t => t.userId === id).reduce((sum, t) => sum + t.area, 0);
 }
 
+let lastTeamPageHtml = '';
+
 function renderTeamPage() {
     if (!teamPage) return;
     // Don't redraw under someone who is typing in a team form
@@ -1684,7 +1686,16 @@ function renderTeamPage() {
     const myInvites = invites.filter(i => i.toUserId === userId && i.status === 'pending');
     $('teamBadge').textContent = myInvites.length || '';
     const team = myTeam();
-    teamPage.innerHTML = team ? teamView(team) : noTeamView(myInvites);
+    const html = team ? teamView(team) : noTeamView(myInvites);
+    if (html === lastTeamPageHtml) return;
+    lastTeamPageHtml = html;
+    // Keep what the player has chosen or typed in the forms (phones blur a select once it's picked)
+    const kept = [...teamPage.querySelectorAll('input[id], select[id]')].map(el => [el.id, el.value]);
+    teamPage.innerHTML = html;
+    for (const [id, value] of kept) {
+        const el = $(id);
+        if (el && teamPage.contains(el) && [...(el.options || [{ value }])].some(o => o.value === value)) el.value = value;
+    }
 }
 
 function noTeamView(myInvites) {
@@ -1764,7 +1775,8 @@ function teamView(team) {
     }).join('');
 
     // Captain tools
-    const outsiders = Object.entries(players).filter(([id, p]) => p.teamId !== team.id && p.name).sort((a, b) => a[1].name.localeCompare(b[1].name));
+    const outsiders = Object.entries(players).filter(([id, p]) => p.teamId !== team.id)
+        .map(([id, p]) => [id, { ...p, name: playerName(id) }]).sort((a, b) => a[1].name.localeCompare(b[1].name));
     const sentInvites = invites.filter(i => i.teamId === team.id && i.status === 'pending');
     const captainTools = amCaptain ? `
         <h3>Captain tools</h3>
@@ -1802,7 +1814,7 @@ function teamView(team) {
 
 // Team actions go through the server, then the page updates from the database
 async function teamAction(payload, confirmText) {
-    if (confirmText && !confirm(confirmText)) return;
+    if (confirmText && !confirm(confirmText)) return false;
     try {
         await callServer('teamAction', payload);
         const team = myTeam();
@@ -1819,8 +1831,10 @@ async function teamAction(payload, confirmText) {
         } else if (payload.action === 'create') {
             showToast(`Team created. You're the captain${team ? ` of ${team.name}` : ''}.`, 'team');
         }
+        return true;
     } catch (error) {
         showToast(error.message, 'team');
+        return false;
     }
 }
 
@@ -1859,8 +1873,14 @@ teamPage.addEventListener('submit', (e) => {
         teamAction({ action: 'create', name, joinPolicy: $('newTeamPolicy').value });
         $('newTeamName').blur();
     }
-    if (e.target.id === 'inviteForm' && $('inviteWho').value) {
-        teamAction({ action: 'invite', toUserId: $('inviteWho').value });
+    if (e.target.id === 'inviteForm') {
+        const who = $('inviteWho').value;
+        if (!who) return showToast('Choose a player to invite first', 'team');
+        const button = e.target.querySelector('button[type="submit"]');
+        button.disabled = true;
+        teamAction({ action: 'invite', toUserId: who })
+            .then((ok) => { if (ok) showToast(`Invitation sent to ${playerName(who)}`, 'team'); })
+            .finally(() => { button.disabled = false; });
         $('inviteWho').blur();
     }
 });
