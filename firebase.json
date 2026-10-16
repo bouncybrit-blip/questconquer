@@ -11,6 +11,7 @@
       "plan",
       "*.md",
       "docs/**",
+      "scripts/**",
       "_archive/**",
       "**/.*"
     ],
