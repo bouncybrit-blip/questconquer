@@ -219,6 +219,41 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
     }
   }
 
+  // --- A deleted account ---
+
+  /**
+   * Remove a player's routes and land when they delete their account. Their land goes back on the
+   * map (their team's land score drops by it, with a ledger entry); activity and ledger history
+   * stay, without their nickname, because other players' results depend on it.
+   */
+  async function forgetPlayer(userId) {
+    const sessions = await db.collection('sessions').where('userId', '==', userId).get();
+    for (const doc of sessions.docs) {
+      const chunks = await doc.ref.collection('chunks').get();
+      for (const chunk of chunks.docs) await chunk.ref.delete();
+      await doc.ref.delete();
+    }
+
+    const territories = await db.collection('territories').where('userId', '==', userId).get();
+    const now = Date.now();
+    for (const doc of territories.docs) {
+      const { teamId = null, area = 0 } = doc.data();
+      await db.runTransaction(async (tx) => {
+        tx.delete(doc.ref);
+        if (teamId && area) {
+          tx.set(db.collection('ledger').doc(), { teamId, userId: null, delta: -area, reason: 'account_deleted', territoryId: doc.id, timestamp: now });
+          identity.addTotals(tx, { teams: { [teamId]: { score: -area } } });
+        }
+      });
+    }
+
+    for (const name of ['activities', 'ledger']) {
+      const snap = await db.collection(name).where('userId', '==', userId).get();
+      for (const doc of snap.docs) await doc.ref.update({ userName: null });
+    }
+    return { sessions: sessions.size, territories: territories.size };
+  }
+
   // --- What quests read from this game ---
 
   const questRecordSources = {
@@ -229,7 +264,7 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
     territories: async () => (await db.collection('territories').get()).docs.map(readTerritory).filter(Boolean)
   };
 
-  return { onSessionWritten, processSession, finishStaleSessions, gameSettings, questRecordSources };
+  return { onSessionWritten, processSession, finishStaleSessions, gameSettings, questRecordSources, forgetPlayer };
 }
 
 export { createTerritoryService };

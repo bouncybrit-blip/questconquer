@@ -133,10 +133,15 @@ body {
     .panel.collapsed {
         display: none;
         top: calc(var(--banner-bottom) + 8px);
-        left: 8px;
-        right: 8px;
-        bottom: 8px;
+        left: calc(8px + env(safe-area-inset-left));
+        right: calc(8px + env(safe-area-inset-right));
+        bottom: calc(8px + env(safe-area-inset-bottom));
         width: auto;
+    }
+
+    /* Map controls and attribution clear the iPhone's home bar */
+    .leaflet-bottom {
+        margin-bottom: env(safe-area-inset-bottom);
     }
 
     body.menu-open .panel {
@@ -223,6 +228,13 @@ button.google {
     background: white;
     color: #333;
     border: 1px solid #ddd;
+}
+
+/* Sign in with Apple (iPhone app only): Apple's black style; the Apple logo glyph only exists on Apple devices */
+button.apple {
+    background: #000;
+    color: #fff;
+    border: 1px solid #000;
 }
 
 button:disabled {
@@ -748,11 +760,11 @@ button.menu-btn {
 }
 
 @media (max-width: 700px) {
-    /* Two rows: Start/Stop and menu on top, stats underneath */
+    /* Two rows: Start/Stop and menu on top, stats underneath (below the iPhone's notch or island) */
     .stats-banner {
-        top: 8px;
-        left: 8px;
-        right: 8px;
+        top: calc(8px + env(safe-area-inset-top));
+        left: calc(8px + env(safe-area-inset-left));
+        right: calc(8px + env(safe-area-inset-right));
         flex-wrap: wrap;
     }
 

@@ -22,6 +22,11 @@
  *                                         email and real name in the encrypted private profile; clears a
  *                                         nickname that is the real name or breaks the name rules
  *   profile.setNickname { name }         → { name }   checked against the name rules (names.js)
+ *   profile.delete { confirm: 'DELETE' } → { deleted }   the player deletes their account (App Store rule
+ *                                         5.1.1(v)): needs a sign-in in the last 10 minutes; captains hand
+ *                                         over first; organisers have their rights removed first. Other
+ *                                         engines remove their part through onAccountDelete hooks; the
+ *                                         sign-in account itself goes last
  *
  * Passkeys and step-up (organisers): a passkey is a second proof, on the organiser's device, that
  * it's really them, so a stolen password or session alone can't use organiser tools.
@@ -43,7 +48,7 @@
  *                                          ('organiser': a session for 30 minutes)
  *
  * Other engines use the service directly (same server): getPlayer, getPlayers, teamOf, membersOf,
- * isAdmin, requireOrganiser, checkGrant, privateEnvelope, addTotals (running totals such as quest points or a team's
+ * isAdmin, requireOrganiser, checkGrant, privateEnvelope, addTotals, onAccountDelete(async uid => …) (running totals such as quest points or a team's
  * land score, inside their transaction).
  *
  * Storage: players/{userId} (public: nickname, presence, teamId, totals), identityPrivate/{userId}
@@ -73,8 +78,10 @@ const millis = value => (value && typeof value.toMillis === 'function' ? value.t
  *   vault: { seal(value, aad) } for the private profile
  *   alerts: { raise(alert) } for organisers (optional)
  *   webauthn: { origins: [allowed page origins], rpName } (+ library functions, replaceable in tests)
+ *   authAdmin: { deleteUser(uid) } Firebase Auth (admin), for account deletion (optional)
  */
-function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, alerts = null }) {
+function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, alerts = null, authAdmin = null }) {
+  const deleteHooks = [];
   const players = () => db.collection('players');
   const teams = () => db.collection('teams');
   const invites = () => db.collection('invites');
@@ -315,6 +322,31 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         await audit.log({ type: 'nickname_change', userId: context.uid, userName: value, from: player.name || null, to: value }, context);
         await flagName('player', context.uid, value);
         return { name: value };
+      },
+
+      'profile.delete': async ({ confirm }, context) => {
+        const userId = context.uid;
+        if (confirm !== 'DELETE') throw new ApiError('invalid-argument', 'Type DELETE to confirm');
+        if (await isAdmin(userId)) {
+          throw new ApiError('failed-precondition', 'Organisers can\'t delete their account here: ask a project owner to remove your organiser rights first', { reason: 'organiser' });
+        }
+        if (!context.token || !context.token.authTime || Date.now() - context.token.authTime > RECENT_SIGN_IN_MS) {
+          throw new ApiError('failed-precondition', 'For your safety, sign out and in again, then delete your account within 10 minutes', { reason: 'recent-sign-in-required' });
+        }
+        const player = await getPlayer(userId);
+        await leaveCurrentTeam(userId, player);   // a captain with teammates must hand over first
+        // Each engine removes its part (routes, land, quest results, Strava link)
+        for (const hook of deleteHooks) await hook(userId);
+        const pending = await invites().where('toUserId', '==', userId).where('status', '==', 'pending').get();
+        const sent = await invites().where('fromUserId', '==', userId).where('status', '==', 'pending').get();
+        for (const doc of [...pending.docs, ...sent.docs]) await doc.ref.update({ status: 'cancelled', respondedAt: Date.now() });
+        for (const doc of (await db.collection('passkeys').where('uid', '==', userId).get()).docs) await doc.ref.delete();
+        await db.collection('organiserSessions').doc(userId).delete();
+        await db.collection('identityPrivate').doc(userId).delete();
+        await players().doc(userId).delete();
+        await audit.log({ type: 'account_deleted', userId, userName: player.name || null, teamId: player.teamId || null }, context);
+        if (authAdmin) await authAdmin.deleteUser(userId);
+        return { deleted: true };
       },
 
       'organiser.status': async (payload, context) => {
@@ -645,7 +677,10 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
     }
   });
 
-  return { api, getPlayer, getPlayers, teamOf, membersOf, addTotals, isAdmin, requireOrganiser, checkGrant, privateEnvelope };
+  return {
+    api, getPlayer, getPlayers, teamOf, membersOf, addTotals, isAdmin, requireOrganiser, checkGrant, privateEnvelope,
+    onAccountDelete(hook) { deleteHooks.push(hook); }
+  };
 }
 
 export { createIdentityService };

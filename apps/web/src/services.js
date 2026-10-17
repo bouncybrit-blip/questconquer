@@ -6,6 +6,7 @@
 
 import firebase from 'firebase/compat/app';
 import 'firebase/compat/auth';
+import { initializeAuth, indexedDBLocalPersistence } from 'firebase/auth';
 import 'firebase/compat/firestore';
 import 'firebase/compat/functions';
 
@@ -15,6 +16,7 @@ import { createQuestClient } from '@questconquer/quest-engine/client';
 import { createTerritoryClient, createStravaClient } from '@questconquer/territory/client';
 import { installTerritoryQuests } from '@questconquer/territory';
 import { firebaseConfig, showEnvironmentBadge } from './firebase-config.js';
+import { isNative, nativeSignIn } from './native.js';
 
 function safeStorage() {
   try {
@@ -34,6 +36,9 @@ export function createServices({ offline = false } = {}) {
     // Keep unsent writes (route uploads, finishes) on the device across reloads and send them when online
     db.enablePersistence({ synchronizeTabs: true }).catch(error => console.warn('Offline storage unavailable:', error.code));
   }
+  // In the iPhone app, sign-in is kept in the app's own storage, without the browser's popup
+  // machinery (which doesn't work in an app); firebase.auth() then uses this same instance
+  if (isNative()) initializeAuth(app._delegate, { persistence: indexedDBLocalPersistence });
   const auth = firebase.auth();
   const api = createApiClient(firebaseCallable(app));
   showEnvironmentBadge();
@@ -43,7 +48,7 @@ export function createServices({ offline = false } = {}) {
 
   return {
     db,
-    identity: createIdentityClient({ firebase, db, auth, api: api('identity', 1) }),
+    identity: createIdentityClient({ firebase, db, auth, api: api('identity', 1), nativeSignIn: nativeSignIn(firebase) }),
     quests: createQuestClient({ db, api: api('quests', 1) }),
     territory: createTerritoryClient({ db }),
     audit: createAuditClient({ api: api('audit', 1), piiApi: api('pii', 1), storage: safeStorage() }),

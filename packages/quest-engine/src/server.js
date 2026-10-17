@@ -182,6 +182,20 @@ function createQuestService({ db, identity, audit, settings = async () => ({}), 
     return rows.length;
   }
 
+  // A deleted account: active entries are withdrawn and their lasting results removed;
+  // points and outcomes stay (by ID only), so other players' standings don't change
+  async function forgetPlayer(userId) {
+    const entries = await db.collection('entries').where('userId', '==', userId).get();
+    for (const doc of entries.docs) {
+      const update = { userName: null };
+      if (doc.data().status === 'active') Object.assign(update, { status: 'withdrawn', withdrawnAt: Date.now(), withdrawnReason: 'account deleted' });
+      await doc.ref.update(update);
+    }
+    const results = await db.collection('questResults').where('userId', '==', userId).get();
+    for (const doc of results.docs) await doc.ref.delete();
+    return { entries: entries.size, results: results.size };
+  }
+
   async function onQuestDeleted(questId, before, now = Date.now()) {
     if (!before || (before.finalized && before.resultsWrittenAt)) return 0;
     const { paymentsEnabled } = await settings();
@@ -288,7 +302,7 @@ function createQuestService({ db, identity, audit, settings = async () => ({}), 
     logger.info('Evaluated quest', { questId: quest.id, participants: standings.length, awards: awards.length, outcomes: outcomes.length, finalize });
   }
 
-  return { api, allQuests, recordEvents, evaluateAll, evaluateQuest, onQuestDeleted, writeResults };
+  return { api, allQuests, recordEvents, evaluateAll, evaluateQuest, onQuestDeleted, writeResults, forgetPlayer };
 }
 
 export { createQuestService };

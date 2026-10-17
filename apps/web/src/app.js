@@ -13,13 +13,18 @@ import { QUEST_METRICS, QUEST_SETTLE_GRACE_MS, QuestRules } from '@questconquer/
 import { RULES, TerritoryLib, ConflictResolver, MIN_LEFTOVER_KM2, GPX, flagHolder, landLeaderboard } from '@questconquer/territory';
 import { captainOf, validateTeamName, displayName } from '@questconquer/identity';
 import { createServices } from './services.js';
+import { isNative, watchLocation, openExternal } from './native.js';
+import { SITE_URL } from './firebase-config.js';
 
 const { identity, quests: questClient, territory: territoryClient, audit, strava } = createServices({ offline: true });
 
 // Initialize map
 const map = L.map('map').setView([41.0926, -73.9182], 13); // Default to Nyack, NY
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    attribution: '© OpenStreetMap contributors'
+// Map tiles: OpenStreetMap's own server by default. Its usage policy doesn't allow apps to rely on
+// it, so app builds should set a tile provider (VITE_TILE_URL, VITE_TILE_ATTRIBUTION at build time).
+L.tileLayer(import.meta.env.VITE_TILE_URL || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: import.meta.env.VITE_TILE_ATTRIBUTION || '© OpenStreetMap contributors',
+    maxZoom: 19
 }).addTo(map);
 const territoryLayer = L.layerGroup().addTo(map);
 const flagLayer = L.layerGroup().addTo(map);
@@ -46,7 +51,7 @@ let lastAreaPreview = 0;
 let isAdmin = false;               // organisers get the admin link and Click (test) mode
 let session = null;                // Server session the current activity's route is uploaded to
 let gpsStats = null;               // Diagnostics for the audit log: what the GPS and browser did during a live activity
-let watchId = null;
+let stopGpsWatch = null;   // stops the GPS watch (native.js watchLocation)
 let startTime = null;
 let clockInterval = null;
 let heartbeatInterval = null;
@@ -325,7 +330,8 @@ function authErrorText(error) {
         'auth/email-already-in-use': 'That email already has an account - use Sign in.',
         'auth/weak-password': 'Password must be at least 6 characters.',
         'auth/invalid-email': 'That email address is not valid.',
-        'auth/popup-closed-by-user': 'Google sign-in was cancelled.'
+        'auth/popup-closed-by-user': 'Google sign-in was cancelled.',
+        'auth/credential-already-in-use': 'That account is already linked to another player.'
     };
     return messages[error.code] || error.message;
 }
@@ -345,6 +351,9 @@ async function authAction(action) {
 }
 
 $('googleBtn').addEventListener('click', () => authAction(() => identity.signIn.google()));
+// Sign in with Apple: in the iPhone app (Apple requires it alongside Google sign-in there)
+$('appleBtn').hidden = !identity.signIn.appleAvailable;
+$('appleBtn').addEventListener('click', () => authAction(() => identity.signIn.apple()));
 
 $('authForm').addEventListener('submit', (e) => {
     e.preventDefault();
@@ -373,6 +382,43 @@ $('signOutLink').addEventListener('click', async (e) => {
     if (active) stopActivity();
     await identity.signOut();
     location.reload();
+});
+
+function setMessage(el, text, type) {
+    el.textContent = text;
+    el.className = `message ${type}`;
+}
+
+// Deleting the account (also required in the iPhone app by the App Store)
+$('deleteAccountBtn').addEventListener('click', async () => {
+    const message = $('deleteAccountMessage');
+    const typed = prompt('This deletes your account, your routes, your land and your quest results. It can\'t be undone.\n\nType DELETE to confirm.');
+    if (typed === null) return;
+    if (typed.trim() !== 'DELETE') {
+        setMessage(message, 'Not deleted: type DELETE (in capitals) to confirm.', 'error');
+        return;
+    }
+    if (active) stopActivity();
+    $('deleteAccountBtn').disabled = true;
+    setMessage(message, 'Deleting your account…', '');
+    try {
+        await identity.deleteAccount();
+        alert('Your account has been deleted.');
+        location.reload();
+    } catch (error) {
+        const reason = error.details && error.details.reason;
+        setMessage(message, reason === 'recent-sign-in-required'
+            ? 'For your safety, sign out, sign in again, then delete your account within 10 minutes.'
+            : error.message, 'error');
+        $('deleteAccountBtn').disabled = false;
+    }
+});
+
+// The privacy policy: in the iPhone app, on the website
+$('privacyLink').addEventListener('click', (e) => {
+    if (!isNative()) return;
+    e.preventDefault();
+    openExternal(`${SITE_URL}/privacy.html`);
 });
 
 // --- Data: live from the engines ---
@@ -435,7 +481,8 @@ function loadData() {
         invalidate('panel');
     });
 
-    // Organisers get a link to the admin page (admin.html checks again before showing anything)
+    // Organisers get a link to the admin page (admin.html checks again before showing anything).
+    // In the iPhone app it opens the website in Safari, where passkeys work.
     identity.isAdmin(userId).then((admin) => {
         isAdmin = admin;
         $('adminLink').hidden = !isAdmin;
@@ -629,18 +676,23 @@ map.on('click', (e) => {
 });
 
 // --- GPS recording ---
-// Phones pause web pages when the screen is off or another app is open, which stops GPS.
-// So: keep the screen awake while recording, restart GPS if readings stop, and tell the
-// player when recording was interrupted.
+// In a browser, phones pause web pages when the screen is off or another app is open, which stops
+// GPS. So: keep the screen awake while recording, restart GPS if readings stop, and tell the
+// player when recording was interrupted. The iPhone app records in the background instead
+// (native.js), so none of that is needed there.
 
 function startGpsWatch() {
-    if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+    if (stopGpsWatch) stopGpsWatch();
     gpsStats.lastReadingAt = Date.now();
-    watchId = navigator.geolocation.watchPosition(onGpsReading, (error) => {
+    stopGpsWatch = watchLocation(onGpsReading, (error) => {
         gpsStats.errors++;
         gpsStats.lastError = error.message;
-        if (gpsStats.errors === 1) showMessage('GPS error: ' + error.message, 'error');
-    }, { enableHighAccuracy: true, maximumAge: 0, timeout: GPS_TIMEOUT_MS });
+        if (gpsStats.errors === 1) {
+            showMessage(error.code === 1 && isNative()
+                ? 'QuestConquer can\'t use your location: allow it in Settings → QuestConquer → Location.'
+                : 'GPS error: ' + error.message, 'error');
+        }
+    }, { timeoutMs: GPS_TIMEOUT_MS });
 }
 
 function onGpsReading(position) {
@@ -670,7 +722,7 @@ function onGpsReading(position) {
 
 // Some phones quietly stop delivering GPS to web pages: restart tracking if readings stop
 function gpsWatchdog() {
-    if (!active || mode !== 'gps' || document.hidden) return;
+    if (!active || mode !== 'gps' || document.hidden || isNative()) return;
     if (Date.now() - gpsStats.lastReadingAt > GPS_WATCHDOG_MS) {
         gpsStats.watchRestarts++;
         startGpsWatch();
@@ -681,6 +733,10 @@ function gpsWatchdog() {
 let wakeLock = null;
 
 async function requestWakeLock() {
+    if (isNative()) {
+        gpsStats.wakeLock = 'not needed: the app records in the background';
+        return;
+    }
     if (!('wakeLock' in navigator)) {
         gpsStats.wakeLock = 'not supported by this browser';
         return;
@@ -701,7 +757,7 @@ function releaseWakeLock() {
 
 // One-time tip the first time someone records with GPS on this device
 function showGpsTip() {
-    if (storageGet('tc.gpsTipShown')) return;
+    if (isNative() || storageGet('tc.gpsTipShown')) return;
     storageSet('tc.gpsTipShown', '1');
     showToast('Keep this page open while you move: phones pause web pages in the background. For long activities, recording with Strava or Garmin and uploading the GPX is the most reliable.', 'help');
 }
@@ -717,6 +773,7 @@ document.addEventListener('visibilitychange', () => {
     const pausedMs = gpsStats.hiddenSince ? Date.now() - gpsStats.hiddenSince : 0;
     gpsStats.backgroundMs += pausedMs;
     gpsStats.hiddenSince = null;
+    if (isNative()) return;   // the app kept recording in the background
     requestWakeLock();
     startGpsWatch();
     if (pausedMs > 30000) {
@@ -852,9 +909,9 @@ function stopActivity() {
     }
     clearInterval(heartbeatInterval);
     active = false;
-    if (watchId !== null) {
-        navigator.geolocation.clearWatch(watchId);
-        watchId = null;
+    if (stopGpsWatch) {
+        stopGpsWatch();
+        stopGpsWatch = null;
     }
     releaseWakeLock();
     clearInterval(clockInterval);
@@ -1211,6 +1268,13 @@ function renderStrava() {
 }
 
 async function loadStravaStatus() {
+    // Strava import is website-only for now (its sign-in returns to the website)
+    if (isNative()) {
+        document.querySelector('.strava-import').style.display = 'none';
+        stravaStatus = null;
+        renderStrava();
+        return;
+    }
     try {
         stravaStatus = await strava.status();
     } catch (error) {
@@ -1992,6 +2056,13 @@ teamPage.addEventListener('change', (e) => {
         teamAction({ action: 'setPolicy', joinPolicy: e.target.value });
         e.target.blur();
     }
+});
+
+// In the iPhone app, the admin page opens on the website (passkeys need the real site)
+$('adminLink').addEventListener('click', (e) => {
+    if (!isNative()) return;
+    e.preventDefault();
+    openExternal(`${SITE_URL}/admin.html`);
 });
 
 // --- Game settings: organisers change them on admin.html, every player gets them live ---
