@@ -6,16 +6,22 @@ import { createLocalVault } from '@questconquer/platform/server';
 import { createFakeFirestore } from './support/fake-firestore.js';
 
 const quiet = { info() {}, warn() {}, error() {} };
+const AUTH_TIME = Date.now() - 60e3;   // when the test accounts signed in
 
 function world() {
   const fake = createFakeFirestore();
   const server = createGameServer({ db: fake.db, FieldValue: fake.FieldValue, logger: quiet, vault: createLocalVault() });
-  const ctx = uid => ({ uid, signInProvider: 'password', ip: '192.0.2.1', userAgent: 'Test', token: { authTime: Date.now() } });
+  const ctx = uid => ({ uid, signInProvider: 'password', ip: '192.0.2.1', userAgent: 'Test', token: { authTime: AUTH_TIME } });
   return {
     ...fake, ...server,
     identityOp: (uid, op, payload = {}) => server.identity.api.handle(op, payload, ctx(uid)),
     alertOp: (uid, op, payload = {}) => server.alerts.api.handle(op, payload, ctx(uid)),
     alerts: () => fake.docs('alerts'),
+    // An organiser who has confirmed with their passkey (stepUp 'organiser')
+    organiser: (uid) => {
+      fake.write(`admins/${uid}`, {});
+      fake.write(`organiserSessions/${uid}`, { expiresAt: Date.now() + 30 * 60e3, authTime: AUTH_TIME });
+    },
     events: () => fake.docs('events')
   };
 }
@@ -26,7 +32,7 @@ describe('alerts', () => {
   const w = world();
 
   beforeAll(() => {
-    w.write('admins/olive', {});
+    w.organiser('olive');
     for (const id of ['olive', 'pat', 'sam']) w.write(`players/${id}`, { name: id[0].toUpperCase() + id.slice(1) });
   });
 
@@ -83,7 +89,7 @@ describe('organisers create and dissolve teams', () => {
   let blue;
 
   beforeAll(async () => {
-    w.write('admins/olive', {});
+    w.organiser('olive');
     for (const id of ['olive', 'pat', 'sam', 'kim']) w.write(`players/${id}`, { name: id[0].toUpperCase() + id.slice(1) });
     ({ teamId: blue } = await w.identityOp('kim', 'team.create', { name: 'Blue Bikers' }));
     await w.identityOp('pat', 'team.join', { teamId: blue });

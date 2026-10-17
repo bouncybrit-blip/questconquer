@@ -37,7 +37,7 @@ The weak points sit around that core:
 | F1 | Session `diagnostics` overwrite audit event fields: forged "server" events and alerts | **High** | **Fixed** (17 Oct) |
 | F2 | `audit_v1.client.report` can use alert-raising event types | Medium | **Fixed** (17 Oct); rate limits still open |
 | F3 | Claim rules rely on device-set `mode`, `startedAt`/`finishedAt` and `gpx.trackId` | **High** (game integrity) | From code |
-| F4 | Admin login has no second factor; the first passkey is trust-on-first-use | **High** | From code |
+| F4 | Admin login has no second factor; the first passkey is trust-on-first-use | **High** | **Mostly fixed** (17 Oct); out-of-app alert emails still open |
 | F5 | A compromised admin can cover their tracks: resolve alerts, change unaudited quest fields | Medium | From code |
 | F6 | The audit chain has no secret and the bucket retention isn't locked | Medium | From code |
 | F7 | No Content-Security-Policy, and the admin page shares the game's origin | Medium | From code |
@@ -206,6 +206,20 @@ main cheating risk once there are prizes or paid entry.
    - an organiser review queue for large claims.
 
 ### F4. Admin accounts rely on one factor; the first passkey is trust-on-first-use (High)
+
+> **Mostly fixed on 17 October 2026.**
+> - **Every organiser tool needs an organiser session:** a passkey check in the last 30 minutes,
+>   tied to the same sign-in. Enforced by the server for alerts, the audit log, team creation and
+>   dissolution, and reveals. Enforced by the database rules for quest and settings edits and alert
+>   reads.
+> - **The first passkey needs enrolment opened by a project owner**
+>   (`scripts/open-passkey-enrolment.mjs`). Opening it is audited and raises an alert, and the
+>   first passkey closes it.
+> - **Firebase Auth MFA wasn't turned on.** With the passkey session in place, a password alone no
+>   longer opens any organiser tool. Use Google sign-in with 2-step verification for organiser
+>   accounts.
+> - **Still open:** sending critical alerts outside the app (by email or push). This needs an email
+>   provider.
 
 **Where:** `packages/identity/src/server.js` (`passkey.registerOptions`), and Firebase Auth
 settings.

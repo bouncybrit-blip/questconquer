@@ -20,6 +20,17 @@
 
     <div id="gate" class="audit-gate">
         <p id="gateMessage">Checking your access…</p>
+        <!-- Organiser session: a passkey check before the organiser tools open (admin.js) -->
+        <div id="gatePasskey" hidden>
+            <button id="gateConfirm" class="finish">Confirm with your passkey</button>
+        </div>
+        <div id="gateEnrol" hidden>
+            <form id="gateEnrolForm" class="inline-row">
+                <input type="text" id="gateEnrolLabel" placeholder="Name, e.g. MacBook Touch ID" maxlength="60" />
+                <button type="submit" class="small finish">Add your passkey</button>
+            </form>
+        </div>
+        <div id="gateError" class="message"></div>
         <p><a href="index.html">Open the game</a></p>
     </div>
 
@@ -232,7 +243,7 @@
             </div>
             <div class="admin-card admin-narrow">
                 <h3>Your passkeys</h3>
-                <p class="quest-meta">Seeing players' personal data (email, real name, IP address, device, GPS routes) in the audit log needs your passkey each time, as well as your sign-in. Use your phone or computer's fingerprint, face or PIN, or a security key. Adding a second passkey needs the first.</p>
+                <p class="quest-meta">The organiser tools need your passkey every 30 minutes, and seeing players' personal data (email, real name, IP address, device, GPS routes) in the audit log needs it each time. Use your phone or computer's fingerprint, face or PIN, or a security key. Adding a second passkey needs the first; a spare (e.g. on your phone as well as your computer) means losing one device doesn't lock you out.</p>
                 <div id="passkeyList"><div class="empty">Loading…</div></div>
                 <form id="passkeyForm" class="inline-row">
                     <input type="text" id="passkeyLabel" placeholder="Name, e.g. MacBook Touch ID" maxlength="60" />

@@ -24,23 +24,32 @@
  *   profile.setNickname { name }         → { name }   checked against the name rules (names.js)
  *
  * Passkeys and step-up (organisers): a passkey is a second proof, on the organiser's device, that
- * it's really them. It's asked for again at the moment of a sensitive action (revealing personal
- * data), so a stolen password or session alone can't do it.
+ * it's really them, so a stolen password or session alone can't use organiser tools.
+ * - An organiser session: every organiser tool (alerts, the audit log, creating or dissolving teams,
+ *   and, through the database rules, quest and settings edits) needs a passkey check in the last
+ *   30 minutes, from the same sign-in (stepUp purpose 'organiser' → organiserSessions/{uid}).
+ * - Revealing personal data asks for the passkey again, each time (purpose 'pii').
+ * - The first passkey can only be added while a project owner has opened enrolment for that
+ *   organiser (admins/{uid}.passkeyEnrolUntil, set by scripts/open-passkey-enrolment.mjs), so a
+ *   stolen password can't add its own.
+ *   organiser.status {}                  → { admin, hasPasskey, canEnrol, session: { expiresAt } | null }
  *   passkey.list {}                      → { passkeys: [{ id, label, createdAt, lastUsedAt }] }
- *   passkey.registerOptions { grantId? } → { challengeId, options }  the first passkey needs a sign-in in
- *                                          the last 10 minutes; more need a step-up grant
+ *   passkey.registerOptions { grantId? } → { challengeId, options }  the first passkey needs open enrolment and a
+ *                                          sign-in in the last 10 minutes; more need a step-up grant
  *   passkey.register { challengeId, response, label } → { id }
  *   passkey.remove { id, grantId }       → { removed }
  *   stepUp.options { purpose }           → { challengeId, options }
- *   stepUp.verify { challengeId, response } → { grantId, expiresAt }   a grant for 5 minutes
+ *   stepUp.verify { challengeId, response, purpose } → { grantId, expiresAt }   a grant for 5 minutes
+ *                                          ('organiser': a session for 30 minutes)
  *
  * Other engines use the service directly (same server): getPlayer, getPlayers, teamOf, membersOf,
- * isAdmin, checkGrant, privateEnvelope, addTotals (running totals such as quest points or a team's
+ * isAdmin, requireOrganiser, checkGrant, privateEnvelope, addTotals (running totals such as quest points or a team's
  * land score, inside their transaction).
  *
  * Storage: players/{userId} (public: nickname, presence, teamId, totals), identityPrivate/{userId}
  * (encrypted: email, real name, sign-in details), teams, invites, admins (set in the console),
- * passkeys, webauthnChallenges, stepUpGrants. The last four and identityPrivate are server-only.
+ * passkeys, webauthnChallenges, stepUpGrants, organiserSessions. The last four and identityPrivate are
+ * server-only.
  */
 
 import * as webauthnLibrary from '@simplewebauthn/server';
@@ -51,6 +60,11 @@ import { validateNickname, isQuestionableName } from './names.js';
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const GRANT_TTL_MS = 5 * 60 * 1000;
 const RECENT_SIGN_IN_MS = 10 * 60 * 1000;
+const ORGANISER_SESSION_MS = 30 * 60 * 1000;
+const STEP_UP_PURPOSES = ['pii', 'passkey', 'organiser'];
+
+// A time from Firestore (a Timestamp, or milliseconds) as milliseconds
+const millis = value => (value && typeof value.toMillis === 'function' ? value.toMillis() : Number(value) || 0);
 
 /**
  * @param {Object} deps
@@ -129,6 +143,28 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
 
   async function requireAdminUser(context) {
     if (!(await isAdmin(context.uid))) throw new ApiError('permission-denied', 'Organisers only');
+  }
+
+  // A live organiser session: a passkey check in the last 30 minutes, from this same sign-in
+  async function organiserSession(context) {
+    if (!context.uid) return null;
+    const doc = await db.collection('organiserSessions').doc(context.uid).get();
+    if (!doc.exists) return null;
+    const session = doc.data();
+    const authTime = context.token && context.token.authTime;
+    if (session.expiresAt <= Date.now() || !authTime || session.authTime !== authTime) return null;
+    return session;
+  }
+
+  /**
+   * For every organiser tool: an organiser, with a live organiser session
+   * @throws permission-denied (details.reason 'organiser-session-required' when only the passkey check is missing)
+   */
+  async function requireOrganiser(context) {
+    await requireAdminUser(context);
+    if (!(await organiserSession(context))) {
+      throw new ApiError('permission-denied', 'Confirm it\'s you with your passkey first', { reason: 'organiser-session-required' });
+    }
   }
 
   async function passkeysOf(userId) {
@@ -281,6 +317,18 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         return { name: value };
       },
 
+      'organiser.status': async (payload, context) => {
+        const adminDoc = await db.collection('admins').doc(context.uid).get();
+        if (!adminDoc.exists) return { admin: false, hasPasskey: false, canEnrol: false, session: null };
+        const session = await organiserSession(context);
+        return {
+          admin: true,
+          hasPasskey: (await passkeysOf(context.uid)).length > 0,
+          canEnrol: millis(adminDoc.data().passkeyEnrolUntil) > Date.now(),
+          session: session ? { expiresAt: session.expiresAt } : null
+        };
+      },
+
       'passkey.list': async (payload, context) => {
         await requireAdminUser(context);
         const keys = await passkeysOf(context.uid);
@@ -296,8 +344,15 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
           if (!(await checkGrant(grantId, context.uid, 'passkey'))) {
             throw new ApiError('permission-denied', 'Confirm with your existing passkey first', { reason: 'step-up-required' });
           }
-        } else if (!context.token || !context.token.authTime || Date.now() - context.token.authTime > RECENT_SIGN_IN_MS) {
-          throw new ApiError('failed-precondition', 'Sign out and in again, then add your passkey within 10 minutes', { reason: 'recent-sign-in-required' });
+        } else {
+          // The first passkey: only while a project owner has opened enrolment for this organiser
+          const adminDoc = await db.collection('admins').doc(context.uid).get();
+          if (millis(adminDoc.data().passkeyEnrolUntil) <= Date.now()) {
+            throw new ApiError('failed-precondition', 'Ask a project owner to open passkey enrolment for your account first', { reason: 'enrolment-closed' });
+          }
+          if (!context.token || !context.token.authTime || Date.now() - context.token.authTime > RECENT_SIGN_IN_MS) {
+            throw new ApiError('failed-precondition', 'Sign out and in again, then add your passkey within 10 minutes', { reason: 'recent-sign-in-required' });
+          }
         }
         const player = await getPlayer(context.uid);
         const options = await lib.generateRegistrationOptions({
@@ -329,6 +384,14 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         if (!result.verified) throw new ApiError('permission-denied', 'The passkey could not be verified');
         const { credential, credentialDeviceType, credentialBackedUp } = result.registrationInfo;
         const first = (await passkeysOf(context.uid)).length === 0;
+        if (first) {
+          // Enrolment is used up by the first passkey (later ones need that passkey)
+          const adminDoc = await db.collection('admins').doc(context.uid).get();
+          if (millis(adminDoc.data().passkeyEnrolUntil) <= Date.now()) {
+            throw new ApiError('failed-precondition', 'Passkey enrolment has closed: ask a project owner to open it again', { reason: 'enrolment-closed' });
+          }
+          await db.collection('admins').doc(context.uid).update({ passkeyEnrolUntil: FieldValue.delete() });
+        }
         await db.collection('passkeys').doc(credential.id).set({
           uid: context.uid,
           publicKey: Buffer.from(credential.publicKey).toString('base64url'),
@@ -360,7 +423,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
 
       'stepUp.options': async ({ purpose }, context) => {
         await requireAdminUser(context);
-        if (!['pii', 'passkey'].includes(purpose)) throw new ApiError('invalid-argument', 'Unknown purpose');
+        if (!STEP_UP_PURPOSES.includes(purpose)) throw new ApiError('invalid-argument', 'Unknown purpose');
         const { rpID } = relyingParty(context);
         const keys = (await passkeysOf(context.uid)).filter(k => !k.rpID || k.rpID === rpID);
         if (!keys.length) throw new ApiError('failed-precondition', 'Add a passkey first (Settings → Your passkeys)', { reason: 'no-passkey' });
@@ -375,6 +438,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
 
       'stepUp.verify': async ({ challengeId, response, purpose }, context) => {
         await requireAdminUser(context);
+        if (!STEP_UP_PURPOSES.includes(purpose)) throw new ApiError('invalid-argument', 'Unknown purpose');
         const { origin, rpID } = relyingParty(context);
         const challenge = await takeChallenge(challengeId, context.uid, `stepUp:${purpose}`);
         const keyRef = db.collection('passkeys').doc(String((response && response.id) || ''));
@@ -405,8 +469,14 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         }
         await keyRef.update({ counter: result.authenticationInfo.newCounter, lastUsedAt: Date.now() });
         const grant = db.collection('stepUpGrants').doc();
-        const expiresAt = Date.now() + GRANT_TTL_MS;
+        const expiresAt = Date.now() + (purpose === 'organiser' ? ORGANISER_SESSION_MS : GRANT_TTL_MS);
         await grant.set({ uid: context.uid, purpose, passkeyId: key.id, createdAt: Date.now(), expiresAt });
+        if (purpose === 'organiser') {
+          // Tied to this sign-in: the database rules check the same sign-in time on quest and settings edits
+          await db.collection('organiserSessions').doc(context.uid).set({
+            expiresAt, authTime: (context.token && context.token.authTime) || null, passkeyId: key.id, grantId: grant.id, startedAt: Date.now()
+          });
+        }
         await audit.log({ type: 'step_up', userId: context.uid, purpose, passkeyId: key.id, grantId: grant.id }, context);
         return { grantId: grant.id, expiresAt };
       },
@@ -430,7 +500,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
       }),
 
       'team.adminCreate': async ({ name: rawName, joinPolicy, captainId }, context) => {
-        await requireAdminUser(context);
+        await requireOrganiser(context);
         const name = String(rawName || '').trim();
         const check = validateTeamName(name);
         if (!check.valid) throw new ApiError('invalid-argument', check.error);
@@ -458,7 +528,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
       },
 
       'team.adminDissolve': async ({ teamId, reason }, context) => {
-        await requireAdminUser(context);
+        await requireOrganiser(context);
         const team = await loadTeam(teamId);
         const why = String(reason || '').trim().slice(0, 300) || 'dissolved by an organiser';
         await dissolve(team.id, context.uid, `organiser: ${why}`);
@@ -575,7 +645,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
     }
   });
 
-  return { api, getPlayer, getPlayers, teamOf, membersOf, addTotals, isAdmin, checkGrant, privateEnvelope };
+  return { api, getPlayer, getPlayers, teamOf, membersOf, addTotals, isAdmin, requireOrganiser, checkGrant, privateEnvelope };
 }
 
 export { createIdentityService };

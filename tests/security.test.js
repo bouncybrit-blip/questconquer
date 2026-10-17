@@ -9,6 +9,7 @@ import { createFakeFirestore } from './support/fake-firestore.js';
 
 const quiet = { info() {}, warn() {}, error() {} };
 const ORIGIN = 'https://questconquer-dev.web.app';
+const AUTH_TIME = Date.now() - 60e3;   // when the test accounts signed in
 
 // Stands in for @simplewebauthn/server: a "device response" says which challenge it signed
 let nonce = 0;
@@ -34,7 +35,7 @@ function world() {
   const server = createGameServer({ db: fake.db, FieldValue: fake.FieldValue, logger: quiet, vault, bucket, webauthn: fakeWebauthn });
   const ctx = (uid, extra = {}) => ({
     uid, signInProvider: 'google.com', ip: '198.51.100.23', userAgent: 'Mozilla/5.0 (Test)', origin: ORIGIN,
-    token: { email: `${uid}@example.com`, emailVerified: true, name: `${uid[0].toUpperCase()}${uid.slice(1)} Realname`, authTime: Date.now() - 60e3 },
+    token: { email: `${uid}@example.com`, emailVerified: true, name: `${uid[0].toUpperCase()}${uid.slice(1)} Realname`, authTime: AUTH_TIME },
     ...extra
   });
   return {
@@ -42,6 +43,8 @@ function world() {
     identityOp: (uid, op, payload = {}, extra) => server.identity.api.handle(op, payload, ctx(uid, extra)),
     auditOp: (uid, op, payload = {}, extra) => server.audit.api.handle(op, payload, ctx(uid, extra)),
     reveal: (uid, payload, extra) => server.audit.piiApi.handle('reveal', payload, ctx(uid, extra)),
+    // As if the organiser had just confirmed with their passkey (stepUp 'organiser')
+    organiserSession: uid => fake.write(`organiserSessions/${uid}`, { expiresAt: Date.now() + 30 * 60e3, authTime: AUTH_TIME }),
     events: () => fake.docs('events')
   };
 }
@@ -67,6 +70,7 @@ describe('the audit log', () => {
 
   beforeAll(() => {
     w.write('admins/olive', {});
+    w.organiserSession('olive');
     w.write('players/olive', { name: 'Olive' });
     w.write('players/pat', { name: 'Pat' });
   });
@@ -225,15 +229,23 @@ describe('identity: private data, passkeys and step-up', () => {
     expect((await errorOf(w.identityOp('pat', 'team.create', { name: 'Big Dick Energy' }))).code).toBe('invalid-argument');
   });
 
-  test('passkeys are for organisers; the first needs a recent sign-in and the site\'s own address', async () => {
+  test('passkeys are for organisers; the first needs enrolment opened by a project owner, a recent sign-in and the site\'s own address', async () => {
     expect((await errorOf(w.identityOp('pat', 'passkey.registerOptions'))).code).toBe('permission-denied');
     expect((await errorOf(w.identityOp('olive', 'passkey.registerOptions', {}, { origin: 'https://evil.example' }))).code).toBe('failed-precondition');
+    // A stolen password alone: enrolment isn't open, so no passkey can be added
+    expect(await w.identityOp('olive', 'organiser.status')).toEqual({ admin: true, hasPasskey: false, canEnrol: false, session: null });
+    expect((await errorOf(w.identityOp('olive', 'passkey.registerOptions'))).details).toEqual({ reason: 'enrolment-closed' });
+    w.write('admins/olive', { passkeyEnrolUntil: Date.now() - 1 });
+    expect((await errorOf(w.identityOp('olive', 'passkey.registerOptions'))).details).toEqual({ reason: 'enrolment-closed' });
+    w.write('admins/olive', { passkeyEnrolUntil: Date.now() + 30 * 60e3 });
+    expect((await w.identityOp('olive', 'organiser.status')).canEnrol).toBe(true);
     const stale = await errorOf(w.identityOp('olive', 'passkey.registerOptions', {}, { token: { authTime: Date.now() - 3600e3 } }));
     expect(stale.details).toEqual({ reason: 'recent-sign-in-required' });
 
     const { challengeId, options } = await w.identityOp('olive', 'passkey.registerOptions');
     await w.identityOp('olive', 'passkey.register', { challengeId, response: { id: 'key-1', challenge: options.challenge }, label: 'Laptop' });
     expect(w.get('passkeys/key-1')).toMatchObject({ uid: 'olive', label: 'Laptop', rpID: 'questconquer-dev.web.app' });
+    expect(w.get('admins/olive').passkeyEnrolUntil).toBeUndefined();   // the first passkey closes enrolment
     expect(w.events().find(e => e.type === 'passkey_added')).toMatchObject({ firstPasskey: true, severity: 'high' });
     // A challenge works once
     expect((await errorOf(w.identityOp('olive', 'passkey.register', { challengeId, response: { id: 'key-x', challenge: options.challenge } }))).code).toBe('failed-precondition');
@@ -257,6 +269,33 @@ describe('identity: private data, passkeys and step-up', () => {
     expect(await w.identity.checkGrant(grant.grantId, 'olive', 'pii')).toBe(true);
     expect(await w.identity.checkGrant(grant.grantId, 'olive', 'passkey')).toBe(false);
     expect(await w.identity.checkGrant(grant.grantId, 'pat', 'pii')).toBe(false);
+  });
+
+  test('organiser tools need an organiser session: a passkey check in the last 30 minutes, from the same sign-in', async () => {
+    const needsSession = { reason: 'organiser-session-required' };
+    expect((await errorOf(w.auditOp('olive', 'log.page'))).details).toEqual(needsSession);
+    expect((await errorOf(w.identityOp('olive', 'team.adminCreate', { name: 'Green Walkers' }))).details).toEqual(needsSession);
+    expect((await errorOf(w.reveal('olive', { grantId: grant.grantId, reason: 'Checking a reported cheat', playerId: 'pat' }))).details).toEqual(needsSession);
+    // A grant for another purpose doesn't start a session
+    expect((await w.identityOp('olive', 'organiser.status')).session).toBe(null);
+    expect((await errorOf(w.identityOp('olive', 'stepUp.options', { purpose: 'everything' }))).code).toBe('invalid-argument');
+
+    const { challengeId, options } = await w.identityOp('olive', 'stepUp.options', { purpose: 'organiser' });
+    const session = await w.identityOp('olive', 'stepUp.verify', { challengeId, purpose: 'organiser', response: { id: 'key-1', challenge: options.challenge } });
+    expect(session.expiresAt - Date.now()).toBeGreaterThan(29 * 60e3);
+    expect(w.get('organiserSessions/olive')).toMatchObject({ authTime: AUTH_TIME, passkeyId: 'key-1' });
+    expect((await w.identityOp('olive', 'organiser.status')).session).toEqual({ expiresAt: session.expiresAt });
+    expect((await w.auditOp('olive', 'log.page', { limit: 5 })).events.length).toBeGreaterThan(0);
+
+    // Someone signing in separately with the password (a different sign-in time) doesn't share it
+    const otherSignIn = { token: { authTime: AUTH_TIME + 5000 } };
+    expect((await errorOf(w.auditOp('olive', 'log.page', {}, otherSignIn))).details).toEqual(needsSession);
+    expect((await w.identityOp('olive', 'organiser.status', {}, otherSignIn)).session).toBe(null);
+    // Nor does a non-organiser, and it ends after 30 minutes
+    expect((await errorOf(w.auditOp('pat', 'log.page'))).code).toBe('permission-denied');
+    w.write('organiserSessions/olive', { expiresAt: Date.now() - 1 }, true);
+    expect((await errorOf(w.auditOp('olive', 'log.page'))).details).toEqual(needsSession);
+    w.organiserSession('olive');
   });
 
   test('revealing personal data needs an organiser, a reason and a live passkey grant; each reveal is logged', async () => {
@@ -304,5 +343,16 @@ describe('direct database edits are audited with who made them', () => {
     expect(added[0]).toMatchObject({ targetUserId: 'mallory', severity: 'high', actor: { authId: null, provider: 'unknown' }, piiFields: ['email'] });
     expect(JSON.stringify(added[0])).not.toContain('someone@example.com');
     expect(added[2].values).toEqual({ minPerimeterKm: { from: 3, to: 2 } });
+  });
+
+  test('opening passkey enrolment is recorded and raises an alert; it is not a new organiser', async () => {
+    const until = Date.now() + 30 * 60e3;
+    const before = w.events().length;
+    await w.changes.record('admins', 'mallory', {}, { passkeyEnrolUntil: { toMillis: () => until } }, { authType: 'unknown', authId: 'owner@example.com' });
+    await w.changes.record('admins', 'mallory', { passkeyEnrolUntil: until }, {}, { authType: 'service_account' });
+    const added = w.events().slice(before);
+    expect(added.map(e => e.type)).toEqual(['passkey_enrolment_opened', 'admin_changed']);
+    expect(added[0]).toMatchObject({ targetUserId: 'mallory', until, severity: 'high' });
+    expect(w.docs('alerts').find(a => a.type === 'passkey_enrolment_opened')).toMatchObject({ severity: 'warning', subject: { kind: 'player', id: 'mallory' } });
   });
 });
