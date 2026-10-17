@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="A little knight running with a sword">
+  <title>Territory Conquest</title>
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2563eb"/>
+      <stop offset="1" stop-color="#1e3a8a"/>
+    </linearGradient>
+    <linearGradient id="steel" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f8fafc"/>
+      <stop offset="1" stop-color="#cbd5e1"/>
+    </linearGradient>
+    <linearGradient id="blade" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#e2e8f0"/>
+      <stop offset="1" stop-color="#ffffff"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Tile -->
+  <rect width="512" height="512" rx="112" fill="url(#sky)"/>
+
+  <!-- Claimed land: the loop the knight is conquering -->
+  <path d="M70 436 C 92 404, 168 392, 250 396 C 338 400, 430 400, 448 430 C 462 456, 400 474, 262 476 C 140 478, 52 466, 70 436 Z"
+        fill="#22c55e" stroke="#15803d" stroke-width="8"/>
+  <path d="M96 438 C 140 418, 360 414, 424 436" fill="none" stroke="#bbf7d0" stroke-width="6" stroke-dasharray="14 12" stroke-linecap="round"/>
+
+  <!-- Outline layer: the same shapes, wider and dark, so the figure reads at small sizes -->
+  <g fill="none" stroke="#0b1533" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M247 302 L 205 362 L 148 346" stroke-width="50"/>
+    <path d="M262 298 L 334 348 L 322 428" stroke-width="50"/>
+    <path d="M292 198 L 254 300" stroke-width="76"/>
+    <path d="M286 206 L 238 236 L 214 272" stroke-width="44"/>
+    <path d="M300 206 L 346 230 L 380 204" stroke-width="44"/>
+  </g>
+
+  <!-- Back leg and arm (slightly darker: further away) -->
+  <g fill="none" stroke="#94a3b8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M247 302 L 205 362 L 148 346" stroke-width="34"/>
+    <path d="M286 206 L 238 236 L 214 272" stroke-width="28"/>
+  </g>
+
+  <!-- Shield on the back arm -->
+  <path d="M178 244 L 246 244 L 246 284 C 246 312, 228 326, 212 334 C 196 326, 178 312, 178 284 Z"
+        fill="#dc2626" stroke="#0b1533" stroke-width="9" stroke-linejoin="round"/>
+  <path d="M212 254 L 212 318 M 190 280 L 234 280" stroke="#fde68a" stroke-width="9" stroke-linecap="round"/>
+
+  <!-- Body and front leg -->
+  <g fill="none" stroke="url(#steel)" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M262 298 L 334 348 L 322 428" stroke-width="34"/>
+    <path d="M292 198 L 254 300" stroke-width="60"/>
+  </g>
+  <!-- Belt -->
+  <path d="M232 278 L 284 296" stroke="#92400e" stroke-width="12" stroke-linecap="round"/>
+  <!-- Boots -->
+  <path d="M322 428 L 352 432" stroke="#0b1533" stroke-width="22" stroke-linecap="round"/>
+  <path d="M148 346 L 130 360" stroke="#0b1533" stroke-width="20" stroke-linecap="round"/>
+
+  <!-- Sword (behind the front hand) -->
+  <path d="M380 204 L 360 222" stroke="#0b1533" stroke-width="18" stroke-linecap="round"/>
+  <path d="M380 204 L 360 222" stroke="#92400e" stroke-width="9" stroke-linecap="round"/>
+  <path d="M384 194 L 456 106 L 470 92 L 466 112 L 396 204 Z" fill="url(#blade)" stroke="#0b1533" stroke-width="8" stroke-linejoin="round"/>
+  <path d="M366 178 L 410 214" stroke="#0b1533" stroke-width="22" stroke-linecap="round"/>
+  <path d="M366 178 L 410 214" stroke="#f59e0b" stroke-width="12" stroke-linecap="round"/>
+
+  <!-- Front arm, over the hilt -->
+  <path d="M300 206 L 346 230 L 380 204" fill="none" stroke="url(#steel)" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="382" cy="203" r="14" fill="#cbd5e1" stroke="#0b1533" stroke-width="7"/>
+
+  <!-- Helmet with plume -->
+  <path d="M286 104 C 246 64, 196 70, 168 112 C 204 98, 240 104, 270 128 Z" fill="#ef4444" stroke="#0b1533" stroke-width="8" stroke-linejoin="round"/>
+  <path d="M254 150 C 254 112, 280 96, 306 96 C 336 96, 352 118, 352 148 L 352 184 C 352 194, 344 200, 334 200 L 272 200 C 262 200, 254 192, 254 182 Z"
+        fill="url(#steel)" stroke="#0b1533" stroke-width="9" stroke-linejoin="round"/>
+  <!-- Visor slit, facing the way he runs -->
+  <path d="M300 148 L 344 148" stroke="#0b1533" stroke-width="12" stroke-linecap="round"/>
+  <path d="M318 162 L 318 190 M 332 164 L 332 188" stroke="#94a3b8" stroke-width="5" stroke-linecap="round"/>
+
+  <!-- Speed lines -->
+  <g stroke="#93c5fd" stroke-width="10" stroke-linecap="round" opacity="0.9">
+    <path d="M96 200 L 150 200"/>
+    <path d="M70 244 L 140 244"/>
+    <path d="M100 288 L 150 288"/>
+  </g>
+</svg>
