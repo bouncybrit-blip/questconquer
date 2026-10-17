@@ -1,0 +1,51 @@
+/**
+ * The app's connection to the engines: Firebase, then one client per engine.
+ * This is the only place the app touches Firebase directly; everything else goes through
+ * the identity, quest and territory clients (and their APIs).
+ */
+
+import firebase from 'firebase/compat/app';
+import 'firebase/compat/auth';
+import 'firebase/compat/firestore';
+import 'firebase/compat/functions';
+
+import { createApiClient, firebaseCallable, createAuditClient } from '@questconquer/platform/client';
+import { createIdentityClient } from '@questconquer/identity/client';
+import { createQuestClient } from '@questconquer/quest-engine/client';
+import { createTerritoryClient } from '@questconquer/territory/client';
+import { installTerritoryQuests } from '@questconquer/territory';
+import { firebaseConfig, showEnvironmentBadge } from './firebase-config.js';
+
+function safeStorage() {
+  try {
+    return window.localStorage;
+  } catch (error) {
+    return null;
+  }
+}
+
+/**
+ * @param {Object} options - { offline: keep unsent writes on the device across reloads (the game app) }
+ */
+export function createServices({ offline = false } = {}) {
+  const app = firebase.initializeApp(firebaseConfig);
+  const db = firebase.firestore();
+  if (offline) {
+    // Keep unsent writes (route uploads, finishes) on the device across reloads and send them when online
+    db.enablePersistence({ synchronizeTabs: true }).catch(error => console.warn('Offline storage unavailable:', error.code));
+  }
+  const auth = firebase.auth();
+  const api = createApiClient(firebaseCallable(app));
+  showEnvironmentBadge();
+
+  // The game's quest metrics (land, flags) are a plugin to the generic quest engine
+  installTerritoryQuests();
+
+  return {
+    db,
+    identity: createIdentityClient({ firebase, db, auth, api: api('identity', 1) }),
+    quests: createQuestClient({ db, api: api('quests', 1) }),
+    territory: createTerritoryClient({ db }),
+    audit: createAuditClient({ db, storage: safeStorage() })
+  };
+}

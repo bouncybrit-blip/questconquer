@@ -1,0 +1,128 @@
+/**
+ * Identity client: what an app uses for sign-in, the player's profile, players and teams.
+ *
+ *   const identity = createIdentityClient({ firebase, db, auth, api });
+ *
+ *   identity.onSignIn(user => …, signedOut => …)       signed-in (non-anonymous) player, or the sign-in screen
+ *   identity.signIn.google() / .email(email, password) / .createAccount(email, password) / .resetPassword(email)
+ *   identity.signOut()
+ *   identity.profile.load(userId) / .save(userId, fields)   name and presence ({ activeSince, activeMode, lastActiveAt })
+ *   identity.isAdmin(userId)
+ *   identity.subscribePlayers(cb)  cb({ userId: player })     live
+ *   identity.subscribeTeams(cb)    cb([team])                 live, sorted by name
+ *   identity.subscribeInvites(cb)  cb([invite])               live
+ *   identity.teams.create(name, joinPolicy) / .join(teamId) / .leave() / .invite(userId) / .cancelInvite(inviteId)
+ *                 .respond(inviteId, accept) / .remove(userId) / .makeCaptain(userId) / .setPolicy(joinPolicy) / .dissolve()
+ *
+ * Each subscribe returns an unsubscribe function. Team changes go through the identity API
+ * (server checks and audit log); profile fields go straight to the player's own record.
+ */
+
+import { captainOf, validateTeamName, displayName } from './teams.js';
+
+/**
+ * @param {Object} deps
+ *   firebase: the Firebase compat namespace (for auth providers)
+ *   db, auth: Firestore and Auth (compat)
+ *   api: (op, payload) => Promise, for identity v1 (from createApiClient(...)('identity', 1))
+ */
+function createIdentityClient({ firebase, db, auth, api }) {
+  const live = (query, onDocs, label) => query.onSnapshot((snapshot) => {
+    const docs = [];
+    snapshot.forEach(doc => docs.push({ id: doc.id, ...doc.data() }));
+    onDocs(docs);
+  }, error => console.error(`Failed to load ${label}:`, error));
+
+  // Anonymous players (from before logins) are linked instead of replaced, keeping their user ID
+  const anonymousUser = () => (auth.currentUser && auth.currentUser.isAnonymous ? auth.currentUser : null);
+
+  const signIn = {
+    async google() {
+      const provider = new firebase.auth.GoogleAuthProvider();
+      const anonymous = anonymousUser();
+      if (!anonymous) return auth.signInWithPopup(provider);
+      try {
+        return await anonymous.linkWithPopup(provider);
+      } catch (error) {
+        // Google account already used elsewhere: sign in to that account instead
+        if (error.code !== 'auth/credential-already-in-use' || !error.credential) throw error;
+        return auth.signInWithCredential(error.credential);
+      }
+    },
+    email: (email, password) => auth.signInWithEmailAndPassword(email, password),
+    createAccount(email, password) {
+      const anonymous = anonymousUser();
+      if (!anonymous) return auth.createUserWithEmailAndPassword(email, password);
+      return anonymous.linkWithCredential(firebase.auth.EmailAuthProvider.credential(email, password));
+    },
+    resetPassword: email => auth.sendPasswordResetEmail(email)
+  };
+
+  return {
+    signIn,
+    signOut: () => auth.signOut(),
+    currentUser: () => auth.currentUser,
+
+    // Calls signedIn(user) for a signed-in player, signedOut(anonymousUser|null) otherwise
+    onSignIn(signedIn, signedOut) {
+      return auth.onAuthStateChanged((user) => {
+        if (user && !user.isAnonymous) signedIn(user);
+        else signedOut(user || null);
+      });
+    },
+
+    profile: {
+      async load(userId) {
+        const doc = await db.collection('players').doc(userId).get();
+        return doc.exists ? doc.data() : null;
+      },
+      // Only the player's own name and presence; teams and totals are kept by the server
+      save(userId, fields) {
+        return db.collection('players').doc(userId).set({ ...fields, updatedAt: Date.now() }, { merge: true });
+      }
+    },
+
+    async isAdmin(userId) {
+      try {
+        return (await db.collection('admins').doc(userId).get()).exists;
+      } catch (error) {
+        return false;
+      }
+    },
+
+    subscribePlayers(cb) {
+      return live(db.collection('players'), (docs) => {
+        const players = {};
+        docs.forEach(({ id, ...data }) => { players[id] = data; });
+        cb(players);
+      }, 'players');
+    },
+
+    subscribeTeams(cb) {
+      return live(db.collection('teams'), docs => cb(docs.sort((a, b) => (a.name || '').localeCompare(b.name || ''))), 'teams');
+    },
+
+    subscribeInvites(cb) {
+      return live(db.collection('invites'), cb, 'invites');
+    },
+
+    teams: {
+      create: (name, joinPolicy) => api('team.create', { name, joinPolicy }),
+      join: teamId => api('team.join', { teamId }),
+      leave: () => api('team.leave'),
+      invite: toUserId => api('team.invite', { toUserId }),
+      cancelInvite: inviteId => api('team.cancelInvite', { inviteId }),
+      respond: (inviteId, accept) => api('team.respond', { inviteId, accept: Boolean(accept) }),
+      remove: userId => api('team.remove', { userId }),
+      makeCaptain: userId => api('team.makeCaptain', { userId }),
+      setPolicy: joinPolicy => api('team.setPolicy', { joinPolicy }),
+      dissolve: () => api('team.dissolve')
+    },
+
+    captainOf,
+    validateTeamName,
+    displayName
+  };
+}
+
+export { createIdentityClient };

@@ -1,0 +1,14 @@
+{
+  "name": "@questconquer/identity",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.js",
+    "./client": "./src/client.js",
+    "./server": "./src/server.js"
+  },
+  "dependencies": {
+    "@questconquer/platform": "*"
+  }
+}

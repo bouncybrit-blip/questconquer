@@ -5,8 +5,12 @@ challenges built from a fixed vocabulary of **attributes** the engine understand
 a piece of data an organiser fills in, not new code. Completing quests earns **points** for the
 player and their team.
 
-Code: [`quest-engine.js`](../quest-engine.js) (`QuestRules`, `QUEST_METRICS`, `QUEST_GOALS`).
-Tests: "Quest A" to "Quest I" in [`tests.html`](../tests.html).
+Code: [`packages/quest-engine`](../packages/quest-engine) (`QuestRules`, `QUEST_METRICS`, `QUEST_GOALS`;
+client and server APIs in `src/client.js` and `src/server.js`). The engine is generic: Territory
+Conquest's land and flag metrics are a plugin (`packages/territory/src/quest-plugin.js`) registered
+with `registerMetrics()`. See [architecture](architecture.md).
+Tests: "Quest A" to "Quest Q" in [`tests/rules.test.js`](../tests/rules.test.js), and the quest
+service in [`tests/server.test.js`](../tests/server.test.js).
 
 ## Anatomy of a quest
 
@@ -44,9 +48,11 @@ quests.
 **Time to complete** isn't a separate metric: any `target` or `race` goal records when each
 participant reached the target, and `timeMs` is how long that took.
 
-Adding an attribute means adding one entry to `QUEST_METRICS`: a label, a unit, a description (for
-the admin page) and a function turning records into contributions
-`{ playerId, teamId, value, at }`.
+Adding an attribute means adding a metric: a label, a unit, a description (for the admin page)
+and a function turning records into contributions `{ playerId, teamId, value, at }`. Generic ones
+go in `QUEST_METRICS` (distance, activities, markers); game-specific ones are registered by the
+game with `registerMetrics()` (here: area gained and held, flag captures and hold time, from the
+territory package's quest plugin), along with any records they read (`sources` on the server).
 
 ## Goals
 
@@ -173,11 +179,11 @@ The five original quest types still work: `QuestRules.normalize()` translates th
 
 ## How it fits together
 
-The engine is pure: records in, standings and awards out. Server side (`functions/index.js`), built:
+The rules are pure: records in, standings and awards out. Server side (the quest service, `packages/quest-engine/src/server.js`), built:
 
 - `processSession` records GPS markers reached and flag captures (via `QuestRules.markerHits` and
   `QuestRules.flagCaptures`) while processing each activity.
-- `enterQuest` / `withdrawQuest` (callable functions) write `entries/{questId}_{userId}` with the
+- `entry.enter` / `entry.withdraw` (quests API, function `quests_v1`) write `entries/{questId}_{userId}` with the
   server's time; while payments are off every entry is free; with payments on, paid entry is refused until payments are built.
 - `evaluateQuests` (every 5 minutes) runs `QuestRules.settle()` for each started, unfinalized quest:
   saves `live` standings on the quest, writes each point award to `points` and each outcome to

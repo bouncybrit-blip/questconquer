@@ -8,6 +8,10 @@ This version is a playable proof of concept. Phones record GPS and upload the ro
 claims are processed on the server (Cloud Functions), which is the only thing allowed to write
 territories and scores.
 
+The code is split into reusable engines with their own APIs: **identity** (players, teams),
+**quest-engine** (generic quests) and **territory** (the game), with the app as a front end over
+them. See [`docs/architecture.md`](docs/architecture.md).
+
 ## How an activity is processed
 
 1. **Start** creates a *session* (`sessions/{id}`). While recording, the phone uploads the route in
@@ -26,19 +30,17 @@ territories and scores.
 5. **After a reload** mid-activity, the app offers **Resume** (carry on recording into the same
    session), **Finish now** or **Discard**.
 
-GPX uploads and Click (test) routes go through the same path. The rules code is shared: the
-browser uses `territory-lib.js`, `conflict-resolver.js`, `quests.js` and `claim-engine.js` for
-previews and tests, and deploying copies the same files into `functions/shared/` for the server.
+GPX uploads and Click (test) routes go through the same path. The rules code is shared: the app
+uses the territory package (`packages/territory`) for previews, and the server bundle is built
+from the same package.
 
 ## Running it
 
-The page must be served over `http://localhost`. Opening `index.html` straight from a folder
-(`file://`) breaks the map tiles and sign-in.
-
 ```bash
 cd path/to/v0.1
-python3 -m http.server 8000
-# open http://localhost:8000
+npm install        # once
+npm run dev        # open http://localhost:8000 (uses the dev project)
+npm test           # rules and server tests
 ```
 
 **Phones:** GPS only works on `https://` pages, so play outdoors from the hosted version (below).
@@ -55,9 +57,10 @@ python3 -m http.server 8000
    # open a new terminal, then:
    nvm install 22
    ```
-3. **Install the server's packages:**
+3. **Install the packages:**
    ```bash
-   cd path/to/v0.1/functions && npm install
+   cd path/to/v0.1 && npm install
+   cd functions && npm install     # what Cloud Functions installs (firebase-admin, firebase-functions)
    ```
 
 ## Environments: dev and QA
@@ -110,21 +113,25 @@ live first:
 
 ```bash
 cd path/to/v0.1
-firebase deploy --only functions          # server (copies the shared rules files in first)
-firebase deploy --only firestore:indexes  # index used to find abandoned activities
-firebase deploy --only hosting            # the app
-firebase deploy --only firestore:rules    # lock territories, scores and records to the server
+npm run deploy -- --only functions          # builds, then deploys the server
+firebase deploy --only firestore:indexes    # index used to find abandoned activities
+npm run deploy -- --only hosting            # builds, then deploys the app
+firebase deploy --only firestore:rules      # lock territories, scores and records to the server
 ```
 
+`npm run deploy` builds the website (`apps/web/dist`) and the server bundle (`functions/lib`)
+first; a plain `firebase deploy` refuses to deploy without them.
+
 Those go to **dev**. For **QA**, run the same commands from the `qa` branch with `--project qa`,
-e.g. `firebase deploy --only hosting --project qa`.
+e.g. `npm run deploy -- --only hosting --project qa`. Removing a function (e.g. after an API
+version change) needs `--force` when deploying functions.
 
 The functions run in `us-central1`, matching both projects' Firestore location (`nam5`, US).
 
 ## Hosting (Firebase Hosting)
 
 `firebase.json` and `.firebaserc` are already set up for project `territory-conquest-a668b`.
-The site is served from this folder, without `plan`, the `.md` files and `_archive/`.
+The site is the built app in `apps/web/dist`.
 
 One-time setup (Linux, no Node.js needed):
 
@@ -235,30 +242,24 @@ or just before the app closed are sent the next time the player opens the game.
 | `questEvents` | Flag captures. Append-only |
 | `events` | Audit log of everything players do (sign-ins, activities with outcome and failure reason, team and quest changes). Only admins can read it. Append-only |
 | `settings` | Game settings organisers change in the app (`game.minPerimeterKm`, `game.paymentsEnabled`) |
-| `entries` | Quest entries (`{questId}_{userId}`), written by the server's `enterQuest` / `withdrawQuest` |
+| `entries` | Quest entries (`{questId}_{userId}`), written by the quests API (`entry.enter` / `entry.withdraw`) |
 | `points` | Quest points awarded (once each), per player and the team they were on |
 | `questOutcomes` | Quest results: won / completed / failed per participant |
 | `admins` | Player IDs allowed to publish quests, change settings and read the audit log (managed in the console) |
 
 ## Files
 
-| File | Purpose |
+| Path | Purpose |
 |---|---|
-| `index.html`, `styles.css` | Page layout and styling |
-| `app.js` | The app: login, recording, claims, teams, ranks, quests |
-| `territory-lib.js` | Geometry: route → territory, closure, simplification, expansions |
-| `conflict-resolver.js` | Claim rules: loops vs expansions, breakthroughs, enclaves, protection, ledger |
-| `quests.js` | Quest types, standings and flag captures |
-| `gpx.js` | Reading GPX files from other apps and devices |
-| `admin.html`, `admin.js` | Admin page (organisers only): quests, settings, audit log |
-| `audit.js` | The admin page's audit log: events by player, failure reasons, route maps |
-| `audit.html` | Old address; forwards to `admin.html#audit` |
-| `team-manager.js` | Team name validation and leaderboards |
-| `tests.html` | Rule tests. Serve the folder and open `/tests.html` |
-| `firebase-config.js` | Firebase project settings |
-| `claim-engine.js` | Turns a finished activity into its outcome and all database writes (used by the server) |
-| `functions/` | Server (Cloud Functions): `processSession`, `finishStaleSessions`, `enterQuest`, `withdrawQuest`, `evaluateQuests`, `teamAction` |
-| `quest-engine.js` | Quest rules engine: metrics, goals, rules, rewards, entry, outcomes (see `docs/quest-engine.md`) |
+| `packages/identity/` | Identity engine: sign-in, profiles, teams, captains, invitations, admin roles |
+| `packages/quest-engine/` | Quest engine: metrics, goals, rules, rewards, entry, outcomes, units (see `docs/quest-engine.md`) |
+| `packages/territory/` | The game: geometry (`territory-lib.js`), claim rules (`conflict-resolver.js`), the claim engine, GPX, sessions, and the quest plugin (land and flag metrics) |
+| `packages/platform/` | The API kit (versioned APIs, errors, callable functions) and the audit log |
+| `apps/web/` | The app (`index.html`, `src/app.js`), the admin page (`admin.html`, `src/admin/`), styles and Firebase project settings (`src/firebase-config.js`) |
+| `functions/` | Cloud Functions: `src/index.js` exposes the engines (`identity_v1`, `quests_v1`, `processSession`, `finishStaleSessions`, `evaluateQuests`) |
+| `tests/` | Rules tests and server tests (`npm test`) |
+| `scripts/` | Server bundle build, and sample quests for the dev project |
+| `docs/` | Architecture and quest engine docs |
 | `firestore.indexes.json` | Database index for finding abandoned activities |
 | `firebase.json`, `.firebaserc` | Firebase Hosting and deploy settings |
 | `firestore.rules` | Database security rules |
