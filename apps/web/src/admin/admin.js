@@ -63,6 +63,11 @@ function startAdmin() {
     renderPasskeys();
     // Alerts link to the team or player they're about
     startAlerts((kind, id) => {
+        if (kind === 'quest') {
+            const quest = state.quests.find(q => q.id === id);
+            if (quest) { builderLoad(quest); showSection('builder'); }
+            return;
+        }
         if (kind === 'team') showTeam(id);
         else showPlayer(id);
         showSection('teams');

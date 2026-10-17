@@ -181,8 +181,8 @@ describe('quests: entries, standings, points and outcomes', () => {
     expect((await w.enter('alice', 'entry')).enteredAt).toBe(entry.enteredAt);
   });
 
-  test('refusals: open quests, signed-out and anonymous callers, paid entry while payments are on', async () => {
-    expect(await errorCode(w.enter('bob', 'open'))).toBe('failed-precondition');
+  test('joining an open quest; refusals: signed-out and anonymous callers, paid entry while payments are on', async () => {
+    expect((await w.enter('bob', 'open')).entered).toBe(true);   // open quests can be joined (to list them)
     expect(await errorCode(w.enter(null, 'entry'))).toBe('unauthenticated');
     expect(await errorCode(w.enter('bob', 'entry', 'anonymous'))).toBe('unauthenticated');
     w.write('settings/game', { paymentsEnabled: true });
@@ -194,7 +194,7 @@ describe('quests: entries, standings, points and outcomes', () => {
     expect((await w.enter('cara', 'entry')).entered).toBe(true);
     await w.withdraw('cara', 'entry');
     expect(w.get('entries/entry_cara').status).toBe('withdrawn');
-    expect(w.docs('events').filter(e => e.type === 'quest_enter')).toHaveLength(2);
+    expect(w.docs('events').filter(e => e.type === 'quest_enter')).toHaveLength(3);   // alice, bob (open quest), cara
     expect(w.docs('events').some(e => e.type === 'quest_withdraw')).toBe(true);
   });
 

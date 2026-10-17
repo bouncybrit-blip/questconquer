@@ -5,6 +5,8 @@
  * record doesn't depend on the editor's own browser reporting it.
  */
 
+import { checkContent } from '@questconquer/platform';
+
 // Fields the server itself keeps on these records (not worth an audit event each time)
 const SERVER_FIELDS = {
   quests: ['live', 'final', 'finalized', 'resultsWrittenAt'],
@@ -17,7 +19,27 @@ function changedKeys(before, after) {
   return [...keys].filter(k => JSON.stringify((before || {})[k]) !== JSON.stringify((after || {})[k])).sort();
 }
 
-export function createChangeAuditor({ audit }) {
+export function createChangeAuditor({ audit, alerts = null }) {
+  // A quest whose wording breaks the content rules (the builder refuses it, but quests can be
+  // written directly) or is cheeky: organisers get an alert
+  async function checkQuestWording(id, quest) {
+    if (!alerts || !quest) return;
+    for (const field of ['title', 'description']) {
+      const text = quest[field];
+      if (!text) continue;
+      const check = checkContent(text);
+      if (check.ok && !check.questionable) continue;
+      await alerts.raise({
+        key: `quest:${id}:${field}:${String(text).toLowerCase()}`,
+        type: check.ok ? 'questionable_quest_text' : 'inappropriate_quest_text',
+        severity: check.ok ? 'info' : 'warning',
+        title: check.ok ? `Questionable quest ${field}` : `Quest ${field} breaks the wording rules`,
+        detail: String(text).slice(0, 200),
+        subject: { kind: 'quest', id }
+      });
+    }
+  }
+
   /**
    * @param {string} collection - 'quests' | 'settings' | 'players' | 'admins'
    * @param {string} id - document ID
@@ -35,6 +57,7 @@ export function createChangeAuditor({ audit }) {
 
     if (collection === 'quests') {
       const q = after || before;
+      if (after && (keys.includes('title') || keys.includes('description'))) await checkQuestWording(id, after);
       return audit.log({ ...base, type: `quest_${action}`, questId: id, title: q.title || null,
         window: q.startsAt ? { startsAt: q.startsAt, endsAt: q.endsAt } : null });
     }

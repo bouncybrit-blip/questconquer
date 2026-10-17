@@ -2,6 +2,7 @@
 
 import { test, expect } from 'vitest';
 import { checkNameContent, validateNickname, validateTeamName } from '@questconquer/identity';
+import { QuestRules } from '@questconquer/quest-engine';
 
 const allowed = [
   'Moby Dick', 'Dick Turpin', 'Dickens Fans', 'Dickinson', 'Essex Runners', 'Sussex', 'Middlesex Milers', 'Scunthorpe United', 'Peacock Pacers',
@@ -51,4 +52,11 @@ test('team names follow the same content rules', () => {
   expect(validateTeamName('Red Runners').valid).toBe(true);
   expect(validateTeamName('Big Dick Energy').valid).toBe(false);
   expect(validateTeamName('Tits Out').valid).toBe(false);
+});
+
+test('quest titles and descriptions follow the same wording rules', () => {
+  const quest = extra => ({ id: 'q', metric: 'distance', goal: { kind: 'leaderboard' }, startsAt: 1, endsAt: 2, ...extra });
+  expect(QuestRules.validate(quest({ title: 'Take the titties' }))).toContain("The title isn't allowed: no swearing, slurs or sexual wording");
+  expect(QuestRules.validate(quest({ title: 'Weekend walk', description: 'Walk your fucking socks off' }))).toContain("The description isn't allowed: no swearing, slurs or sexual wording");
+  expect(QuestRules.validate(quest({ title: 'Great Balls of Fire 5k', description: 'Run hard' }))).toEqual([]);
 });

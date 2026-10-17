@@ -121,7 +121,12 @@ only installs `firebase-admin` and `firebase-functions`.
 - Without quests, the territory game runs on its own: `createTerritoryService({ quests: null })`
   and `NO_QUEST_HOOKS`.
 
-## Name rules
+## Name and wording rules
+
+The wording rules live in `packages/platform/src/content-rules.js` and apply to:
+- nicknames and team names (through `packages/identity/src/names.js`);
+- quest titles and descriptions. `QuestRules.validate` refuses them, so the quest builder won't
+  publish them, and the server raises an alert if one is saved some other way.
 
 Nicknames and team names are checked by `packages/identity/src/names.js`.
 - **The app** runs the check for instant feedback.

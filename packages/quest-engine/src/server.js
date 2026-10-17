@@ -3,7 +3,10 @@
  *
  * API quests v1 (operations, all for signed-in players):
  *   entry.enter { questId }    → { entered, enteredAt }   fails with details.reason 'needs-team'
- *                                                          for a team quest when the player has no team
+ *                                                          for a team quest when the player has no team.
+ *                                                          Quests open to everyone can be joined too: it
+ *                                                          puts them on the player's list (activities
+ *                                                          count either way)
  *   entry.withdraw { questId } → { entered: false }
  *
  * Server-side, for the game and the scheduler:
@@ -65,7 +68,6 @@ function createQuestService({ db, identity, audit, settings = async () => ({}), 
         const userId = context.uid;
         const quest = await loadQuest(questId);
         if (QuestRules.status(quest) === 'ended') throw new ApiError('failed-precondition', 'This quest has ended');
-        if (!quest.entry.required) throw new ApiError('failed-precondition', 'This quest is open to everyone, so there is nothing to enter');
         const { paymentsEnabled } = await settings();
         if (QuestRules.paymentRequired(quest, { paymentsEnabled: Boolean(paymentsEnabled) })) {
           // Paid entry is designed in but not built yet; payments stay off during testing

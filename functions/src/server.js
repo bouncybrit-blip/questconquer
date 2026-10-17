@@ -38,7 +38,7 @@ export function createGameServer({ db, FieldValue, logger = console, vault, buck
   });
   const territory = createTerritoryService({ db, FieldValue, identity, quests, audit, logger });
   Object.assign(questSources, territory.questRecordSources);
-  const changes = createChangeAuditor({ audit });
+  const changes = createChangeAuditor({ audit, alerts });
 
   return { identity, quests, territory, audit, alerts, changes };
 }

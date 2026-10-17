@@ -55,6 +55,13 @@ describe('alerts', () => {
     expect(granted[0].eventId).toBeTruthy();
   });
 
+  test('a quest saved with wording that breaks the rules raises an alert; a cheeky one an info alert', async () => {
+    await w.changes.record('quests', 'q9', null, { title: 'Take the titties', startsAt: 1, endsAt: 2 }, { authType: 'authenticated', authId: 'olive' });
+    await w.changes.record('quests', 'q8', null, { title: 'Big Balls of Fire 5k', startsAt: 1, endsAt: 2 }, { authType: 'authenticated', authId: 'olive' });
+    expect(w.alerts().find(a => a.subject && a.subject.id === 'q9')).toMatchObject({ type: 'inappropriate_quest_text', severity: 'warning', detail: 'Take the titties', subject: { kind: 'quest' } });
+    expect(w.alerts().find(a => a.subject && a.subject.id === 'q8')).toMatchObject({ type: 'questionable_quest_text', severity: 'info' });
+  });
+
   test('organisers acknowledge and resolve alerts, with notes, audited; a repeat reopens a resolved alert', async () => {
     const alert = w.alerts().find(a => a.type === 'admin_granted');
     expect((await errorOf(w.alertOp('pat', 'alert.update', { id: alert.id, status: 'resolved' }))).code).toBe('permission-denied');

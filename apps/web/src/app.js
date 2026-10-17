@@ -1352,10 +1352,11 @@ function questStandings(raw, status, now) {
     return saved && saved.standings ? saved.standings : QuestRules.standings(raw, questRecords(), now, { paymentsEnabled });
 }
 
-// Taking part: entered an entry quest, or scored in one that's open to everyone
+// Taking part: entered (or joined) a quest, or scored in one that's open to everyone
 function isTakingPart(quest, standings) {
-    if (quest.entry.required) return entries.some(e => e.questId === quest.id && e.userId === userId && e.status === 'active');
-    return standings.some(row => isMine(row.key));
+    const entered = entries.some(e => e.questId === quest.id && e.userId === userId && e.status === 'active');
+    if (quest.entry.required) return entered;
+    return entered || standings.some(row => isMine(row.key));
 }
 
 function sortQuests(questsToSort) {
@@ -1513,6 +1514,13 @@ function questCard(raw, status, now, standingsIn = null, { available = false, fi
             ? `<div class="quest-meta">✓ You entered ${escapeHtml(new Date(myEntry.enteredAt).toLocaleString())}</div>
                <button class="small secondary" data-withdraw="${quest.id}">Withdraw</button>`
             : `<button class="small start" data-enter="${quest.id}">Enter quest</button>`;
+    } else if (status !== 'ended') {
+        // Open to everyone: activities count anyway; joining puts it on the player's list
+        const scored = standings.some(row => isMine(row.key));
+        entry = myEntry || scored
+            ? `<div class="quest-meta">✓ You're taking part: your activities count automatically</div>
+               ${myEntry && !scored ? `<button class="small secondary" data-withdraw="${quest.id}">Leave</button>` : ''}`
+            : `<button class="small start" data-enter="${quest.id}">Join quest</button>`;
     }
 
     // Flags and markers, with links to show them on the map
@@ -1585,7 +1593,10 @@ questList.addEventListener('click', async (e) => {
     target.textContent = entering ? 'Entering…' : 'Withdrawing…';
     try {
         await (entering ? questClient.enter(questId) : questClient.withdraw(questId));
-        showToast(entering ? "You're in! Activities from now on count for this quest." : 'You have withdrawn from the quest.', 'quests');
+        const open = !QuestRules.normalize(quests.find(q => q.id === questId) || {}).entry.required;
+        showToast(entering
+            ? (open ? "You've joined: it's on your Participating list, and your activities count." : "You're in! Activities from now on count for this quest.")
+            : (open ? 'Removed from your list.' : 'You have withdrawn from the quest.'), 'quests');
     } catch (error) {
         if (error.details && error.details.reason === 'needs-team') {
             // Team quest without a team: pick one, then they're entered automatically

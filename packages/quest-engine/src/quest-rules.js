@@ -28,6 +28,7 @@
  */
 
 import * as turf from '@turf/turf';
+import { checkContent } from '@questconquer/platform';
 
 // --- Vocabulary: metrics (quest attributes) ---------------------------------------------
 // Each metric turns records into contributions: { playerId, teamId, value, at } (+ start for
@@ -575,6 +576,9 @@ class QuestRules {
     const metric = QUEST_METRICS[quest.metric];
     const problems = [];
     if (!quest.title || !String(quest.title).trim()) problems.push('Give the quest a title');
+    // Players see the title and description: the same wording rules as nicknames and team names
+    if (quest.title && !checkContent(quest.title).ok) problems.push('The title isn\'t allowed: no swearing, slurs or sexual wording');
+    if (quest.description && !checkContent(quest.description).ok) problems.push('The description isn\'t allowed: no swearing, slurs or sexual wording');
     if (!metric) problems.push('Choose what the quest measures');
     if (!QUEST_GOALS[quest.goal.kind]) problems.push('Choose a goal');
     if (!(quest.endsAt > quest.startsAt)) problems.push('The end must be after the start');

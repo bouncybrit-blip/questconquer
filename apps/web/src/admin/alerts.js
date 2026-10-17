@@ -40,7 +40,8 @@ export function startAlerts(onSubject) {
 
 function subjectLink(subject) {
     if (!subject || !subject.id) return '';
-    const name = subject.kind === 'team' ? teamLabel(subject.id) : playerLabel(subject.id);
+    const quest = subject.kind === 'quest' ? state.quests.find(q => q.id === subject.id) : null;
+    const name = subject.kind === 'team' ? teamLabel(subject.id) : subject.kind === 'quest' ? (quest ? quest.title : 'a deleted quest') : playerLabel(subject.id);
     return `<a href="#" data-subject-kind="${escapeHtml(subject.kind)}" data-subject-id="${escapeHtml(subject.id)}">${escapeHtml(name)}</a>`;
 }
 
