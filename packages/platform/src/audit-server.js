@@ -1,0 +1,261 @@
+/**
+ * Audit service (server): the trustworthy record of who did what.
+ *
+ * - Only the server writes audit events. Players' devices report what only they can see (e.g. a
+ *   GPX check) through the API, and those are stamped with the caller's account, server time,
+ *   IP address and device, and marked as client-reported.
+ * - Personal data in an event (PII_FIELDS: email, real name, IP, device, GPS routes, file names)
+ *   is sealed into one encrypted envelope (`pii`); the rest stays readable for investigations.
+ * - sealPending() (every few minutes) chains new events: each gets a sequence number and a hash
+ *   over its content and the previous event's hash (audit-chain.js), then is copied to the audit
+ *   bucket, whose retention policy stops anyone deleting or changing it.
+ * - Admins read the log through the API, and every page they read is itself logged.
+ *
+ * API audit v1 (admins, except client.report):
+ *   log.page { before, limit }       → { events (personal data still encrypted; piiFields lists it), more, head }
+ *   client.report { id, type, details } → { recorded }    any signed-in player; idempotent by id
+ *
+ * API pii v1 (admins with a fresh passkey step-up; deployed to run as the only account that can
+ * decrypt):
+ *   reveal { grantId, reason, eventId | playerId } → { fields }   every reveal is audited with its reason
+ *
+ * Storage: events/{id}, auditChain/head (seq, hash, exportedThrough), the audit bucket.
+ */
+
+import { ApiError, defineApi } from './api.js';
+import { GENESIS, hashEvent } from './audit-chain.js';
+
+// Personal data: never stored in the clear in the audit log
+const PII_FIELDS = ['email', 'realName', 'ip', 'userAgent', 'device', 'route', 'gpxName', 'fileName'];
+// Fields the server sets; a client report can't supply them
+const RESERVED = ['id', 'type', 'userId', 'userName', 'teamId', 'timestamp', 'recordedAt', 'source', 'actor', 'pii', 'piiFields',
+  'seq', 'prevHash', 'hash', 'sealed', 'sealedAt', 'clientEventId'];
+const MAX_REPORT_BYTES = 20000;
+const SEAL_BATCH = 200;
+const REVEAL_REASON_MIN = 8;
+
+/**
+ * @param {Object} deps
+ *   db: Firestore (admin), FieldValue
+ *   vault: { seal(value, aad), open(envelope, aad) } (platform/vault.js)
+ *   identity: { isAdmin(uid), getPlayer(uid), checkGrant(grantId, uid, purpose), privateEnvelope(uid) }
+ *             (set later with useIdentity, since identity also logs through this service)
+ *   bucket: { file(name).save(text, options) } for the locked copy, or null
+ *   logger
+ */
+function createAuditService({ db, FieldValue, vault, bucket = null, logger = console }) {
+  let identity = null;
+  const events = () => db.collection('events');
+  const headRef = () => db.collection('auditChain').doc('head');
+
+  // The caller, as recorded with every event
+  function actorOf(context = {}) {
+    return context.uid ? { uid: context.uid, provider: context.signInProvider || null } : { uid: null, provider: 'server' };
+  }
+
+  /**
+   * Record an event. Personal data fields are sealed; the caller's IP and device (from the API
+   * context) are added as personal data.
+   * @param {Object} event - { type, userId, … }
+   * @param {Object} context - the API caller ({ uid, signInProvider, ip, userAgent }) or omitted for server jobs
+   * @param {Object} options - { id } to choose the document ID (idempotent writes)
+   * @returns {Promise<string>} event ID
+   */
+  async function log(event, context = null, { id = null } = {}) {
+    const ref = id ? events().doc(id) : events().doc();
+    const now = Date.now();
+    const pii = {};
+    const doc = {};
+    for (const [key, value] of Object.entries(event)) {
+      if (value === undefined) continue;
+      if (PII_FIELDS.includes(key)) { if (value !== null) pii[key] = value; } else doc[key] = value;
+    }
+    if (context && context.ip) pii.ip = context.ip;
+    if (context && context.userAgent) pii.userAgent = String(context.userAgent).slice(0, 300);
+    const record = JSON.parse(JSON.stringify({
+      ...doc,
+      timestamp: doc.timestamp || now,
+      recordedAt: now,
+      source: doc.source || 'server',
+      actor: doc.actor || actorOf(context || {}),
+      piiFields: Object.keys(pii).sort(),
+      sealed: false
+    }));
+    record.pii = Object.keys(pii).length ? await vault.seal(pii, `events/${ref.id}`) : null;
+    await ref.set(record);
+    return ref.id;
+  }
+
+  // --- Sealing: hash chain and the locked copy ---
+
+  // Events written before this service existed: seal their personal data, then chain them
+  async function migrateLegacy() {
+    const head = await headRef().get();
+    if (head.exists && head.data().legacyMigrated) return 0;
+    let migrated = 0;
+    for (const doc of (await events().get()).docs) {
+      const data = doc.data();
+      if (data.sealed !== undefined) continue;
+      const pii = {};
+      const update = {};
+      for (const key of PII_FIELDS) {
+        if (data[key] === undefined) continue;
+        if (data[key] !== null) pii[key] = data[key];
+        update[key] = FieldValue.delete();
+      }
+      // Admin events used to record the admin's email as their name
+      if (typeof data.userName === 'string' && data.userName.includes('@')) {
+        pii.email = data.userName;
+        update.userName = null;
+      }
+      Object.assign(update, {
+        pii: Object.keys(pii).length ? await vault.seal(pii, `events/${doc.id}`) : null,
+        piiFields: Object.keys(pii).sort(),
+        recordedAt: data.timestamp || Date.now(),
+        source: data.source || 'client',
+        sealed: false,
+        migratedAt: Date.now()
+      });
+      await doc.ref.update(update);
+      migrated++;
+    }
+    await headRef().set({ legacyMigrated: true }, { merge: true });
+    return migrated;
+  }
+
+  async function sealPending() {
+    const migrated = await migrateLegacy();
+    let sealed = 0;
+    for (;;) {
+      const count = await db.runTransaction(async (tx) => {
+        const head = await tx.get(headRef());
+        const state = head.exists ? head.data() : {};
+        let seq = state.seq || 0;
+        let prevHash = state.hash || GENESIS;
+        const pending = await tx.get(events().where('sealed', '==', false).orderBy('recordedAt').limit(SEAL_BATCH));
+        if (pending.empty) return 0;
+        const sealedAt = Date.now();
+        for (const doc of pending.docs) {
+          seq += 1;
+          const hash = await hashEvent(doc.data(), seq, prevHash);
+          tx.update(doc.ref, { seq, prevHash, hash, sealed: true, sealedAt });
+          prevHash = hash;
+        }
+        tx.set(headRef(), { seq, hash: prevHash, updatedAt: sealedAt }, { merge: true });
+        return pending.size;
+      });
+      sealed += count;
+      if (count < SEAL_BATCH) break;
+    }
+    const exported = await exportSealed();
+    if (sealed || migrated) logger.info('Sealed audit events', { sealed, migrated, exported });
+    return { sealed, migrated, exported };
+  }
+
+  // Copy newly sealed events to the bucket as NDJSON, one object per batch
+  async function exportSealed() {
+    if (!bucket) return 0;
+    const head = (await headRef().get()).data() || {};
+    const from = head.exportedThrough || 0;
+    const snap = await events().where('seq', '>', from).orderBy('seq').limit(1000).get();
+    if (snap.empty) return 0;
+    const rows = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+    const first = rows[0].seq;
+    const last = rows[rows.length - 1].seq;
+    const day = new Date().toISOString().slice(0, 10).replace(/-/g, '/');
+    const name = `audit/${day}/${String(first).padStart(10, '0')}-${String(last).padStart(10, '0')}.ndjson`;
+    await bucket.file(name).save(rows.map(r => JSON.stringify(r)).join('\n') + '\n', { contentType: 'application/x-ndjson', resumable: false });
+    await headRef().set({ exportedThrough: last, lastExport: name }, { merge: true });
+    return rows.length;
+  }
+
+  // --- APIs ---
+
+  async function requireAdmin(context) {
+    if (!(await identity.isAdmin(context.uid))) throw new ApiError('permission-denied', 'Organisers only');
+  }
+
+  const api = defineApi({
+    name: 'audit',
+    version: 1,
+    operations: {
+      'log.page': async ({ before = null, limit = 500 }, context) => {
+        await requireAdmin(context);
+        const size = Math.min(Math.max(Number(limit) || 500, 1), 1000);
+        let query = events().orderBy('recordedAt', 'desc').limit(size);
+        if (before) query = query.where('recordedAt', '<', Number(before));
+        const snap = await query.get();
+        // Sealed personal data stays encrypted (the page can't open it); it's included so the page can check the chain
+        const rows = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+        const head = (await headRef().get()).data() || {};
+        await log({ type: 'audit_view', userId: context.uid, page: before ? 'older' : 'newest', count: rows.length }, context);
+        return { events: rows, more: rows.length === size, head: { seq: head.seq || 0, hash: head.hash || GENESIS, exportedThrough: head.exportedThrough || 0 } };
+      },
+
+      'client.report': async ({ id, type, details = {} }, context) => {
+        if (typeof type !== 'string' || !/^[a-z_]{2,40}$/.test(type)) throw new ApiError('invalid-argument', 'Unknown event type');
+        if (JSON.stringify(details).length > MAX_REPORT_BYTES) throw new ApiError('invalid-argument', 'Event too large');
+        const docId = id && /^[A-Za-z0-9_-]{6,40}$/.test(id) ? `c_${context.uid}_${id}` : null;
+        if (docId && (await events().doc(docId).get()).exists) return { recorded: true };
+        const player = await identity.getPlayer(context.uid);
+        const safe = {};
+        for (const [key, value] of Object.entries(details || {})) if (!RESERVED.includes(key)) safe[key] = value;
+        await log({
+          ...safe,
+          type,
+          userId: context.uid,
+          userName: player.name || null,
+          teamId: player.teamId || null,
+          source: 'client',
+          clientEventId: id || null,
+          clientTime: typeof details.timestamp === 'number' ? details.timestamp : null
+        }, context, { id: docId });
+        return { recorded: true };
+      }
+    }
+  });
+
+  const piiApi = defineApi({
+    name: 'pii',
+    version: 1,
+    operations: {
+      reveal: async ({ grantId, reason, eventId, playerId }, context) => {
+        await requireAdmin(context);
+        const why = String(reason || '').trim();
+        if (why.length < REVEAL_REASON_MIN) throw new ApiError('invalid-argument', 'Say why you need to see this personal data');
+        if (!(await identity.checkGrant(grantId, context.uid, 'pii'))) {
+          throw new ApiError('permission-denied', 'Confirm with your passkey first', { reason: 'step-up-required' });
+        }
+        let fields = {};
+        let target;
+        if (eventId) {
+          const doc = await events().doc(String(eventId)).get();
+          if (!doc.exists) throw new ApiError('not-found', 'No such event');
+          target = { eventId: doc.id };
+          if (doc.data().pii) fields = await vault.open(doc.data().pii, `events/${doc.id}`);
+        } else if (playerId) {
+          target = { playerId: String(playerId) };
+          const envelope = await identity.privateEnvelope(String(playerId));
+          if (envelope) fields = await vault.open(envelope, `identityPrivate/${playerId}`);
+        } else {
+          throw new ApiError('invalid-argument', 'Which event or player?');
+        }
+        await log({ type: 'pii_reveal', userId: context.uid, reason: why, grantId, fieldsRevealed: Object.keys(fields).sort(), ...target }, context);
+        return { fields };
+      }
+    }
+  });
+
+  return {
+    api,
+    piiApi,
+    log,
+    sealPending,
+    exportSealed,
+    PII_FIELDS,
+    // identity logs through the audit service and the audit service asks identity who is an admin
+    useIdentity(service) { identity = service; }
+  };
+}
+
+export { createAuditService, PII_FIELDS };

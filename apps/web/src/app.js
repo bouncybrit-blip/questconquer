@@ -293,24 +293,16 @@ function enterGame(user) {
     $('accountName').textContent = user.email || user.displayName || 'player';
     $('myUid').textContent = user.uid;
     console.log('Signed in with user ID:', userId);
-    // Every signed-in player counts as a questor. The name box shows this account's saved name
-    // (never one left over from another account), and a new player's sign-in name is saved straight
-    // away, so other players see a name rather than "Unknown player" before their first activity.
+    // Check in with the server: it records the sign-in (and keeps the account's email and real name
+    // encrypted). Nicknames are public, so a real name is never used as one: new players, and anyone
+    // whose nickname was their real name, are asked to choose one.
     userNameInput.value = '';
-    identity.profile.load(userId).then((profile) => {
-        const saved = profile && profile.name;
-        if (saved) {
-            if (!userNameInput.value) userNameInput.value = saved;
-        } else if (user.displayName) {
-            if (!userNameInput.value) userNameInput.value = user.displayName;
-            saveName();
-        }
-    }).catch(error => console.error('Failed to load player:', error));
-    savePlayer({ lastSeenAt: Date.now() }).catch(error => console.error('Failed to save player:', error));
-    if (!dataLoaded) {
-        audit.flush(userId);
-        logEvent('sign_in', { provider: (user.providerData[0] || {}).providerId || null });
-    }
+    identity.checkIn().then(async ({ nicknameNeeded }) => {
+        const profile = await identity.profile.load(userId);
+        if (profile && profile.name && !userNameInput.value) userNameInput.value = profile.name;
+        if (nicknameNeeded) askForNickname();
+    }).catch(error => console.error('Failed to check in:', error));
+    if (!dataLoaded) audit.flush(userId);
     if (!dataLoaded) {
         dataLoaded = true;
         loadData();
@@ -482,6 +474,14 @@ function teammateIds() {
 
 function savePlayer(fields) {
     return identity.profile.save(userId, fields);
+}
+
+function askForNickname() {
+    userNameInput.placeholder = 'Choose a nickname (not your real name)';
+    showToast('Choose a nickname: other players see it, so don\'t use your real name.', 'play');
+    if (isMobile()) openMenu('play');
+    else showTab('play');
+    userNameInput.focus();
 }
 
 // The player name is saved as soon as it's entered, not only when an activity starts

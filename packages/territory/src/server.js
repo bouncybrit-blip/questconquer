@@ -119,6 +119,10 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
         });
         applyWrites(tx, writes, newTerritoryRef);
         tx.update(sessionRef, { status: 'done', result: clean(outcome), processedAt: Date.now() });
+        return { outcome, event: writes.event };
+      }).then(async ({ outcome, event }) => {
+        // The audit event (with the route and device sealed as personal data) after the claim commits
+        if (event) await audit.log(event);
         return outcome;
       });
 
@@ -167,7 +171,6 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
     identity.addTotals(tx, { teams: teamScores });
     if (quests && writes.questEvents.length) quests.recordEvents(tx, writes.questEvents);
     if (writes.activity) tx.set(db.collection('activities').doc(), clean(writes.activity));
-    if (writes.event) tx.set(db.collection('events').doc(), clean(writes.event));
   }
 
   // --- Abandoned activities, and finished ones that were never processed ---

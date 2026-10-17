@@ -46,6 +46,6 @@ export function createServices({ offline = false } = {}) {
     identity: createIdentityClient({ firebase, db, auth, api: api('identity', 1) }),
     quests: createQuestClient({ db, api: api('quests', 1) }),
     territory: createTerritoryClient({ db }),
-    audit: createAuditClient({ db, storage: safeStorage() })
+    audit: createAuditClient({ api: api('audit', 1), piiApi: api('pii', 1), storage: safeStorage() })
   };
 }

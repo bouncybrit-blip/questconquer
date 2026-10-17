@@ -38,17 +38,3 @@ export function showFormMessage(el, text, type) {
     el.textContent = text;
     el.className = `message ${type}`;
 }
-
-// Organiser actions go in the audit log too
-export function logAdminEvent(type, details) {
-    const user = state.adminUser;
-    services.audit.log({
-        type,
-        userId: user.uid,
-        userName: user.displayName || user.email || null,
-        teamId: null,
-        timestamp: Date.now(),
-        device: navigator.userAgent.slice(0, 200),
-        ...details
-    });
-}

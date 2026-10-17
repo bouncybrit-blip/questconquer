@@ -1029,6 +1029,42 @@ body.audit-page {
     margin-bottom: 8px;
 }
 
+.chain-status {
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-size: 13px;
+    margin: 6px 0 10px;
+}
+
+.chain-status:empty {
+    display: none;
+}
+
+.chain-status.ok {
+    background: #dcfce7;
+    color: #166534;
+}
+
+.chain-status.bad {
+    background: #fee2e2;
+    color: #991b1b;
+    font-weight: 600;
+}
+
+.privacy-panel {
+    border: 1px solid #c7d2fe;
+    background: #eef2ff;
+    border-radius: 8px;
+    padding: 10px 12px;
+    margin: 10px 0;
+    display: grid;
+    gap: 6px;
+}
+
+.privacy-panel h4 {
+    margin: 0;
+}
+
 .detail-hint {
     background: #fef3c7;
     color: #92400e;

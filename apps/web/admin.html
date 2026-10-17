@@ -181,6 +181,16 @@
                     <div id="settingsMessage" class="message"></div>
                 </form>
             </div>
+            <div class="admin-card admin-narrow">
+                <h3>Your passkeys</h3>
+                <p class="quest-meta">Seeing players' personal data (email, real name, IP address, device, GPS routes) in the audit log needs your passkey each time, as well as your sign-in. Use your phone or computer's fingerprint, face or PIN, or a security key. Adding a second passkey needs the first.</p>
+                <div id="passkeyList"><div class="empty">Loading…</div></div>
+                <form id="passkeyForm" class="inline-row">
+                    <input type="text" id="passkeyLabel" placeholder="Name, e.g. MacBook Touch ID" maxlength="60" />
+                    <button type="submit" class="small finish">Add passkey</button>
+                </form>
+                <div id="passkeyMessage" class="message"></div>
+            </div>
         </section>
 
         <section id="section-audit" class="admin-section">
@@ -198,6 +208,7 @@
                 <button id="refreshBtn" class="small secondary">Refresh</button>
             </div>
             <div class="quest-meta" id="loadedInfo"></div>
+            <div class="chain-status" id="chainStatus"></div>
 
             <div class="audit-grid">
                 <div>

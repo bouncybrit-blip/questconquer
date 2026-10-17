@@ -1,11 +1,15 @@
 /**
  * Territory Conquest audit log: the Audit log tab of admin.html.
- * Shows the events log by player: who did what, and why an activity failed to
- * save a territory. admin.js checks the player is an organiser before calling startAudit();
- * Firestore rules only let admins read events.
+ * Shows the events log by player: who did what, and why an activity failed to save a territory.
+ *
+ * The log comes from the server's audit API (every page read is itself logged). Events are
+ * hash-chained by the server; this page re-checks the chain for what it has loaded. Personal data
+ * (email, real name, IP address, device, GPS routes) is stored encrypted: revealing it needs a
+ * reason and the organiser's passkey, and every reveal is logged.
  */
 
 import L from 'leaflet';
+import { verifyChain } from '@questconquer/platform';
 import { TerritoryLib } from '@questconquer/territory';
 import { services, state, $, escapeHtml } from './context.js';
 
@@ -13,7 +17,9 @@ const PAGE_SIZE = 500;
 
 let events = [];          // newest first
 // players and teams (names) are kept up to date by admin.js, in state
-let cursor = null;
+let cursor = null;        // recordedAt of the oldest event loaded
+let grant = null;         // { grantId, expiresAt } from the last passkey check
+const revealed = {};      // event or player ID -> decrypted fields (this page view only)
 let selectedId = null;
 let detailMap = null;
 let detailLayer = null;
@@ -31,7 +37,26 @@ const EVENT_LABELS = {
     quest_end: 'Ended quest',
     quest_delete: 'Deleted quest',
     gpx_check: 'Checked GPX file',
-    settings_change: 'Changed settings'
+    settings_change: 'Changed settings',
+    team_invite: 'Invited a player',
+    team_remove_member: 'Removed a member',
+    team_captain: 'Handed over captaincy',
+    team_policy: 'Changed who can join',
+    team_dissolve: 'Dissolved team',
+    quest_enter: 'Entered quest',
+    quest_withdraw: 'Withdrew from quest',
+    quest_created: 'Published quest',
+    quest_changed: 'Changed quest',
+    quest_deleted: 'Deleted quest',
+    nickname_change: 'Changed nickname',
+    admin_granted: '⚠ Organiser rights granted',
+    admin_removed: '⚠ Organiser rights removed',
+    passkey_added: '⚠ Passkey added',
+    passkey_removed: '⚠ Passkey removed',
+    step_up: 'Confirmed with passkey',
+    step_up_failed: '⚠ Passkey check failed',
+    pii_reveal: '⚠ Viewed personal data',
+    audit_view: 'Read the audit log'
 };
 
 const MODE_LABELS = { gps: 'GPS', click: 'Click (test)', gpx: 'GPX upload' };
@@ -65,6 +90,11 @@ const ERROR_HINTS = {
 function isFailure(e) {
     return (OUTCOMES[e.result] && OUTCOMES[e.result].css === 'fail') || e.type.endsWith('_failed') ||
         (e.type === 'gpx_check' && e.verdict !== 'ok');
+}
+
+// Security-relevant events (organiser rights, passkeys, personal data)
+function isSensitive(e) {
+    return e.severity === 'high' || ['pii_reveal', 'admin_granted', 'admin_removed'].includes(e.type);
 }
 
 function playerName(id) {
@@ -101,16 +131,33 @@ async function reload() {
 
 async function loadMore() {
     try {
-        const page = await services.audit.page({ limit: PAGE_SIZE, after: cursor });
+        const page = await services.audit.page({ limit: PAGE_SIZE, before: cursor });
         events.push(...page.events);
-        cursor = page.cursor;
+        if (page.events.length) cursor = page.events[page.events.length - 1].recordedAt;
         $('loadMore').hidden = !page.more;
-        $('loadedInfo').textContent = `${events.length} events loaded, newest first`;
+        $('loadedInfo').textContent = `${events.length} events loaded, newest first. Reading the log is itself logged.`;
+        await renderChain(page.head);
     } catch (error) {
         $('loadedInfo').textContent = 'Failed to load events: ' + error.message;
     }
     renderFilters();
     render();
+}
+
+// Re-check the hash chain for what's loaded
+async function renderChain(head) {
+    const check = await verifyChain(events);
+    const waiting = events.filter(e => !e.sealed).length;
+    const el = $('chainStatus');
+    if (!check.ok) {
+        el.className = 'chain-status bad';
+        el.innerHTML = `⚠ The audit log has been tampered with: ${check.problems.slice(0, 5).map(p => `#${p.seq} ${escapeHtml(p.problem)}`).join('; ')}`;
+        return;
+    }
+    el.className = 'chain-status ok';
+    el.textContent = check.checked
+        ? `✓ Chain intact for events #${check.firstSeq}–#${check.lastSeq} (of ${head.seq}; ${head.exportedThrough} copied to the locked archive)${waiting ? `. ${waiting} newer event${waiting === 1 ? '' : 's'} will be sealed within 5 minutes.` : '.'}`
+        : `${waiting} event${waiting === 1 ? '' : 's'} waiting to be sealed (within 5 minutes).`;
 }
 
 $('refreshBtn').addEventListener('click', reload);
@@ -168,7 +215,7 @@ function render() {
     $('eventTable').querySelector('tbody').innerHTML = rows.length === 0
         ? '<tr><td colspan="5" class="empty">No events match</td></tr>'
         : rows.map(e => `
-            <tr data-id="${e.id}" class="${e.id === selectedId ? 'selected' : ''} ${isFailure(e) ? 'failure' : ''}">
+            <tr data-id="${e.id}" class="${e.id === selectedId ? 'selected' : ''} ${isFailure(e) || isSensitive(e) ? 'failure' : ''}">
                 <td>${escapeHtml(formatTime(e.timestamp))}</td>
                 <td>${escapeHtml(playerName(e.userId))}</td>
                 <td>${escapeHtml(EVENT_LABELS[e.type] || e.type)}</td>
@@ -213,7 +260,35 @@ function summaryText(e) {
         case 'sign_in':
             return escapeHtml(e.provider || '');
         case 'settings_change':
-            return `Minimum loop perimeter: ${escapeHtml(e.from)} → ${escapeHtml(e.to)} km`;
+            return e.values
+                ? Object.entries(e.values).filter(([k]) => !['updatedAt', 'updatedBy'].includes(k)).map(([k, v]) => `${escapeHtml(k)}: ${escapeHtml(v.from)} → ${escapeHtml(v.to)}`).join(', ')
+                : `Minimum loop perimeter: ${escapeHtml(e.from)} → ${escapeHtml(e.to)} km`;
+        case 'quest_created':
+        case 'quest_changed':
+        case 'quest_deleted':
+            return `${escapeHtml(e.title || e.questId)}${e.action === 'changed' ? ` · ${escapeHtml((e.changedFields || []).join(', '))}` : ''}`;
+        case 'quest_enter':
+        case 'quest_withdraw':
+            return escapeHtml(e.title || e.questId);
+        case 'team_invite':
+            return escapeHtml(playerName(e.invitedUserId));
+        case 'team_remove_member':
+            return escapeHtml(playerName(e.removedUserId));
+        case 'team_captain':
+            return `→ ${escapeHtml(playerName(e.newCaptainId))}`;
+        case 'nickname_change':
+            return `${escapeHtml(e.from || '(none)')} → ${escapeHtml(e.to || '(none)')}`;
+        case 'admin_granted':
+        case 'admin_removed':
+            return `${escapeHtml(playerName(e.targetUserId))} · by ${escapeHtml(actorText(e))}`;
+        case 'pii_reveal':
+            return `${escapeHtml((e.fieldsRevealed || []).join(', ') || 'nothing')} of ${e.eventId ? 'an event' : escapeHtml(playerName(e.playerId))}<div class="reason">${escapeHtml(e.reason || '')}</div>`;
+        case 'passkey_added':
+        case 'passkey_removed':
+            return escapeHtml(e.label || '');
+        case 'step_up':
+        case 'step_up_failed':
+            return escapeHtml(e.purpose === 'pii' ? 'to view personal data' : 'to manage passkeys');
         case 'gpx_check': {
             const issues = [...(e.rulesIssues || []), ...(e.blockers || [])];
             const facts = `${escapeHtml(e.gpxName || e.fileName || '')}${e.distanceKm != null ? ` · ${e.distanceKm.toFixed(2)} km` : ''}`;
@@ -277,7 +352,9 @@ function renderDetail(e) {
     const taken = (e.takenFrom || []).map(t =>
         `${escapeHtml(playerName(t.userId))}: ${t.areaLost.toFixed(2)} km² (${t.action === 'delete' ? 'territory removed' : 'clipped'})`
     ).join('<br>');
-    const { route, ...raw } = e;
+    const shown = revealed[e.id] || null;
+    const account = revealed[`player:${e.userId}`] || null;
+    const route = shown && shown.route;
 
     $('detail').innerHTML = `
         <h3>${escapeHtml(EVENT_LABELS[e.type] || e.type)} ${outcomeBadge(e)}</h3>
@@ -286,6 +363,8 @@ function renderDetail(e) {
         <dl class="detail-fields">
             ${field('When', escapeHtml(formatTime(e.timestamp)))}
             ${field('Player', `${escapeHtml(playerName(e.userId))} <code>${escapeHtml(e.userId)}</code>`)}
+            ${field('Done by', escapeHtml(actorText(e)))}
+            ${field('Reported by', e.source === 'client' ? 'the player\'s device (stamped by the server)' : 'the server')}
             ${field('Team at the time', escapeHtml(teamName(e.teamId)))}
             ${field('Mode', e.mode ? (MODE_LABELS[e.mode] || e.mode) : null)}
             ${field('GPX file', e.fileName ? `${escapeHtml(e.gpxName || '')} <code>${escapeHtml(e.fileName)}</code>` : null)}
@@ -317,17 +396,94 @@ function renderDetail(e) {
             ${field('Flags captured', e.flagsCaptured || null)}
             ${field('Territory', e.territoryId ? `<code>${escapeHtml(e.territoryId)}</code>` : null)}
             ${field('Message shown', e.result === 'claimed' ? escapeHtml(e.reason) : null)}
-            ${field('Device', escapeHtml(e.device))}
+            ${field('Audit chain', e.sealed ? `#${e.seq} · <code>${escapeHtml(e.hash.slice(0, 16))}…</code>` : 'waiting to be sealed')}
         </dl>
+        ${privacyPanel(e, shown, account)}
         <div id="detailMap" class="detail-map" ${route ? '' : 'hidden'}></div>
         ${route ? '<div class="quest-meta">Route as recorded (simplified). Blue dashes: the territory as it is now, if it still exists.</div>' : ''}
         <details>
-            <summary>Raw event</summary>
-            <pre>${escapeHtml(JSON.stringify({ id: e.id, ...raw }, null, 2))}</pre>
+            <summary>Raw event (personal data stays encrypted)</summary>
+            <pre>${escapeHtml(JSON.stringify(e, null, 2))}</pre>
         </details>`;
 
     if (route) drawRoute(e, JSON.parse(route));
 }
+
+function actorText(e) {
+    const a = e.actor || {};
+    if (a.uid) return `${playerName(a.uid)}${a.provider ? ` (${a.provider})` : ''}`;
+    if (a.provider === 'server') return 'the server';
+    if ((e.piiFields || []).includes('email') && !a.uid) return 'someone in the Firebase console or a Google Cloud tool (their email is sealed)';
+    return a.provider ? `${a.provider}${a.authId ? ` ${a.authId}` : ''}` : 'unknown';
+}
+
+// Personal data: hidden until an organiser gives a reason and confirms with their passkey
+function privacyPanel(e, shown, account) {
+    const sealedFields = e.piiFields || [];
+    const hasAccount = Boolean(e.userId);
+    if (!sealedFields.length && !hasAccount) return '';
+    const fieldNames = { email: 'email', realName: 'real name', ip: 'IP address', userAgent: 'device', device: 'device', route: 'GPS route', gpxName: 'GPX name', fileName: 'file name' };
+    const list = names => names.map(n => fieldNames[n] || n).join(', ');
+    const values = (data) => Object.entries(data).filter(([k]) => k !== 'route').map(([k, v]) =>
+        `<dt>${escapeHtml(fieldNames[k] || k)}</dt><dd>${escapeHtml(typeof v === 'object' ? JSON.stringify(v) : v)}</dd>`).join('');
+    return `
+        <div class="privacy-panel">
+            <h4>🔒 Personal data</h4>
+            ${sealedFields.length ? `<div class="quest-meta">Encrypted in this event: ${escapeHtml(list(sealedFields))}</div>` : ''}
+            ${shown ? `<dl class="detail-fields">${values(shown)}</dl>` : ''}
+            ${account ? `<div class="quest-meta">Account</div><dl class="detail-fields">${values(account)}</dl>` : ''}
+            ${(sealedFields.length && !shown) || (hasAccount && !account) ? `
+                <label class="field">Why do you need it? (recorded in the audit log)
+                    <input type="text" id="revealReason" maxlength="200" placeholder="e.g. Investigating a reported GPS cheat" />
+                </label>
+                <div class="inline-row">
+                    ${sealedFields.length && !shown ? '<button class="small finish" data-reveal="event">Reveal this event\'s data</button>' : ''}
+                    ${hasAccount && !account ? '<button class="small secondary" data-reveal="player">Reveal the player\'s email and real name</button>' : ''}
+                </div>
+                <div class="quest-meta">Needs your passkey. Every reveal is logged with your reason.</div>
+                <div id="revealMessage" class="message"></div>` : ''}
+        </div>`;
+}
+
+async function stepUpGrant() {
+    if (grant && grant.expiresAt - Date.now() > 15000) return grant.grantId;
+    const grantId = await services.identity.stepUp('pii');
+    grant = { grantId, expiresAt: Date.now() + 5 * 60 * 1000 };
+    return grantId;
+}
+
+$('detail').addEventListener('click', async (ev) => {
+    const button = ev.target.closest('[data-reveal]');
+    if (!button) return;
+    const e = events.find(x => x.id === selectedId);
+    const reason = ($('revealReason') || {}).value || '';
+    const message = $('revealMessage');
+    if (reason.trim().length < 8) {
+        message.className = 'message error';
+        message.textContent = 'Say why you need to see it (at least a few words).';
+        return;
+    }
+    button.disabled = true;
+    try {
+        let grantId = await stepUpGrant();
+        const request = button.dataset.reveal === 'event' ? { eventId: e.id } : { playerId: e.userId };
+        let result;
+        try {
+            result = await services.audit.reveal({ grantId, reason, ...request });
+        } catch (error) {
+            if (!(error.details && error.details.reason === 'step-up-required')) throw error;
+            grant = null;
+            grantId = await stepUpGrant();
+            result = await services.audit.reveal({ grantId, reason, ...request });
+        }
+        revealed[button.dataset.reveal === 'event' ? e.id : `player:${e.userId}`] = result.fields;
+        renderDetail(e);
+    } catch (error) {
+        message.className = 'message error';
+        message.textContent = error.name === 'NotAllowedError' ? 'The passkey check was cancelled.' : error.message;
+        button.disabled = false;
+    }
+});
 
 async function drawRoute(e, coords) {
     // The detail panel is rebuilt for each event, so the map is too

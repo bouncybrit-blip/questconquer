@@ -47,6 +47,9 @@ npm test           # rules and server tests
 
 ## Server setup (one time)
 
+0. **Security setup** (KMS key for personal data, the `pii-reveal` account, the audit bucket):
+   `node scripts/setup-security.mjs <project-id>`. See [`docs/architecture.md`](docs/architecture.md#personal-data-and-the-audit-log).
+
 1. **Blaze plan:** Cloud Functions need Firebase's pay-as-you-go plan. Firebase Console → ⚙ →
    Usage and billing → Modify plan. The free monthly allowance covers a project this size; set a
    budget alert while you're there.
@@ -231,7 +234,7 @@ or just before the app closed are sent the next time the player opens the game.
 | Collection | What it holds |
 |---|---|
 | `territories` | Each territory: owner, the team it was won for, GeoJSON shape (`geometry`), area |
-| `players` | Player name, current team (`teamId`, set by the server), quest totals, and whether they're questing now (`activeSince`, `lastActiveAt`) |
+| `players` | Public nickname, current team (`teamId`, set by the server), quest totals, and whether they're questing now (`activeSince`, `lastActiveAt`). Email and real name are only in `identityPrivate`, encrypted |
 | `sessions` | Activities in progress or finished: status, mode, timing, diagnostics and the server's `result`; the route is in `sessions/{id}/chunks`. Players read and write only their own; only the server writes results |
 | `teams` | Team name, `captainId`, `joinPolicy` (`open` / `invite`), running score and quest totals; `dissolved` once dissolved (history kept) |
 | `invites` | Team invitations: team, from (captain), to, `status` (pending / accepted / declined / cancelled) |
@@ -240,7 +243,7 @@ or just before the app closed are sent the next time the player opens the game.
 | `conflicts` | Log of claims that took or merged land. Append-only |
 | `quests` | Quests published by organisers |
 | `questEvents` | Flag captures. Append-only |
-| `events` | Audit log of everything players do (sign-ins, activities with outcome and failure reason, team and quest changes). Only admins can read it. Append-only |
+| `events` | Audit log, written only by the server: sign-ins, activities with outcome and failure reason, team, quest, settings and organiser changes, passkey use and personal-data reveals. Personal data is encrypted; events are hash-chained and copied to a locked bucket. Organisers read it through the audit API |
 | `settings` | Game settings organisers change in the app (`game.minPerimeterKm`, `game.paymentsEnabled`) |
 | `entries` | Quest entries (`{questId}_{userId}`), written by the quests API (`entry.enter` / `entry.withdraw`) |
 | `points` | Quest points awarded (once each), per player and the team they were on |

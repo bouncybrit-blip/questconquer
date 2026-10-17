@@ -26,15 +26,23 @@ function firebaseCallable(firebaseApp, region = 'us-central1') {
 }
 
 /**
- * Audit events recorded on the device (sign-in, activity start, GPX checks…). Each event is kept
- * in local storage until the server confirms it, so events recorded offline or just before the
- * app closes are sent on the next visit. IDs are chosen up front, so a resend never duplicates.
- * @param {Object} options - { db (Firestore compat), storage (localStorage-like or null) }
- * Organisers read it back a page at a time (database rules: admins only).
- * @returns {Object} { log(event), flush(userId), page({ limit, after }) → { events, cursor, more } }
+ * The audit log from an app. The device reports what only it can see (sign-in method, a GPX
+ * check, starting or cancelling an activity); the server stamps each report with the account,
+ * time, IP address and device, seals the personal data and adds it to the hash-chained log.
+ * Reports wait in local storage until the server confirms them, so ones made offline or just
+ * before the app closes are sent on the next visit (each has its own ID, so resends don't duplicate).
+ *
+ * Organisers read the log a page at a time (every read is itself logged), and reveal sealed
+ * personal data with a passkey step-up grant and a reason.
+ *
+ * @param {Object} options
+ *   api: (op, payload) => Promise for audit v1
+ *   piiApi: (op, payload) => Promise for pii v1 (organiser pages only)
+ *   storage: localStorage-like, or null
+ * @returns {Object} { log(event), flush(userId), page({ before, limit }), reveal({ grantId, reason, eventId | playerId }) }
  */
-function createAuditClient({ db, storage }) {
-  const KEY = 'tc.pendingEvents';
+function createAuditClient({ api, piiApi = null, storage }) {
+  const KEY = 'tc.pendingReports';
   const read = () => {
     try { return JSON.parse((storage && storage.getItem(KEY)) || '{}'); } catch (error) { return {}; }
   };
@@ -46,37 +54,29 @@ function createAuditClient({ db, storage }) {
     delete pending[id];
     write(pending);
   };
-  const send = (id, event) => db.collection('events').doc(id).set(event).then(() => forget(id));
+  const newId = () => Array.from(globalThis.crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('');
+  const send = (id, report) => api('client.report', { id, type: report.type, details: report.details }).then(() => forget(id));
 
   return {
+    // event: { type, userId, …details }; the server decides who and when, the rest is the device's report
     log(event) {
-      const id = db.collection('events').doc().id;
-      const clean = JSON.parse(JSON.stringify(event));
+      const { type, userId, ...details } = JSON.parse(JSON.stringify(event));
+      const id = newId();
       const pending = read();
-      pending[id] = clean;
+      pending[id] = { type, userId, details };
       write(pending);
-      send(id, clean).catch(error => console.error(`Failed to log ${event.type} (will retry next visit):`, error));
-    },
-    // Newest first; pass the returned cursor as `after` for the next page
-    async page({ limit = 500, after = null } = {}) {
-      let query = db.collection('events').orderBy('timestamp', 'desc').limit(limit);
-      if (after) query = query.startAfter(after);
-      const snapshot = await query.get();
-      return {
-        events: snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })),
-        cursor: snapshot.docs.length ? snapshot.docs[snapshot.docs.length - 1] : after,
-        more: snapshot.size >= limit
-      };
+      send(id, pending[id]).catch(error => console.error(`Failed to report ${type} (will retry next visit):`, error));
     },
     flush(userId) {
-      for (const [id, event] of Object.entries(read())) {
-        if (event.userId !== userId) continue;
-        send(id, event).catch((error) => {
-          // Events can only be created, so a refused resend means it already reached the server
-          if (error.code === 'permission-denied') forget(id);
-          else console.error('Failed to resend event:', error);
-        });
+      for (const [id, report] of Object.entries(read())) {
+        if (report.userId !== userId) continue;
+        send(id, report).catch(error => console.error('Failed to resend report:', error));
       }
+    },
+    page: ({ before = null, limit = 500 } = {}) => api('log.page', { before, limit }),
+    reveal(request) {
+      if (!piiApi) throw new Error('This page cannot reveal personal data');
+      return piiApi('reveal', request);
     }
   };
 }

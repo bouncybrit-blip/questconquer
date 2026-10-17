@@ -13,6 +13,7 @@
     "@questconquer/platform": "*",
     "@questconquer/quest-engine": "*",
     "@questconquer/territory": "*",
+    "@simplewebauthn/browser": "^13.3.0",
     "@turf/turf": "6.5.0",
     "firebase": "10.14.1",
     "leaflet": "1.9.4"

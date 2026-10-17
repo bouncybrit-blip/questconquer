@@ -13,22 +13,50 @@
  *   team.setPolicy { joinPolicy }        → { joinPolicy }  captain only: 'open' | 'invite'
  *   team.dissolve {}                     → { dissolved }   captain only; history (land, points) is kept
  *
- * Other engines use the service directly (same server): getPlayer, getPlayers, teamOf, membersOf,
- * addTotals (running totals such as quest points or a team's land score, inside their transaction).
+ *   profile.checkIn {}                   → { nicknameNeeded }  on every sign-in: records the account's
+ *                                         email and real name in the encrypted private profile
  *
- * Storage: players/{userId} (name, presence, teamId, totals), teams/{teamId}, invites/{id}, admins/{userId}.
+ * Passkeys and step-up (organisers): a passkey is a second proof, on the organiser's device, that
+ * it's really them. It's asked for again at the moment of a sensitive action (revealing personal
+ * data), so a stolen password or session alone can't do it.
+ *   passkey.list {}                      → { passkeys: [{ id, label, createdAt, lastUsedAt }] }
+ *   passkey.registerOptions { grantId? } → { challengeId, options }  the first passkey needs a sign-in in
+ *                                          the last 10 minutes; more need a step-up grant
+ *   passkey.register { challengeId, response, label } → { id }
+ *   passkey.remove { id, grantId }       → { removed }
+ *   stepUp.options { purpose }           → { challengeId, options }
+ *   stepUp.verify { challengeId, response } → { grantId, expiresAt }   a grant for 5 minutes
+ *
+ * Other engines use the service directly (same server): getPlayer, getPlayers, teamOf, membersOf,
+ * isAdmin, checkGrant, privateEnvelope, addTotals (running totals such as quest points or a team's
+ * land score, inside their transaction).
+ *
+ * Storage: players/{userId} (public: nickname, presence, teamId, totals), identityPrivate/{userId}
+ * (encrypted: email, real name, sign-in details), teams, invites, admins (set in the console),
+ * passkeys, webauthnChallenges, stepUpGrants. The last four and identityPrivate are server-only.
  */
 
+import * as webauthnLibrary from '@simplewebauthn/server';
 import { ApiError, defineApi } from '@questconquer/platform';
 import { captainOf, validateTeamName } from './teams.js';
 
+const CHALLENGE_TTL_MS = 5 * 60 * 1000;
+const GRANT_TTL_MS = 5 * 60 * 1000;
+const RECENT_SIGN_IN_MS = 10 * 60 * 1000;
+
 /**
- * @param {Object} deps - { db (Firestore admin), FieldValue, audit: { log(event) } }
+ * @param {Object} deps
+ *   db (Firestore admin), FieldValue
+ *   audit: { log(event, context) }
+ *   vault: { seal(value, aad) } for the private profile
+ *   webauthn: { origins: [allowed page origins], rpName } (+ library functions, replaceable in tests)
  */
-function createIdentityService({ db, FieldValue, audit }) {
+function createIdentityService({ db, FieldValue, audit, vault, webauthn = {} }) {
   const players = () => db.collection('players');
   const teams = () => db.collection('teams');
   const invites = () => db.collection('invites');
+  const lib = { ...webauthnLibrary, ...webauthn };
+  const origins = webauthn.origins || [];
 
   async function getPlayer(userId) {
     return (await players().doc(userId).get()).data() || {};
@@ -62,11 +90,70 @@ function createIdentityService({ db, FieldValue, audit }) {
     for (const [id, row] of Object.entries(teamRows)) tx.set(teams().doc(id), increments(row), { merge: true });
   }
 
+  async function isAdmin(userId) {
+    if (!userId) return false;
+    return (await db.collection('admins').doc(userId).get()).exists;
+  }
+
+  async function privateEnvelope(userId) {
+    const doc = await db.collection('identityPrivate').doc(userId).get();
+    return doc.exists ? doc.data().pii : null;
+  }
+
+  // --- Passkeys and step-up ---
+
+  // The page's origin must be one of ours; the passkey is bound to its host name
+  function relyingParty(context) {
+    const origin = context.origin;
+    if (!origin || !origins.includes(origin)) throw new ApiError('failed-precondition', 'Passkeys only work on the game\'s own site');
+    return { origin, rpID: new URL(origin).hostname };
+  }
+
+  async function requireAdminUser(context) {
+    if (!(await isAdmin(context.uid))) throw new ApiError('permission-denied', 'Organisers only');
+  }
+
+  async function passkeysOf(userId) {
+    const snap = await db.collection('passkeys').where('uid', '==', userId).get();
+    return snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+  }
+
+  async function saveChallenge(userId, purpose, challenge, rpID) {
+    const ref = db.collection('webauthnChallenges').doc();
+    await ref.set({ uid: userId, purpose, challenge, rpID, expiresAt: Date.now() + CHALLENGE_TTL_MS, used: false });
+    return ref.id;
+  }
+
+  // Each challenge works once, for its own user and purpose, within 5 minutes
+  async function takeChallenge(challengeId, userId, purpose) {
+    const ref = db.collection('webauthnChallenges').doc(String(challengeId || ''));
+    return db.runTransaction(async (tx) => {
+      const doc = await tx.get(ref);
+      const data = doc.exists ? doc.data() : null;
+      if (!data || data.uid !== userId || data.purpose !== purpose || data.used || data.expiresAt < Date.now()) {
+        throw new ApiError('failed-precondition', 'That passkey request has expired: try again');
+      }
+      tx.update(ref, { used: true, usedAt: Date.now() });
+      return data;
+    });
+  }
+
+  /**
+   * Is this a live step-up grant for this user and purpose?
+   */
+  async function checkGrant(grantId, userId, purpose) {
+    if (typeof grantId !== 'string' || !grantId) return false;
+    const doc = await db.collection('stepUpGrants').doc(grantId).get();
+    if (!doc.exists) return false;
+    const grant = doc.data();
+    return grant.uid === userId && grant.purpose === purpose && grant.expiresAt > Date.now();
+  }
+
   // --- Teams ---
 
-  async function logTeamEvent(type, userId, details) {
+  async function logTeamEvent(type, userId, details, context = null) {
     const player = await getPlayer(userId);
-    await audit.log({ type, userId, userName: player.name || null, teamId: player.teamId || null, ...details });
+    await audit.log({ type, userId, userName: player.name || null, teamId: player.teamId || null, ...details }, context);
   }
 
   async function loadTeam(teamId) {
@@ -115,14 +202,177 @@ function createIdentityService({ db, FieldValue, audit }) {
     await logTeamEvent('team_dissolve', userId, { dissolvedTeamId: teamId, members: members.length, reason });
   }
 
-  // Each team operation gets the caller's ID and current player record
-  const withPlayer = handler => async (payload, context) => handler(payload, context.uid, await getPlayer(context.uid));
+  // Each team operation gets the caller's ID and current player record; its audit events get the caller's details
+  const withPlayer = handler => async (payload, context) => {
+    const log = (type, userId, details) => logTeamEvent(type, userId, details, context);
+    return handler(payload, context.uid, await getPlayer(context.uid), log);
+  };
 
   const api = defineApi({
     name: 'identity',
     version: 1,
     operations: {
-      'team.create': withPlayer(async (data, userId, player) => {
+      'profile.checkIn': async (payload, context) => {
+        const userId = context.uid;
+        const token = context.token || {};
+        const now = Date.now();
+        const ref = db.collection('identityPrivate').doc(userId);
+        const pii = {
+          email: token.email || null,
+          emailVerified: Boolean(token.emailVerified),
+          realName: token.name || null,
+          provider: context.signInProvider || null,
+          lastSignInAt: now,
+          lastSignInIp: context.ip || null
+        };
+        await ref.set({ pii: await vault.seal(pii, `identityPrivate/${userId}`), updatedAt: now });
+        // Every signed-in player has a public record (counted as a questor, can be invited)
+        await players().doc(userId).set({ updatedAt: now }, { merge: true });
+        // Real names are private: a nickname that is the account's real name is cleared
+        const player = await getPlayer(userId);
+        let nicknameNeeded = !player.name;
+        if (player.name && token.name && player.name.trim().toLowerCase() === token.name.trim().toLowerCase()) {
+          await players().doc(userId).set({ name: null }, { merge: true });
+          nicknameNeeded = true;
+        }
+        // Sign-in times are private now; drop the old public one
+        if (player.lastSeenAt !== undefined) await players().doc(userId).set({ lastSeenAt: FieldValue.delete() }, { merge: true });
+        await audit.log({ type: 'sign_in', userId, userName: nicknameNeeded ? null : player.name || null, teamId: player.teamId || null,
+          provider: context.signInProvider || null, email: token.email || null }, context);
+        return { nicknameNeeded };
+      },
+
+      'passkey.list': async (payload, context) => {
+        await requireAdminUser(context);
+        const keys = await passkeysOf(context.uid);
+        return { passkeys: keys.map(k => ({ id: k.id, label: k.label || 'Passkey', createdAt: k.createdAt, lastUsedAt: k.lastUsedAt || null })) };
+      },
+
+      'passkey.registerOptions': async ({ grantId }, context) => {
+        await requireAdminUser(context);
+        const { rpID } = relyingParty(context);
+        const existing = await passkeysOf(context.uid);
+        if (existing.length) {
+          // Adding another passkey needs the existing one, so a stolen login can't add its own
+          if (!(await checkGrant(grantId, context.uid, 'passkey'))) {
+            throw new ApiError('permission-denied', 'Confirm with your existing passkey first', { reason: 'step-up-required' });
+          }
+        } else if (!context.token || !context.token.authTime || Date.now() - context.token.authTime > RECENT_SIGN_IN_MS) {
+          throw new ApiError('failed-precondition', 'Sign out and in again, then add your passkey within 10 minutes', { reason: 'recent-sign-in-required' });
+        }
+        const player = await getPlayer(context.uid);
+        const options = await lib.generateRegistrationOptions({
+          rpName: webauthn.rpName || 'QuestConquer',
+          rpID,
+          userName: (context.token && context.token.email) || player.name || context.uid,
+          userDisplayName: player.name || 'Organiser',
+          userID: new TextEncoder().encode(context.uid),
+          attestationType: 'none',
+          excludeCredentials: existing.map(k => ({ id: k.id, transports: k.transports || [] })),
+          authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' }
+        });
+        const challengeId = await saveChallenge(context.uid, 'register', options.challenge, rpID);
+        return { challengeId, options };
+      },
+
+      'passkey.register': async ({ challengeId, response, label }, context) => {
+        await requireAdminUser(context);
+        const { origin, rpID } = relyingParty(context);
+        const challenge = await takeChallenge(challengeId, context.uid, 'register');
+        let result;
+        try {
+          result = await lib.verifyRegistrationResponse({
+            response, expectedChallenge: challenge.challenge, expectedOrigin: origin, expectedRPID: rpID, requireUserVerification: true
+          });
+        } catch (error) {
+          throw new ApiError('invalid-argument', `The passkey could not be checked: ${error.message}`);
+        }
+        if (!result.verified) throw new ApiError('permission-denied', 'The passkey could not be verified');
+        const { credential, credentialDeviceType, credentialBackedUp } = result.registrationInfo;
+        const first = (await passkeysOf(context.uid)).length === 0;
+        await db.collection('passkeys').doc(credential.id).set({
+          uid: context.uid,
+          publicKey: Buffer.from(credential.publicKey).toString('base64url'),
+          counter: credential.counter || 0,
+          transports: credential.transports || [],
+          deviceType: credentialDeviceType || null,
+          backedUp: Boolean(credentialBackedUp),
+          label: String(label || 'Passkey').slice(0, 60),
+          rpID,
+          createdAt: Date.now()
+        });
+        await audit.log({ type: 'passkey_added', userId: context.uid, passkeyId: credential.id, label: String(label || 'Passkey').slice(0, 60),
+          firstPasskey: first, severity: 'high' }, context);
+        return { id: credential.id };
+      },
+
+      'passkey.remove': async ({ id, grantId }, context) => {
+        await requireAdminUser(context);
+        if (!(await checkGrant(grantId, context.uid, 'passkey'))) {
+          throw new ApiError('permission-denied', 'Confirm with your passkey first', { reason: 'step-up-required' });
+        }
+        const ref = db.collection('passkeys').doc(String(id || ''));
+        const doc = await ref.get();
+        if (!doc.exists || doc.data().uid !== context.uid) throw new ApiError('not-found', 'No such passkey');
+        await ref.delete();
+        await audit.log({ type: 'passkey_removed', userId: context.uid, passkeyId: doc.id, severity: 'high' }, context);
+        return { removed: true };
+      },
+
+      'stepUp.options': async ({ purpose }, context) => {
+        await requireAdminUser(context);
+        if (!['pii', 'passkey'].includes(purpose)) throw new ApiError('invalid-argument', 'Unknown purpose');
+        const { rpID } = relyingParty(context);
+        const keys = (await passkeysOf(context.uid)).filter(k => !k.rpID || k.rpID === rpID);
+        if (!keys.length) throw new ApiError('failed-precondition', 'Add a passkey first (Settings → Your passkeys)', { reason: 'no-passkey' });
+        const options = await lib.generateAuthenticationOptions({
+          rpID,
+          allowCredentials: keys.map(k => ({ id: k.id, transports: k.transports || [] })),
+          userVerification: 'required'
+        });
+        const challengeId = await saveChallenge(context.uid, `stepUp:${purpose}`, options.challenge, rpID);
+        return { challengeId, options };
+      },
+
+      'stepUp.verify': async ({ challengeId, response, purpose }, context) => {
+        await requireAdminUser(context);
+        const { origin, rpID } = relyingParty(context);
+        const challenge = await takeChallenge(challengeId, context.uid, `stepUp:${purpose}`);
+        const keyRef = db.collection('passkeys').doc(String((response && response.id) || ''));
+        const key = await keyRef.get();
+        if (!key.exists || key.data().uid !== context.uid) throw new ApiError('permission-denied', 'That passkey is not registered to you');
+        let result;
+        try {
+          result = await lib.verifyAuthenticationResponse({
+            response,
+            expectedChallenge: challenge.challenge,
+            expectedOrigin: origin,
+            expectedRPID: rpID,
+            requireUserVerification: true,
+            credential: {
+              id: key.id,
+              publicKey: new Uint8Array(Buffer.from(key.data().publicKey, 'base64url')),
+              counter: key.data().counter || 0,
+              transports: key.data().transports || []
+            }
+          });
+        } catch (error) {
+          await audit.log({ type: 'step_up_failed', userId: context.uid, purpose, error: error.message, severity: 'high' }, context);
+          throw new ApiError('permission-denied', 'The passkey check failed');
+        }
+        if (!result.verified) {
+          await audit.log({ type: 'step_up_failed', userId: context.uid, purpose, severity: 'high' }, context);
+          throw new ApiError('permission-denied', 'The passkey check failed');
+        }
+        await keyRef.update({ counter: result.authenticationInfo.newCounter, lastUsedAt: Date.now() });
+        const grant = db.collection('stepUpGrants').doc();
+        const expiresAt = Date.now() + GRANT_TTL_MS;
+        await grant.set({ uid: context.uid, purpose, passkeyId: key.id, createdAt: Date.now(), expiresAt });
+        await audit.log({ type: 'step_up', userId: context.uid, purpose, passkeyId: key.id, grantId: grant.id }, context);
+        return { grantId: grant.id, expiresAt };
+      },
+
+      'team.create': withPlayer(async (data, userId, player, log) => {
         const name = String(data.name || '').trim();
         const check = validateTeamName(name);
         if (!check.valid) throw new ApiError('invalid-argument', check.error);
@@ -135,11 +385,11 @@ function createIdentityService({ db, FieldValue, audit }) {
           createdAt: new Date().toISOString()
         });
         await joinTeam(userId, { id: ref.id });
-        await logTeamEvent('team_create', userId, { newTeamId: ref.id, teamName: name });
+        await log('team_create', userId, { newTeamId: ref.id, teamName: name });
         return { teamId: ref.id };
       }),
 
-      'team.join': withPlayer(async (data, userId, player) => {
+      'team.join': withPlayer(async (data, userId, player, log) => {
         const team = await loadTeam(data.teamId);
         if (player.teamId === team.id) return { teamId: team.id };
         if (team.joinPolicy === 'invite') {
@@ -151,19 +401,19 @@ function createIdentityService({ db, FieldValue, audit }) {
         const fromTeamId = player.teamId || null;
         await leaveCurrentTeam(userId, player);
         await joinTeam(userId, team);
-        await logTeamEvent('team_change', userId, { fromTeamId, toTeamId: team.id, toTeamName: team.name });
+        await log('team_change', userId, { fromTeamId, toTeamId: team.id, toTeamName: team.name });
         return { teamId: team.id };
       }),
 
-      'team.leave': withPlayer(async (data, userId, player) => {
+      'team.leave': withPlayer(async (data, userId, player, log) => {
         if (!player.teamId) return { teamId: null };
         const fromTeamId = player.teamId;
         await leaveCurrentTeam(userId, player);
-        await logTeamEvent('team_change', userId, { fromTeamId, toTeamId: null });
+        await log('team_change', userId, { fromTeamId, toTeamId: null });
         return { teamId: null };
       }),
 
-      'team.invite': withPlayer(async (data, userId, player) => {
+      'team.invite': withPlayer(async (data, userId, player, log) => {
         const team = await loadTeam(player.teamId);
         requireCaptain(team, userId);
         const target = await players().doc(String(data.toUserId || '')).get();
@@ -175,11 +425,11 @@ function createIdentityService({ db, FieldValue, audit }) {
           teamId: team.id, teamName: team.name, fromUserId: userId, fromName: player.name || null,
           toUserId: target.id, toName: target.data().name || null, status: 'pending', createdAt: Date.now()
         });
-        await logTeamEvent('team_invite', userId, { invitedUserId: target.id, invitedName: target.data().name || null });
+        await log('team_invite', userId, { invitedUserId: target.id, invitedName: target.data().name || null });
         return { invited: true };
       }),
 
-      'team.cancelInvite': withPlayer(async (data, userId) => {
+      'team.cancelInvite': withPlayer(async (data, userId, player, log) => {
         const ref = invites().doc(String(data.inviteId || ''));
         const invite = await ref.get();
         if (!invite.exists || invite.data().status !== 'pending') return { cancelled: true };
@@ -191,7 +441,7 @@ function createIdentityService({ db, FieldValue, audit }) {
         return { cancelled: true };
       }),
 
-      'team.respond': withPlayer(async (data, userId, player) => {
+      'team.respond': withPlayer(async (data, userId, player, log) => {
         const ref = invites().doc(String(data.inviteId || ''));
         const invite = await ref.get();
         if (!invite.exists || invite.data().toUserId !== userId) throw new ApiError('not-found', 'That invitation no longer exists');
@@ -205,41 +455,41 @@ function createIdentityService({ db, FieldValue, audit }) {
         await leaveCurrentTeam(userId, player);
         await joinTeam(userId, team);
         await ref.update({ status: 'accepted', respondedAt: Date.now() });
-        await logTeamEvent('team_change', userId, { fromTeamId, toTeamId: team.id, toTeamName: team.name, viaInvite: true });
+        await log('team_change', userId, { fromTeamId, toTeamId: team.id, toTeamName: team.name, viaInvite: true });
         return { teamId: team.id };
       }),
 
-      'team.remove': withPlayer(async (data, userId, player) => {
+      'team.remove': withPlayer(async (data, userId, player, log) => {
         const team = await loadTeam(player.teamId);
         requireCaptain(team, userId);
         if (data.userId === userId) throw new ApiError('invalid-argument', 'Captains leave with "Leave team" (after handing over), not by removing themselves');
         const member = await players().doc(String(data.userId || '')).get();
         if (!member.exists || member.data().teamId !== team.id) throw new ApiError('not-found', 'That player is not in your team');
         await member.ref.set({ teamId: null, teamJoinedAt: null }, { merge: true });
-        await logTeamEvent('team_remove_member', userId, { removedUserId: member.id, removedName: member.data().name || null });
+        await log('team_remove_member', userId, { removedUserId: member.id, removedName: member.data().name || null });
         return { removed: true };
       }),
 
-      'team.makeCaptain': withPlayer(async (data, userId, player) => {
+      'team.makeCaptain': withPlayer(async (data, userId, player, log) => {
         const team = await loadTeam(player.teamId);
         requireCaptain(team, userId);
         const member = await players().doc(String(data.userId || '')).get();
         if (!member.exists || member.data().teamId !== team.id) throw new ApiError('not-found', 'That player is not in your team');
         await teams().doc(team.id).update({ captainId: member.id });
-        await logTeamEvent('team_captain', userId, { newCaptainId: member.id, newCaptainName: member.data().name || null });
+        await log('team_captain', userId, { newCaptainId: member.id, newCaptainName: member.data().name || null });
         return { captainId: member.id };
       }),
 
-      'team.setPolicy': withPlayer(async (data, userId, player) => {
+      'team.setPolicy': withPlayer(async (data, userId, player, log) => {
         const team = await loadTeam(player.teamId);
         requireCaptain(team, userId);
         const joinPolicy = data.joinPolicy === 'invite' ? 'invite' : 'open';
         await teams().doc(team.id).update({ joinPolicy });
-        await logTeamEvent('team_policy', userId, { joinPolicy });
+        await log('team_policy', userId, { joinPolicy });
         return { joinPolicy };
       }),
 
-      'team.dissolve': withPlayer(async (data, userId, player) => {
+      'team.dissolve': withPlayer(async (data, userId, player, log) => {
         const team = await loadTeam(player.teamId);
         requireCaptain(team, userId);
         await dissolve(team.id, userId, 'dissolved by captain');
@@ -248,7 +498,7 @@ function createIdentityService({ db, FieldValue, audit }) {
     }
   });
 
-  return { api, getPlayer, getPlayers, teamOf, membersOf, addTotals };
+  return { api, getPlayer, getPlayers, teamOf, membersOf, addTotals, isAdmin, checkGrant, privateEnvelope };
 }
 
 export { createIdentityService };

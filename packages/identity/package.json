@@ -9,6 +9,8 @@
     "./server": "./src/server.js"
   },
   "dependencies": {
-    "@questconquer/platform": "*"
+    "@questconquer/platform": "*",
+    "@simplewebauthn/server": "^13.3.3",
+    "@simplewebauthn/browser": "^13.3.0"
   }
 }

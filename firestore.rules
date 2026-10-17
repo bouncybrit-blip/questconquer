@@ -5,8 +5,11 @@ service cloud.firestore {
     function member() { return signedIn() && request.auth.token.firebase.sign_in_provider != 'anonymous'; }
     function isAdmin() { return member() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)); }
 
-    // Players edit their own name and presence; team membership and quest totals are kept by the server
-    function serverTotals() { return ['teamId', 'teamJoinedAt', 'questPoints', 'questsWon', 'questsCompleted', 'questsFailed']; }
+    // Players edit their own nickname and presence; team membership and quest totals are kept by the server.
+    // Personal data (email, real name, sign-in details) is never here: it's encrypted in identityPrivate,
+    // which, like passkeys, webauthnChallenges, stepUpGrants and auditChain, only the server can reach
+    // (no rule = no access).
+    function serverTotals() { return ['teamId', 'teamJoinedAt', 'questPoints', 'questsWon', 'questsCompleted', 'questsFailed', 'lastSeenAt']; }
     match /players/{uid} {
       allow read: if signedIn();
       allow create: if member() && request.auth.uid == uid
@@ -51,8 +54,9 @@ service cloud.firestore {
 
     // Activities in progress: the device uploads the route in chunks while recording,
     // then marks the session finished; the server does the rest and writes the result
+    // Routes are personal location data: only the player who recorded them can read them
     match /sessions/{sessionId} {
-      allow read: if signedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow read: if signedIn() && resource.data.userId == request.auth.uid;
       allow create: if member() && request.resource.data.userId == request.auth.uid
         && request.resource.data.status == 'recording'
         && !('result' in request.resource.data)
@@ -66,7 +70,7 @@ service cloud.firestore {
 
       match /chunks/{chunkId} {
         allow read: if signedIn()
-          && (get(/databases/$(database)/documents/sessions/$(sessionId)).data.userId == request.auth.uid || isAdmin());
+          && get(/databases/$(database)/documents/sessions/$(sessionId)).data.userId == request.auth.uid;
         // Chunks can only be added while the session is still recording
         allow create: if member()
           && getAfter(/databases/$(database)/documents/sessions/$(sessionId)).data.userId == request.auth.uid
@@ -77,10 +81,10 @@ service cloud.firestore {
       allow read: if signedIn();
       allow write: if isAdmin();
     }
-    // Audit log: players write their own events, only admins can read, nobody can change them
+    // Audit log: written and read only through the server (audit_v1), which logs every read;
+    // personal data in it is encrypted and only revealed after a passkey challenge (pii_v1)
     match /events/{id} {
-      allow read: if isAdmin();
-      allow create: if member() && request.resource.data.userId == request.auth.uid;
+      allow read, write: if false;
     }
     // Game settings (e.g. minimum loop perimeter): everyone reads, only admins change
     match /settings/{id} {

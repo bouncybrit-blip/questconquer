@@ -4,6 +4,7 @@
 import { describe, test, expect, beforeAll } from 'vitest';
 import { createGameServer } from '../functions/src/server.js';
 import { TerritoryLib } from '@questconquer/territory';
+import { createLocalVault } from '@questconquer/platform/server';
 import { createFakeFirestore } from './support/fake-firestore.js';
 
 const quiet = { info() {}, warn() {}, error() {} };
@@ -13,8 +14,8 @@ const at = (x, y) => [LAT0 + y * KL, LNG0 + x * KG];
 
 function world() {
   const fake = createFakeFirestore();
-  const server = createGameServer({ db: fake.db, FieldValue: fake.FieldValue, logger: quiet });
-  const context = (uid, provider = 'password') => ({ uid, signInProvider: provider });
+  const server = createGameServer({ db: fake.db, FieldValue: fake.FieldValue, logger: quiet, vault: createLocalVault() });
+  const context = (uid, provider = 'password') => ({ uid, signInProvider: provider, ip: '203.0.113.7', userAgent: 'TestBrowser/1.0' });
   return {
     ...fake,
     ...server,

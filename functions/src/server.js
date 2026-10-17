@@ -1,24 +1,30 @@
 /**
  * The game's server, assembled from the engines' services. Kept free of Firebase imports, so
- * tests can run it against an in-memory database (tests/support/fake-firestore.js).
+ * tests can run it against an in-memory database (tests/support/fake-firestore.js) and a local vault.
  */
 
-import { createAuditLog } from '@questconquer/platform/server';
+import { createAuditService } from '@questconquer/platform/server';
 import { createIdentityService } from '@questconquer/identity/server';
 import { createQuestService } from '@questconquer/quest-engine/server';
 import { createTerritoryService } from '@questconquer/territory/server';
 import { installTerritoryQuests } from '@questconquer/territory';
+import { createChangeAuditor } from './change-audit.js';
 
 /**
- * @param {Object} deps - { db (Firestore admin), FieldValue, logger }
- * @returns {Object} { identity, quests, territory }
+ * @param {Object} deps
+ *   db (Firestore admin), FieldValue, logger
+ *   vault: the PII vault (Cloud KMS in production)
+ *   bucket: the audit bucket for the locked copy, or null
+ *   webauthn: { origins } the site addresses passkeys may be used from
+ * @returns {Object} { identity, quests, territory, audit, changes }
  */
-export function createGameServer({ db, FieldValue, logger = console }) {
+export function createGameServer({ db, FieldValue, logger = console, vault, bucket = null, webauthn = {} }) {
   // The game's quest metrics (land, flags) are a plugin to the generic quest engine
   installTerritoryQuests();
 
-  const audit = createAuditLog({ db });
-  const identity = createIdentityService({ db, FieldValue, audit });
+  const audit = createAuditService({ db, FieldValue, vault, bucket, logger });
+  const identity = createIdentityService({ db, FieldValue, audit, vault, webauthn });
+  audit.useIdentity(identity);
   const questSources = {};   // filled in by the game below (quests read its activities, ledger and territories)
   const quests = createQuestService({
     db, identity, audit, logger, sources: questSources,
@@ -29,6 +35,7 @@ export function createGameServer({ db, FieldValue, logger = console }) {
   });
   const territory = createTerritoryService({ db, FieldValue, identity, quests, audit, logger });
   Object.assign(questSources, territory.questRecordSources);
+  const changes = createChangeAuditor({ audit });
 
-  return { identity, quests, territory };
+  return { identity, quests, territory, audit, changes };
 }

@@ -1,0 +1,256 @@
+// Security tests: the PII vault, the server-written hash-chained audit log, encrypted identity
+// data, passkey step-up and personal-data reveals. Run with `npm test`.
+
+import { describe, test, expect, beforeAll } from 'vitest';
+import { createGameServer } from '../functions/src/server.js';
+import { createLocalVault } from '@questconquer/platform/server';
+import { verifyChain } from '@questconquer/platform';
+import { createFakeFirestore } from './support/fake-firestore.js';
+
+const quiet = { info() {}, warn() {}, error() {} };
+const ORIGIN = 'https://questconquer-dev.web.app';
+
+// Stands in for @simplewebauthn/server: a "device response" says which challenge it signed
+let nonce = 0;
+const fakeWebauthn = {
+  origins: [ORIGIN],
+  generateRegistrationOptions: async opts => ({ challenge: `reg-${++nonce}`, rp: { id: opts.rpID }, excludeCredentials: opts.excludeCredentials }),
+  verifyRegistrationResponse: async ({ response, expectedChallenge }) => ({
+    verified: response.challenge === expectedChallenge,
+    registrationInfo: { credential: { id: response.id, publicKey: new Uint8Array([1, 2, 3]), counter: 0, transports: ['internal'] }, credentialDeviceType: 'singleDevice', credentialBackedUp: false }
+  }),
+  generateAuthenticationOptions: async opts => ({ challenge: `auth-${++nonce}`, allowCredentials: opts.allowCredentials }),
+  verifyAuthenticationResponse: async ({ response, expectedChallenge, credential }) => {
+    if (response.forged) throw new Error('Signature verification failed');
+    return { verified: response.challenge === expectedChallenge && response.id === credential.id, authenticationInfo: { newCounter: credential.counter + 1 } };
+  }
+};
+
+function world() {
+  const fake = createFakeFirestore();
+  const files = {};
+  const bucket = { file: name => ({ save: async (text) => { files[name] = text; } }) };
+  const vault = createLocalVault();
+  const server = createGameServer({ db: fake.db, FieldValue: fake.FieldValue, logger: quiet, vault, bucket, webauthn: fakeWebauthn });
+  const ctx = (uid, extra = {}) => ({
+    uid, signInProvider: 'google.com', ip: '198.51.100.23', userAgent: 'Mozilla/5.0 (Test)', origin: ORIGIN,
+    token: { email: `${uid}@example.com`, emailVerified: true, name: `${uid[0].toUpperCase()}${uid.slice(1)} Realname`, authTime: Date.now() - 60e3 },
+    ...extra
+  });
+  return {
+    ...fake, ...server, vault, files, ctx,
+    identityOp: (uid, op, payload = {}, extra) => server.identity.api.handle(op, payload, ctx(uid, extra)),
+    auditOp: (uid, op, payload = {}, extra) => server.audit.api.handle(op, payload, ctx(uid, extra)),
+    reveal: (uid, payload, extra) => server.audit.piiApi.handle('reveal', payload, ctx(uid, extra)),
+    events: () => fake.docs('events')
+  };
+}
+
+const errorOf = promise => promise.then(() => null, error => error);
+
+describe('the PII vault', () => {
+  test('seals and opens; the ciphertext is bound to its record; an encrypt-only account cannot open', async () => {
+    const vault = createLocalVault();
+    const envelope = await vault.seal({ email: 'a@example.com' }, 'events/1');
+    expect(JSON.stringify(envelope)).not.toContain('a@example.com');
+    expect(await vault.open(envelope, 'events/1')).toEqual({ email: 'a@example.com' });
+    await expect(vault.open(envelope, 'events/2')).rejects.toThrow();
+    const tampered = { ...envelope, ct: Buffer.from('x').toString('base64') + envelope.ct.slice(4) };
+    await expect(vault.open(tampered, 'events/1')).rejects.toThrow();
+    const encryptOnly = createLocalVault({ canOpen: false });
+    await expect(encryptOnly.open(await encryptOnly.seal({ a: 1 }, 'x'), 'x')).rejects.toThrow(/PERMISSION_DENIED/);
+  });
+});
+
+describe('the audit log', () => {
+  const w = world();
+
+  beforeAll(() => {
+    w.write('admins/olive', {});
+    w.write('players/olive', { name: 'Olive' });
+    w.write('players/pat', { name: 'Pat' });
+  });
+
+  test('personal data in an event is sealed; the caller\'s IP and device are added and sealed', async () => {
+    const id = await w.audit.log({ type: 'activity_finish', userId: 'pat', route: '[[1,2]]', device: 'iPhone', distanceKm: 3.2 }, w.ctx('pat'));
+    const doc = w.get(`events/${id}`);
+    expect(doc.route).toBeUndefined();
+    expect(doc.device).toBeUndefined();
+    expect(doc.distanceKm).toBe(3.2);
+    expect(doc.piiFields).toEqual(['device', 'ip', 'route', 'userAgent']);
+    expect(JSON.stringify(doc)).not.toMatch(/198\.51\.100\.23|iPhone|Mozilla/);
+    expect(await w.vault.open(doc.pii, `events/${id}`)).toMatchObject({ route: '[[1,2]]', device: 'iPhone', ip: '198.51.100.23' });
+    expect(doc.actor).toEqual({ uid: 'pat', provider: 'google.com' });
+  });
+
+  test('device reports are stamped by the server, cannot claim server fields, and are recorded once', async () => {
+    await w.auditOp('pat', 'client.report', { id: 'abcdef123456', type: 'gpx_check', details: { verdict: 'ok', fileName: 'home-run.gpx', source: 'server', userId: 'olive' } });
+    await w.auditOp('pat', 'client.report', { id: 'abcdef123456', type: 'gpx_check', details: { verdict: 'ok' } });
+    const reports = w.events().filter(e => e.type === 'gpx_check');
+    expect(reports).toHaveLength(1);
+    expect(reports[0]).toMatchObject({ userId: 'pat', userName: 'Pat', source: 'client', verdict: 'ok' });
+    expect(reports[0].fileName).toBeUndefined();
+    expect(reports[0].piiFields).toContain('fileName');
+    expect((await errorOf(w.auditOp('pat', 'client.report', { type: 'Bad Type!' }))).code).toBe('invalid-argument');
+  });
+
+  test('sealing chains every event; the chain verifies and the batch is copied to the locked bucket', async () => {
+    const result = await w.audit.sealPending();
+    expect(result.sealed).toBeGreaterThanOrEqual(2);
+    const sealed = w.events();
+    expect(sealed.every(e => e.sealed && e.hash && e.seq)).toBe(true);
+    expect((await verifyChain(sealed)).ok).toBe(true);
+    const copies = Object.entries(w.files);
+    expect(copies).toHaveLength(1);
+    expect(copies[0][1].trim().split('\n')).toHaveLength(sealed.length);
+    expect(w.get('auditChain/head')).toMatchObject({ seq: sealed.length, exportedThrough: sealed.length });
+
+    await w.audit.log({ type: 'sign_in', userId: 'pat' });
+    await w.audit.sealPending();
+    expect(Object.keys(w.files)).toHaveLength(2);   // only the new event is copied
+    expect((await verifyChain(w.events())).ok).toBe(true);
+  });
+
+  test('changing, removing or reordering a sealed event is detected', async () => {
+    const all = w.events();
+    const changed = all.map(e => (e.seq === 2 ? { ...e, verdict: 'fails_rules' } : e));
+    expect((await verifyChain(changed)).problems[0]).toMatchObject({ seq: 2, problem: 'content was changed after sealing' });
+    const removed = all.filter(e => e.seq !== 2);
+    expect((await verifyChain(removed)).problems.map(p => p.problem)).toContain('events 2–2 are missing');
+    const swapped = all.map(e => (e.seq === 1 ? { ...e, pii: all.find(x => x.seq === 2).pii } : e));
+    expect((await verifyChain(swapped)).ok).toBe(false);
+  });
+
+  test('only organisers read the log; personal data stays encrypted; every read is itself logged', async () => {
+    expect((await errorOf(w.auditOp('pat', 'log.page'))).code).toBe('permission-denied');
+    const page = await w.auditOp('olive', 'log.page', { limit: 50 });
+    expect(page.events.length).toBeGreaterThan(0);
+    expect(JSON.stringify(page.events)).not.toMatch(/198\.51\.100\.23|iPhone|home-run/);
+    // What the page receives checks out against the chain (as the admin page does)
+    expect((await verifyChain(JSON.parse(JSON.stringify(page.events)))).ok).toBe(true);
+    expect(page.head.seq).toBeGreaterThan(0);
+    expect(w.events().some(e => e.type === 'audit_view' && e.userId === 'olive')).toBe(true);
+  });
+
+  test('older events with personal data in the clear are encrypted when first sealed', async () => {
+    const legacy = world();
+    legacy.write('events/old1', { type: 'activity_finish', userId: 'pat', userName: 'Pat', route: '[[5,6]]', device: 'Pixel', timestamp: 1000 });
+    legacy.write('events/old2', { type: 'quest_publish', userId: 'olive', userName: 'olive@example.com', timestamp: 2000 });
+    await legacy.audit.sealPending();
+    const [one, two] = [legacy.get('events/old1'), legacy.get('events/old2')];
+    expect(one.route).toBeUndefined();
+    expect(one.device).toBeUndefined();
+    expect(two.userName).toBe(null);
+    expect(await legacy.vault.open(one.pii, 'events/old1')).toEqual({ route: '[[5,6]]', device: 'Pixel' });
+    expect(await legacy.vault.open(two.pii, 'events/old2')).toEqual({ email: 'olive@example.com' });
+    expect((await verifyChain(legacy.docs('events'))).ok).toBe(true);
+  });
+});
+
+describe('identity: private data, passkeys and step-up', () => {
+  const w = world();
+  let grant;
+
+  beforeAll(() => {
+    w.write('admins/olive', {});
+    w.write('players/olive', { name: 'Olive' });
+    w.write('players/pat', { name: 'Pat Realname', lastSeenAt: 123 });
+  });
+
+  test('sign-in check-in keeps email and real name encrypted, and clears a real-name nickname', async () => {
+    const result = await w.identityOp('pat', 'profile.checkIn');
+    expect(result.nicknameNeeded).toBe(true);
+    const player = w.get('players/pat');
+    expect(player.name).toBe(null);
+    expect(player.lastSeenAt).toBeUndefined();
+    const privateDoc = w.get('identityPrivate/pat');
+    expect(JSON.stringify(privateDoc)).not.toMatch(/pat@example\.com|Realname/);
+    expect(await w.vault.open(privateDoc.pii, 'identityPrivate/pat')).toMatchObject({ email: 'pat@example.com', realName: 'Pat Realname', lastSignInIp: '198.51.100.23' });
+    const signIn = w.events().find(e => e.type === 'sign_in' && e.userId === 'pat');
+    expect(signIn.piiFields).toEqual(['email', 'ip', 'userAgent']);
+
+    expect((await w.identityOp('olive', 'profile.checkIn')).nicknameNeeded).toBe(false);   // 'Olive' isn't her real name
+    expect(w.get('players/olive').name).toBe('Olive');
+  });
+
+  test('passkeys are for organisers; the first needs a recent sign-in and the site\'s own address', async () => {
+    expect((await errorOf(w.identityOp('pat', 'passkey.registerOptions'))).code).toBe('permission-denied');
+    expect((await errorOf(w.identityOp('olive', 'passkey.registerOptions', {}, { origin: 'https://evil.example' }))).code).toBe('failed-precondition');
+    const stale = await errorOf(w.identityOp('olive', 'passkey.registerOptions', {}, { token: { authTime: Date.now() - 3600e3 } }));
+    expect(stale.details).toEqual({ reason: 'recent-sign-in-required' });
+
+    const { challengeId, options } = await w.identityOp('olive', 'passkey.registerOptions');
+    await w.identityOp('olive', 'passkey.register', { challengeId, response: { id: 'key-1', challenge: options.challenge }, label: 'Laptop' });
+    expect(w.get('passkeys/key-1')).toMatchObject({ uid: 'olive', label: 'Laptop', rpID: 'questconquer-dev.web.app' });
+    expect(w.events().find(e => e.type === 'passkey_added')).toMatchObject({ firstPasskey: true, severity: 'high' });
+    // A challenge works once
+    expect((await errorOf(w.identityOp('olive', 'passkey.register', { challengeId, response: { id: 'key-x', challenge: options.challenge } }))).code).toBe('failed-precondition');
+  });
+
+  test('a second passkey needs the first: a stolen login alone cannot add one', async () => {
+    const refused = await errorOf(w.identityOp('olive', 'passkey.registerOptions'));
+    expect(refused.details).toEqual({ reason: 'step-up-required' });
+  });
+
+  test('step-up: the passkey signs the challenge and gets a 5-minute grant; forgeries are refused and logged', async () => {
+    const forged = await w.identityOp('olive', 'stepUp.options', { purpose: 'pii' });
+    const failure = await errorOf(w.identityOp('olive', 'stepUp.verify', { challengeId: forged.challengeId, purpose: 'pii', response: { id: 'key-1', challenge: forged.options.challenge, forged: true } }));
+    expect(failure.code).toBe('permission-denied');
+    expect(w.events().some(e => e.type === 'step_up_failed')).toBe(true);
+
+    const { challengeId, options } = await w.identityOp('olive', 'stepUp.options', { purpose: 'pii' });
+    grant = await w.identityOp('olive', 'stepUp.verify', { challengeId, purpose: 'pii', response: { id: 'key-1', challenge: options.challenge } });
+    expect(grant.expiresAt - Date.now()).toBeGreaterThan(4 * 60e3);
+    expect(w.get('passkeys/key-1').counter).toBe(1);
+    expect(await w.identity.checkGrant(grant.grantId, 'olive', 'pii')).toBe(true);
+    expect(await w.identity.checkGrant(grant.grantId, 'olive', 'passkey')).toBe(false);
+    expect(await w.identity.checkGrant(grant.grantId, 'pat', 'pii')).toBe(false);
+  });
+
+  test('revealing personal data needs an organiser, a reason and a live passkey grant; each reveal is logged', async () => {
+    const signIn = w.events().find(e => e.type === 'sign_in' && e.userId === 'pat');
+    expect((await errorOf(w.reveal('pat', { grantId: grant.grantId, reason: 'curious about it', eventId: signIn.id }))).code).toBe('permission-denied');
+    expect((await errorOf(w.reveal('olive', { grantId: grant.grantId, reason: 'why', eventId: signIn.id }))).code).toBe('invalid-argument');
+    const noGrant = await errorOf(w.reveal('olive', { grantId: 'made-up', reason: 'Checking a reported cheat', eventId: signIn.id }));
+    expect(noGrant.details).toEqual({ reason: 'step-up-required' });
+
+    const event = await w.reveal('olive', { grantId: grant.grantId, reason: 'Checking a reported cheat', eventId: signIn.id });
+    expect(event.fields).toMatchObject({ email: 'pat@example.com', ip: '198.51.100.23' });
+    const account = await w.reveal('olive', { grantId: grant.grantId, reason: 'Checking a reported cheat', playerId: 'pat' });
+    expect(account.fields).toMatchObject({ email: 'pat@example.com', realName: 'Pat Realname' });
+
+    const reveals = w.events().filter(e => e.type === 'pii_reveal');
+    expect(reveals).toHaveLength(2);
+    expect(reveals[0]).toMatchObject({ userId: 'olive', reason: 'Checking a reported cheat', eventId: signIn.id, fieldsRevealed: ['email', 'ip', 'provider', 'userAgent'].filter(f => Object.keys(event.fields).includes(f)) });
+
+    w.write(`stepUpGrants/${grant.grantId}`, { expiresAt: Date.now() - 1 }, true);
+    expect((await errorOf(w.reveal('olive', { grantId: grant.grantId, reason: 'Checking a reported cheat', playerId: 'pat' }))).details).toEqual({ reason: 'step-up-required' });
+  });
+});
+
+describe('direct database edits are audited with who made them', () => {
+  const w = world();
+  const by = uid => ({ authType: 'authenticated', authId: uid });
+
+  test('quest edits by an organiser; the server\'s own standings updates are not noise', async () => {
+    await w.changes.record('quests', 'q1', null, { title: 'Hold the park', startsAt: 1, endsAt: 2 }, by('olive'));
+    await w.changes.record('quests', 'q1', { title: 'Hold the park', endsAt: 2 }, { title: 'Hold the park', endsAt: 3 }, by('olive'));
+    await w.changes.record('quests', 'q1', { title: 'Hold the park', live: { a: 1 } }, { title: 'Hold the park', live: { a: 2 } }, { authType: 'service_account' });
+    const quests = w.events().filter(e => e.type.startsWith('quest_'));
+    expect(quests.map(e => e.type)).toEqual(['quest_created', 'quest_changed']);
+    expect(quests[1]).toMatchObject({ changedFields: ['endsAt'], actor: { uid: 'olive' } });
+  });
+
+  test('organiser rights granted in the console, nickname changes and settings are recorded; presence is not', async () => {
+    const before = w.events().length;
+    await w.changes.record('admins', 'mallory', null, {}, { authType: 'unknown', authId: 'someone@example.com' });
+    await w.changes.record('players', 'pat', { name: 'Pat' }, { name: 'Speedy' }, by('pat'));
+    await w.changes.record('players', 'pat', { name: 'Speedy', lastActiveAt: 1 }, { name: 'Speedy', lastActiveAt: 2 }, by('pat'));
+    await w.changes.record('settings', 'game', { minPerimeterKm: 3 }, { minPerimeterKm: 2 }, by('olive'));
+    const added = w.events().slice(before);
+    expect(added.map(e => e.type)).toEqual(['admin_granted', 'nickname_change', 'settings_change']);
+    expect(added[0]).toMatchObject({ targetUserId: 'mallory', severity: 'high', actor: { authId: null, provider: 'unknown' }, piiFields: ['email'] });
+    expect(JSON.stringify(added[0])).not.toContain('someone@example.com');
+    expect(added[2].values).toEqual({ minPerimeterKm: { from: 3, to: 2 } });
+  });
+});

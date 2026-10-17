@@ -6,7 +6,9 @@
  *   identity.onSignIn(user => …, signedOut => …)       signed-in (non-anonymous) player, or the sign-in screen
  *   identity.signIn.google() / .email(email, password) / .createAccount(email, password) / .resetPassword(email)
  *   identity.signOut()
- *   identity.profile.load(userId) / .save(userId, fields)   name and presence ({ activeSince, activeMode, lastActiveAt })
+ *   identity.checkIn()                                → { nicknameNeeded }  call after every sign-in: the server keeps
+ *                                                       the account's email and real name, encrypted, and never as the nickname
+ *   identity.profile.load(userId) / .save(userId, fields)   nickname and presence ({ activeSince, activeMode, lastActiveAt })
  *   identity.isAdmin(userId)
  *   identity.subscribePlayers(cb)  cb({ userId: player })     live
  *   identity.subscribeTeams(cb)    cb([team])                 live, sorted by name
@@ -14,10 +16,15 @@
  *   identity.teams.create(name, joinPolicy) / .join(teamId) / .leave() / .invite(userId) / .cancelInvite(inviteId)
  *                 .respond(inviteId, accept) / .remove(userId) / .makeCaptain(userId) / .setPolicy(joinPolicy) / .dissolve()
  *
+ *   identity.passkeys.list() / .add(label) / .remove(id)   organisers' passkeys (add and remove ask for a passkey
+ *                                                       when one exists)
+ *   identity.stepUp(purpose)                          → grantId   asks for the organiser's passkey; purpose 'pii' or 'passkey'
+ *
  * Each subscribe returns an unsubscribe function. Team changes go through the identity API
  * (server checks and audit log); profile fields go straight to the player's own record.
  */
 
+import { startRegistration, startAuthentication } from '@simplewebauthn/browser';
 import { captainOf, validateTeamName, displayName } from './teams.js';
 
 /**
@@ -58,8 +65,33 @@ function createIdentityClient({ firebase, db, auth, api }) {
     resetPassword: email => auth.sendPasswordResetEmail(email)
   };
 
+  // A passkey check now: the server sends a challenge, the device signs it, the server returns a short grant
+  async function stepUp(purpose) {
+    const { challengeId, options } = await api('stepUp.options', { purpose });
+    const response = await startAuthentication({ optionsJSON: options });
+    const { grantId } = await api('stepUp.verify', { challengeId, response, purpose });
+    return grantId;
+  }
+
   return {
     signIn,
+    checkIn: () => api('profile.checkIn'),
+    stepUp,
+    passkeys: {
+      list: async () => (await api('passkey.list')).passkeys,
+      async add(label) {
+        let grantId = null;
+        const existing = (await api('passkey.list')).passkeys;
+        if (existing.length) grantId = await stepUp('passkey');
+        const { challengeId, options } = await api('passkey.registerOptions', { grantId });
+        const response = await startRegistration({ optionsJSON: options });
+        return api('passkey.register', { challengeId, response, label });
+      },
+      async remove(id) {
+        const grantId = await stepUp('passkey');
+        return api('passkey.remove', { id, grantId });
+      }
+    },
     signOut: () => auth.signOut(),
     currentUser: () => auth.currentUser,
 

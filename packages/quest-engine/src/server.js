@@ -27,7 +27,7 @@ import { QuestRules } from './quest-rules.js';
  * @param {Object} deps
  *   db: Firestore (admin)
  *   identity: { getPlayer(userId), addTotals(tx, { players, teams }) }
- *   audit: { log(event) }
+ *   audit: { log(event, context) }
  *   settings: async () => ({ paymentsEnabled })
  *   sources: { name: async (quest) => [records] } from the game
  *   logger: { info, error } (optional)
@@ -54,7 +54,8 @@ function createQuestService({ db, identity, audit, settings = async () => ({}), 
     name: 'quests',
     version: 1,
     operations: {
-      'entry.enter': async ({ questId }, { uid: userId }) => {
+      'entry.enter': async ({ questId }, context) => {
+        const userId = context.uid;
         const quest = await loadQuest(questId);
         if (QuestRules.status(quest) === 'ended') throw new ApiError('failed-precondition', 'This quest has ended');
         if (!quest.entry.required) throw new ApiError('failed-precondition', 'This quest is open to everyone, so there is nothing to enter');
@@ -81,11 +82,12 @@ function createQuestService({ db, identity, audit, settings = async () => ({}), 
         await audit.log({
           type: 'quest_enter', userId, userName: player.name || null, teamId: player.teamId || null,
           questId: quest.id, title: quest.title || null, timestamp: enteredAt
-        });
+        }, context);
         return { entered: true, enteredAt };
       },
 
-      'entry.withdraw': async ({ questId }, { uid: userId }) => {
+      'entry.withdraw': async ({ questId }, context) => {
+        const userId = context.uid;
         const quest = await loadQuest(questId);
         if (QuestRules.status(quest) === 'ended') throw new ApiError('failed-precondition', 'This quest has ended');
         const ref = db.collection('entries').doc(`${quest.id}_${userId}`);
@@ -95,7 +97,7 @@ function createQuestService({ db, identity, audit, settings = async () => ({}), 
         await audit.log({
           type: 'quest_withdraw', userId, teamId: existing.data().teamId || null,
           questId: quest.id, title: quest.title || null
-        });
+        }, context);
         return { entered: false };
       }
     }

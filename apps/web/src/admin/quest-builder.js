@@ -12,7 +12,7 @@
 import L from 'leaflet';
 import { QUEST_METRICS, QUEST_GOALS, QUEST_UNITS, QUEST_SETTLE_GRACE_MS, QuestRules } from '@questconquer/quest-engine';
 import { RULES, flagHolder } from '@questconquer/territory';
-import { services, state, $, escapeHtml, colourFor, showFormMessage, logAdminEvent } from './context.js';
+import { services, state, $, escapeHtml, colourFor, showFormMessage } from './context.js';
 
 const { quests: questClient, territory: territoryClient } = services;
 
@@ -501,11 +501,9 @@ $('builderForm').addEventListener('submit', async (e) => {
       const started = QuestRules.status(editingQuest) !== 'upcoming';
       if (started && !confirm('This quest has already started. Changes apply to its standings straight away. Save anyway?')) return;
       await questClient.admin.update(editingId, { ...clean, updatedBy: state.adminUser.uid, updatedAt: Date.now() });
-      logAdminEvent('quest_update', { questId: editingId, title: clean.title, metric: clean.metric, started });
       showFormMessage(message, `Saved "${clean.title}".`, 'success');
     } else {
       const ref = { id: await questClient.admin.publish({ ...clean, createdBy: state.adminUser.uid, createdAt: Date.now() }) };
-      logAdminEvent('quest_publish', { questId: ref.id, title: clean.title, metric: clean.metric, participants: clean.participants, goal: clean.goal.kind, startsAt: clean.startsAt, endsAt: clean.endsAt });
       showFormMessage(message, `Published "${clean.title}". Players will see it on their Quests tab.`, 'success');
       editingId = ref.id;
       editingQuest = { id: ref.id, ...clean };

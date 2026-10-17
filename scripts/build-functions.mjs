@@ -12,7 +12,7 @@ await build({
   platform: 'node',
   target: 'node22',
   format: 'esm',
-  external: ['firebase-admin', 'firebase-admin/*', 'firebase-functions', 'firebase-functions/*'],
+  external: ['firebase-admin', 'firebase-admin/*', 'firebase-functions', 'firebase-functions/*', '@google-cloud/kms'],
   // Some bundled CommonJS code calls require(); give ESM output a require that works
   banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
   logLevel: 'info'

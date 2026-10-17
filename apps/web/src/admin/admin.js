@@ -7,7 +7,7 @@
 
 import { QUEST_METRICS, QuestRules } from '@questconquer/quest-engine';
 import { RULES } from '@questconquer/territory';
-import { services, state, $, escapeHtml, showFormMessage, logAdminEvent } from './context.js';
+import { services, state, $, escapeHtml, showFormMessage } from './context.js';
 import { builderDataChanged, builderShown, builderNew, builderLoad } from './quest-builder.js';
 import { startAudit } from './audit.js';
 
@@ -53,6 +53,7 @@ function startAdmin() {
         }
     });
 
+    renderPasskeys();
     showSection(location.hash.slice(1) || 'quests');
 }
 
@@ -126,11 +127,9 @@ $('adminQuestList').addEventListener('click', async (e) => {
     }
     try {
         if (target.dataset.end && confirm(`End "${quest.title}" now? Its standings become final.`)) {
-            await questClient.admin.end(quest.id);
-            logAdminEvent('quest_end', { questId: quest.id, title: quest.title });
+            await questClient.admin.end(quest.id);   // the server's audit records who changed it
         } else if (target.dataset.delete && confirm(`Delete "${quest.title}"? Its standings will disappear.`)) {
             await questClient.admin.remove(quest.id);
-            logAdminEvent('quest_delete', { questId: quest.id, title: quest.title });
         }
     } catch (error) {
         alert('Quest update failed: ' + error.message);
@@ -153,12 +152,62 @@ $('settingsForm').addEventListener('submit', async (e) => {
     if (!(km >= 0.5 && km <= 50)) return showFormMessage(message, 'Enter a distance between 0.5 and 50 km', 'error');
 
     try {
-        const settings = await territoryClient.loadSettings();
-        const from = (settings && settings.minPerimeterKm) || DEFAULT_MIN_PERIMETER_KM;
+        // The server's audit records the change, its old and new values, and who made it
         await territoryClient.saveSettings({ minPerimeterKm: km, updatedBy: state.adminUser.uid, updatedAt: Date.now() });
-        logAdminEvent('settings_change', { setting: 'minPerimeterKm', from, to: km });
         showFormMessage(message, `Saved: loops must now measure ${km} km around, for every player`, 'success');
     } catch (error) {
         showFormMessage(message, 'Save failed: ' + error.message, 'error');
+    }
+});
+
+// --- Your passkeys (needed to see personal data in the audit log) ---
+
+async function renderPasskeys() {
+    try {
+        const keys = await identity.passkeys.list();
+        $('passkeyList').innerHTML = keys.length ? keys.map(k => `
+            <div class="team-row">
+                <span><b>${escapeHtml(k.label)}</b><br><small>Added ${escapeHtml(new Date(k.createdAt).toLocaleString())}${k.lastUsedAt ? ` · last used ${escapeHtml(new Date(k.lastUsedAt).toLocaleString())}` : ''}</small></span>
+                <span><button class="small cancel" data-remove-passkey="${escapeHtml(k.id)}">Remove</button></span>
+            </div>`).join('')
+            : '<div class="empty">No passkey yet. Add one to be able to see personal data in the audit log.</div>';
+    } catch (error) {
+        $('passkeyList').innerHTML = `<div class="message error">${escapeHtml(error.message)}</div>`;
+    }
+}
+
+function passkeyError(error) {
+    if (error.name === 'NotAllowedError') return 'The passkey request was cancelled or timed out.';
+    if (error.details && error.details.reason === 'recent-sign-in-required') return 'For your first passkey, sign out and back in, then add it within 10 minutes.';
+    return error.message;
+}
+
+$('passkeyForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const message = $('passkeyMessage');
+    const button = e.target.querySelector('button');
+    button.disabled = true;
+    showFormMessage(message, 'Follow your device\'s prompt…', '');
+    try {
+        await identity.passkeys.add($('passkeyLabel').value.trim() || 'Passkey');
+        $('passkeyLabel').value = '';
+        showFormMessage(message, 'Passkey added.', 'success');
+        renderPasskeys();
+    } catch (error) {
+        showFormMessage(message, passkeyError(error), 'error');
+    } finally {
+        button.disabled = false;
+    }
+});
+
+$('passkeyList').addEventListener('click', async (e) => {
+    const button = e.target.closest('[data-remove-passkey]');
+    if (!button || !confirm('Remove this passkey? You\'ll confirm with a passkey first.')) return;
+    try {
+        await identity.passkeys.remove(button.dataset.removePasskey);
+        showFormMessage($('passkeyMessage'), 'Passkey removed.', 'success');
+        renderPasskeys();
+    } catch (error) {
+        showFormMessage($('passkeyMessage'), passkeyError(error), 'error');
     }
 });

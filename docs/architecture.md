@@ -10,7 +10,7 @@ apps/web                  the player app and the admin page (Vite)
 packages/identity         sign-in, player profiles, teams, captains, invitations, admin roles
 packages/quest-engine     generic quests: metrics, goals, points, entries, outcomes, units
 packages/territory        the land-claiming game: rules, claims, sessions, GPX + its quest plugin
-packages/platform         shared plumbing: the API kit and the audit log
+packages/platform         shared plumbing: the API kit, the audit log and the PII vault
    ▲
    │  server services, wired together
 functions/src             Cloud Functions (the composition root)
@@ -44,8 +44,10 @@ operation, its input and output.
 
   | API | Function | Operations |
   |---|---|---|
-  | identity v1 | `identity_v1` | `team.create`, `team.join`, `team.leave`, `team.invite`, `team.cancelInvite`, `team.respond`, `team.remove`, `team.makeCaptain`, `team.setPolicy`, `team.dissolve` |
+  | identity v1 | `identity_v1` | `profile.checkIn`, `team.*` (create, join, leave, invite, cancelInvite, respond, remove, makeCaptain, setPolicy, dissolve), `passkey.*` (list, registerOptions, register, remove), `stepUp.options`, `stepUp.verify` |
   | quests v1 | `quests_v1` | `entry.enter`, `entry.withdraw` |
+  | audit v1 | `audit_v1` | `log.page` (organisers), `client.report` (any player) |
+  | pii v1 | `pii_v1` | `reveal` (organisers, with a passkey grant and a reason) |
 
 - Clients call it through `createApiClient(...)('identity', 1)`.
 - **Breaking changes** get a new version (`identity_v2`), deployed alongside the old one until no
@@ -72,10 +74,10 @@ everything the server computes.
 
 | Engine | Collections |
 |---|---|
-| identity | `players` (profile, team, running totals), `teams`, `invites`, `admins` |
+| identity | `players` (public: nickname, presence, team, running totals), `identityPrivate` (encrypted: email, real name, sign-in details), `teams`, `invites`, `admins`, `passkeys`, `webauthnChallenges`, `stepUpGrants` |
 | quest-engine | `quests`, `entries`, `questEvents`, `points`, `questOutcomes` |
 | territory | `territories`, `ledger`, `activities`, `conflicts`, `sessions` (+ `chunks`), `settings` |
-| platform | `events` (audit log) |
+| platform | `events` (audit log, hash-chained), `auditChain` (chain head), the `<project>-audit-log` bucket (locked copy) |
 
 When an engine needs another's data, it asks that engine's service. For example:
 - The quest engine gets a player's team from `identity.getPlayer`.
@@ -118,6 +120,63 @@ only installs `firebase-admin` and `firebase-functions`.
 - Without quests, the territory game runs on its own: `createTerritoryService({ quests: null })`
   and `NO_QUEST_HOOKS`.
 
+## Personal data and the audit log
+
+**What counts as personal data:** email, real name, IP address, device (user agent), GPS routes in
+the audit log, and GPX file names. Public nicknames, territories, scores and "who is out now" stay
+visible, because the game needs them.
+
+**At rest it is only ciphertext.**
+- The PII vault (`packages/platform/src/vault.js`) seals each value with a fresh AES-256-GCM key.
+  That key is wrapped with the RSA-OAEP public key of a Cloud KMS key (`questconquer/pii`).
+- Every envelope is bound to its record, so copying ciphertext onto another record doesn't work.
+- Every function can encrypt. Only the `pii-reveal` service account can decrypt, and only the
+  `pii_v1` function runs as it. Project Owner and Editor roles can't use the key either.
+- Where personal data lives:
+  - **The account's email and real name:** sealed into `identityPrivate/{uid}` on each sign-in
+    (`profile.checkIn`). A real name is never used as a nickname.
+  - **Audit events:** sealed into one `pii` envelope per event, with `piiFields` listing what's
+    inside.
+
+**Revealing it takes a passkey challenge on top of the organiser's login.**
+1. The organiser gives a reason.
+2. `identity.stepUp('pii')` gets a one-time challenge (`stepUp.options`).
+3. The organiser's device signs it with their passkey (WebAuthn, user verification required).
+4. `stepUp.verify` checks the signature and issues a 5-minute grant.
+5. `pii_v1.reveal` checks they're an organiser, the grant and the reason, decrypts with KMS, and
+   logs a `pii_reveal` event with the reason and the fields shown.
+
+Passkey rules:
+- The first passkey needs a sign-in in the last 10 minutes.
+- Adding or removing one needs the existing passkey, so a stolen login can't add its own.
+- Passkeys are recorded as high-severity events.
+
+**The audit log is the server's, and tamper-evident.**
+- **Only the server writes events.** Players' devices report through `audit_v1.client.report`, and
+  the server stamps each report with the account, time, IP address and device.
+- **Database edits are recorded with who made them** (`functions/src/change-audit.js`, using
+  Firestore triggers with auth context):
+  - quest and settings edits;
+  - nickname changes;
+  - organiser rights granted or removed in the console (the editor's email is sealed).
+- **The browser can't read or write `events` directly.** Organisers read pages through
+  `audit_v1.log.page`, and each read is logged.
+- **`sealAuditLog` (every 5 minutes) chains new events.** Each gets a sequence number and
+  `hash = SHA-256(prevHash, seq, canonical content)`, which covers the encrypted envelope too. The
+  admin page re-checks the chain for everything it loads (`verifyChain`) and flags gaps or
+  changes.
+- **Each sealed batch is copied as NDJSON** to `gs://<project>-audit-log`. Its retention policy
+  (365 days) stops anyone deleting or changing a copy before it expires. Locking the policy makes
+  that permanent and can't be undone:
+  `node scripts/setup-security.mjs <project> --lock`.
+
+**Setting up a project:** `node scripts/setup-security.mjs <project-id>`. It enables the APIs and
+creates the KMS key, the `pii-reveal` account and its permissions, and the audit bucket.
+
+**What this doesn't stop:** a Google Cloud project Owner can grant themselves the key, or deploy
+code that runs as `pii-reveal`. Google's own Cloud Audit Logs record both, outside this app.
+Protect Owner accounts with strong two-step verification and keep their number small.
+
 ## Reusing an engine in another project
 
 1. **Copy the package.** For example `packages/identity` and `packages/platform`. Later they can be
@@ -143,3 +202,5 @@ Tests:
 - `tests/rules.test.js`: the game and quest rules.
 - `tests/server.test.js`: the three services assembled as in production, against
   `tests/support/fake-firestore.js`.
+- `tests/security.test.js`: the vault, the sealed and chained audit log, encrypted identity data,
+  passkey step-up and reveals.

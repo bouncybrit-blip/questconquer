@@ -37,18 +37,23 @@ export function createFakeFirestore() {
   }
 
   class ColRef {
-    constructor(path, filters = [], order = null, lim = null) { Object.assign(this, { path, filters, order, lim }); }
+    constructor(path, filters = [], order = null, lim = null, dir = 'asc') { Object.assign(this, { path, filters, order, lim, dir }); }
     doc(id) { return new DocRef(`${this.path}/${id || 'auto' + (++autoId)}`); }
     async add(data) { const ref = this.doc(); await ref.set(data); return ref; }
-    where(f, op, v) { return new ColRef(this.path, [...this.filters, [f, op, v]], this.order, this.lim); }
-    orderBy(f) { return new ColRef(this.path, this.filters, f, this.lim); }
-    limit(n) { return new ColRef(this.path, this.filters, this.order, n); }
+    where(f, op, v) { return new ColRef(this.path, [...this.filters, [f, op, v]], this.order, this.lim, this.dir); }
+    orderBy(f, dir = 'asc') { return new ColRef(this.path, this.filters, f, this.lim, dir); }
+    limit(n) { return new ColRef(this.path, this.filters, this.order, n, this.dir); }
     async get() {
       let docs = [...store.keys()].filter(k => parentOf(k) === this.path).map(snap).filter(d => this.filters.every(([f, op, v]) => {
         const x = d.data()[f];
-        return op === '==' ? x === v : op === '<' ? x < v : op === '>=' ? x >= v : op === 'in' ? v.includes(x) : false;
+        if (x === undefined) return false;   // like Firestore: a missing field never matches
+        return op === '==' ? x === v : op === '<' ? x < v : op === '>' ? x > v : op === '>=' ? x >= v : op === 'in' ? v.includes(x) : false;
       }));
-      if (this.order) docs.sort((a, b) => a.data()[this.order] - b.data()[this.order]);
+      if (this.order) {
+        // Like Firestore, ordering by a field leaves out documents without it
+        docs = docs.filter(d => d.data()[this.order] !== undefined);
+        docs.sort((a, b) => (a.data()[this.order] - b.data()[this.order]) * (this.dir === 'desc' ? -1 : 1));
+      }
       if (this.lim) docs = docs.slice(0, this.lim);
       return { docs, empty: docs.length === 0, size: docs.length, forEach: f => docs.forEach(f) };
     }
