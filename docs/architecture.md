@@ -275,6 +275,25 @@ creates the KMS key, the `pii-reveal` account and its permissions, and the audit
 code that runs as `pii-reveal`. Google's own Cloud Audit Logs record both, outside this app.
 Protect Owner accounts with strong two-step verification and keep their number small.
 
+## Deleting an account
+
+Players delete their own account from Help → Delete your account (`identity_v1` `profile.delete`).
+Apple requires this in the iPhone app.
+- **Checks:** it needs "DELETE" typed and a sign-in in the last 10 minutes. Captains hand over
+  first, and organisers have their rights removed first.
+- **How the engines take part:** each engine removes its part through `identity.onAccountDelete`
+  hooks, wired in `functions/src/server.js`:
+  - **Territory:** sessions and routes go. Land goes back on the map, and the team's land score
+    drops by it, with a ledger entry. Nicknames are cleared from activity and ledger history.
+  - **Quest engine:** active entries are withdrawn and lasting results deleted. Points and outcomes
+    stay, by ID only.
+  - **Strava:** access is revoked and the tokens deleted.
+- **Identity itself:** invitations are cancelled. Passkeys, the organiser session, the encrypted
+  private profile and the public player record are deleted. The deletion is audited, and the
+  Firebase sign-in account goes last.
+- **Audit events:** existing events stay, with their personal data encrypted. They're part of the
+  tamper-evident chain.
+
 ## Reusing an engine in another project
 
 1. **Copy the package.** For example `packages/identity` and `packages/platform`. Later they can be

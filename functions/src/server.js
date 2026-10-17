@@ -17,15 +17,16 @@ import { createChangeAuditor } from './change-audit.js';
  *   bucket: the audit bucket for the locked copy, or null
  *   webauthn: { origins } the site addresses passkeys may be used from
  *   strava: { config: () => ({ clientId, clientSecret, origins }), fetch } for Strava import (optional)
+ *   authAdmin: Firebase Auth (admin) { deleteUser(uid) }, for account deletion
  * @returns {Object} { identity, quests, territory, audit, alerts, changes, strava }
  */
-export function createGameServer({ db, FieldValue, logger = console, vault, bucket = null, webauthn = {}, strava = null }) {
+export function createGameServer({ db, FieldValue, logger = console, vault, bucket = null, webauthn = {}, strava = null, authAdmin = null }) {
   // The game's quest metrics (land, flags) are a plugin to the generic quest engine
   installTerritoryQuests();
 
   const audit = createAuditService({ db, FieldValue, vault, bucket, logger });
   const alerts = createAlertService({ db, requireOrganiser: context => identity.requireOrganiser(context) });
-  const identity = createIdentityService({ db, FieldValue, audit, vault, webauthn, alerts });
+  const identity = createIdentityService({ db, FieldValue, audit, vault, webauthn, alerts, authAdmin });
   audit.useIdentity(identity);
   audit.useAlerts(alerts);
   alerts.useAudit(audit);
@@ -42,6 +43,11 @@ export function createGameServer({ db, FieldValue, logger = console, vault, buck
   const changes = createChangeAuditor({ audit, alerts });
 
   const stravaService = strava ? createStravaService({ db, audit, config: strava.config, fetch: strava.fetch }) : null;
+
+  // Deleting an account: each engine removes its part of the player's data
+  identity.onAccountDelete(uid => territory.forgetPlayer(uid));
+  identity.onAccountDelete(uid => quests.forgetPlayer(uid));
+  if (stravaService) identity.onAccountDelete(uid => stravaService.forgetPlayer(uid));
 
   return { identity, quests, territory, audit, alerts, changes, strava: stravaService };
 }

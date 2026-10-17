@@ -1,0 +1,86 @@
+# Cloud builds for the iPhone app (codemagic.io): Macs with Xcode, since development happens on Linux.
+# See docs/ios-app.md for the one-time setup.
+#
+#   ios-check        compiles the app for the iPhone simulator. No Apple account needed: run it to
+#                    check that the iOS project builds.
+#   ios-testflight   signed build, uploaded to TestFlight for testers. Needs the Apple Developer
+#                    Program, the app created in App Store Connect, and an App Store Connect API key
+#                    added to Codemagic (Team settings → Integrations) under the name used below.
+#
+# Both build the app's web part for QA (npm run build:app); set APP_ENV=dev to point a build at dev.
+
+definitions:
+  steps:
+    - &install
+      name: Install packages
+      script: npm ci
+    - &web
+      name: Build the app's web part
+      script: npm run build:app -w apps/web
+    - &sync
+      name: Copy it into the iOS project
+      script: cd apps/web && npx cap sync ios
+
+workflows:
+  ios-check:
+    name: iOS build check (simulator, unsigned)
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    environment:
+      node: 22
+      xcode: latest
+      vars:
+        APP_ENV: qa
+    scripts:
+      - *install
+      - *web
+      - *sync
+      - name: Build for the simulator
+        script: |
+          xcodebuild \
+            -project apps/web/ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO \
+            build | xcpretty
+    artifacts:
+      - /tmp/xcodebuild_logs/*.log
+
+  ios-testflight:
+    name: iOS → TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    integrations:
+      app_store_connect: QuestConquer App Store Connect   # the API key's name in Codemagic
+    environment:
+      node: 22
+      xcode: latest
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: net.thekellysite.questconquer
+      vars:
+        APP_ENV: qa
+        APP_STORE_APPLE_ID: "0000000000"   # TODO: the app's Apple ID (App Store Connect → App Information)
+    scripts:
+      - *install
+      - *web
+      - *sync
+      - name: Use the signing profiles
+        script: xcode-project use-profiles --project apps/web/ios/App/App.xcodeproj
+      - name: Next build number
+        script: |
+          LATEST=$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APPLE_ID" 2>/dev/null || echo 0)
+          NEXT=$((LATEST + 1))
+          sed -i '' "s/CURRENT_PROJECT_VERSION = [0-9]*;/CURRENT_PROJECT_VERSION = $NEXT;/" apps/web/ios/App/App.xcodeproj/project.pbxproj
+          echo "Build number $NEXT"
+      - name: Build the signed app
+        script: xcode-project build-ipa --project apps/web/ios/App/App.xcodeproj --scheme App
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true

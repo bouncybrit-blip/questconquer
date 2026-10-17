@@ -268,7 +268,21 @@ function createStravaService({ db, audit, config, fetch: http = globalThis.fetch
     }
   });
 
-  return { api };
+  // A deleted account: revoke access at Strava and forget the tokens
+  async function forgetPlayer(userId) {
+    const doc = await links().doc(userId).get();
+    if (!doc.exists) return false;
+    try {
+      const { accessToken: token } = open(doc.data().tokens);
+      await http(`${STRAVA}/oauth/deauthorize`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+    } catch (error) {
+      // Already revoked, or the secret changed: forgetting the tokens is what matters
+    }
+    await doc.ref.delete();
+    return true;
+  }
+
+  return { api, forgetPlayer };
 }
 
 export { createStravaService };

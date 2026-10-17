@@ -27,6 +27,7 @@ import * as logger from 'firebase-functions/logger';
 import { initializeApp } from 'firebase-admin/app';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
+import { getAuth } from 'firebase-admin/auth';
 import { KeyManagementServiceClient } from '@google-cloud/kms';
 import { defineSecret, defineString } from 'firebase-functions/params';
 
@@ -58,6 +59,7 @@ const { identity, quests, territory, audit, alerts, changes, strava } = createGa
   vault,
   bucket: PROJECT ? getStorage().bucket(`${PROJECT}-audit-log`) : null,
   webauthn: { rpName: 'QuestConquer', origins: SITE_ORIGINS },
+  authAdmin: getAuth(),
   strava: STRAVA_ENABLED ? {
     config: () => ({ clientId: STRAVA_CLIENT_ID.value(), clientSecret: STRAVA_CLIENT_SECRET.value(), origins: SITE_ORIGINS })
   } : null

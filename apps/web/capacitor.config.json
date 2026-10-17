@@ -1,0 +1,15 @@
+{
+  "appId": "net.thekellysite.questconquer",
+  "appName": "QuestConquer",
+  "webDir": "dist-app",
+  "ios": {
+    "contentInset": "never",
+    "limitsNavigationsToAppBoundDomains": false
+  },
+  "plugins": {
+    "FirebaseAuthentication": {
+      "skipNativeAuth": true,
+      "providers": ["google.com", "apple.com"]
+    }
+  }
+}

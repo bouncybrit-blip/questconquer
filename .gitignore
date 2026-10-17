@@ -20,3 +20,6 @@ ui-debug.log
 node_modules/
 apps/web/dist/
 functions/lib/
+
+# The iPhone app's web build (npm run build:app), copied into ios/ by cap sync
+apps/web/dist-app/

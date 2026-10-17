@@ -4,11 +4,13 @@
  *   const identity = createIdentityClient({ firebase, db, auth, api });
  *
  *   identity.onSignIn(user => …, signedOut => …)       signed-in (non-anonymous) player, or the sign-in screen
- *   identity.signIn.google() / .email(email, password) / .createAccount(email, password) / .resetPassword(email)
+ *   identity.signIn.google() / .apple() / .email(email, password) / .createAccount(email, password) / .resetPassword(email)
+ *   identity.signIn.appleAvailable                    Sign in with Apple: in the iPhone app (nativeSignIn) only
  *   identity.signOut()
  *   identity.checkIn()                                → { nicknameNeeded }  call after every sign-in: the server keeps
  *                                                       the account's email and real name, encrypted, and never as the nickname
  *   identity.setNickname(name)                        → { name }   checked by the server against the name rules
+ *   identity.deleteAccount()                          → { deleted }   deletes the player's account and signs out
  *   identity.profile.load(userId) / .save(userId, fields)   presence ({ activeSince, activeMode, lastActiveAt })
  *   identity.isAdmin(userId)
  *   identity.subscribePlayers(cb)  cb({ userId: player })     live
@@ -36,8 +38,10 @@ import { validateNickname } from './names.js';
  *   firebase: the Firebase compat namespace (for auth providers)
  *   db, auth: Firestore and Auth (compat)
  *   api: (op, payload) => Promise, for identity v1 (from createApiClient(...)('identity', 1))
+ *   nativeSignIn: in an app, { google, apple: async () => Firebase credential } from the phone's own
+ *                 sign-in screens (Google refuses sign-in inside an app's web view); null in a browser
  */
-function createIdentityClient({ firebase, db, auth, api }) {
+function createIdentityClient({ firebase, db, auth, api, nativeSignIn = null }) {
   const live = (query, onDocs, label) => query.onSnapshot((snapshot) => {
     const docs = [];
     snapshot.forEach(doc => docs.push({ id: doc.id, ...doc.data() }));
@@ -47,8 +51,26 @@ function createIdentityClient({ firebase, db, auth, api }) {
   // Anonymous players (from before logins) are linked instead of replaced, keeping their user ID
   const anonymousUser = () => (auth.currentUser && auth.currentUser.isAnonymous ? auth.currentUser : null);
 
+  // Sign in with a credential from the phone; an anonymous player is linked, as with the popup
+  async function withCredential(credential) {
+    const anonymous = anonymousUser();
+    if (!anonymous) return auth.signInWithCredential(credential);
+    try {
+      return await anonymous.linkWithCredential(credential);
+    } catch (error) {
+      if (error.code !== 'auth/credential-already-in-use' || !error.credential) throw error;
+      return auth.signInWithCredential(error.credential);
+    }
+  }
+
   const signIn = {
+    appleAvailable: Boolean(nativeSignIn),
+    async apple() {
+      if (!nativeSignIn) throw new Error('Sign in with Apple is available in the iPhone app');
+      return withCredential(await nativeSignIn.apple());
+    },
     async google() {
+      if (nativeSignIn) return withCredential(await nativeSignIn.google());
       const provider = new firebase.auth.GoogleAuthProvider();
       const anonymous = anonymousUser();
       if (!anonymous) return auth.signInWithPopup(provider);
@@ -84,6 +106,11 @@ function createIdentityClient({ firebase, db, auth, api }) {
     signIn,
     checkIn: () => api('profile.checkIn'),
     setNickname: name => api('profile.setNickname', { name }),
+    async deleteAccount() {
+      const result = await api('profile.delete', { confirm: 'DELETE' });
+      await auth.signOut().catch(() => {});   // the account is already gone on the server
+      return result;
+    },
     validateNickname,
     stepUp,
     organiser: {
