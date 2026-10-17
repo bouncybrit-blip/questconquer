@@ -223,6 +223,10 @@ Passkey rules:
 **The audit log is the server's, and tamper-evident.**
 - **Only the server writes events.** Players' devices report through `audit_v1.client.report`, and
   the server stamps each report with the account, time, IP address and device.
+  - Devices may only report a short list of event types (`CLIENT_TYPES`).
+  - Who did it (`actor`) and where it came from (`source`) are set by the server code calling
+    `audit.log`, never taken from the event's data.
+  - Only the server's own events raise alerts.
 - **Database edits are recorded with who made them** (`functions/src/change-audit.js`, using
   Firestore triggers with auth context):
   - quest and settings edits;

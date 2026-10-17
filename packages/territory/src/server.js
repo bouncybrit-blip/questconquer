@@ -28,7 +28,7 @@ const STUCK_PROCESSING_MS = 15 * 60 * 1000; // Processing for 15 minutes means t
 /**
  * @param {Object} deps
  *   db: Firestore (admin), FieldValue
- *   identity: { getPlayers(), addTotals(tx, totals) }
+ *   identity: { getPlayer(userId), getPlayers(), addTotals(tx, totals) }
  *   quests: { allQuests(), recordEvents(tx, events) } or null to run without quests
  *   audit: { log(event) }
  *   logger: { info, warn, error } (optional)
@@ -132,9 +132,11 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
       logger.error('Failed to process session', { sessionId, error: error.message, stack: error.stack });
       const result = { result: 'error', reason: `Server error: ${error.message}`, errorCode: error.code || null };
       await sessionRef.update({ status: 'error', result, processedAt: Date.now() });
+      // The name and team the server holds, not what the device wrote on the session
+      const player = await identity.getPlayer(session.userId).catch(() => ({}));
       await audit.log({
-        type: 'activity_finish', sessionId, userId: session.userId, userName: session.userName || null,
-        teamId: session.teamId || null, mode: session.mode, ...result
+        type: 'activity_finish', sessionId, userId: session.userId, userName: player.name || null,
+        teamId: player.teamId || null, mode: session.mode, ...result
       });
     }
   }

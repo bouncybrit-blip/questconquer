@@ -997,7 +997,7 @@ test('Server: a valid GPS loop produces the territory, ledger, team score, activ
     assert(writes.ledger.length === 1 && writes.ledger[0].territoryId === 'new1', 'ledger');
     assert(writes.teamScores.length === 1 && writes.teamScores[0].teamId === 'red', 'team score');
     assert(writes.activity.counted && writes.activity.outcome === 'claimed' && writes.activity.sessionId === 's1', 'activity');
-    assert(writes.event.type === 'activity_finish' && writes.event.source === 'server' && writes.event.route, 'event');
+    assert(writes.event.type === 'activity_finish' && writes.event.route, 'event');
 });
 
 test('Server: a breakthrough clips the opponent and logs the conflict', () => {

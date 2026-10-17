@@ -18,6 +18,12 @@ const NO_QUEST_HOOKS = {
 };
 
 const MIN_LEFTOVER_KM2 = 0.001;   // A claim with less than this left after cutting out teammates' land is rejected
+// GPS diagnostics a device may send with an activity (app.js gpsDiagnostics), and their types
+const DIAGNOSTIC_FIELDS = {
+  gpsFixes: 'number', gpsDiscardedInaccurate: 'number', gpsDiscardedStill: 'number', gpsWorstAccuracyM: 'number',
+  gpsErrors: 'number', gpsLastError: 'text', backgroundCount: 'number', backgroundS: 'number',
+  gpsLowAccuracyUsed: 'number', gpsWatchRestarts: 'number', wakeLock: 'text'
+};
 
 class ClaimEngine {
   /**
@@ -103,12 +109,13 @@ class ClaimEngine {
     outcome.markersReached = writes.questEvents.filter(e => e.kind === 'marker').length;
 
     writes.event = {
+      // The device's GPS diagnostics first, so nothing the server sets below can be overwritten
+      ...this.cleanDiagnostics(activity.diagnostics),
       type: 'activity_finish',
       userId: playerId,
       userName: activity.userName,
       teamId: teamOf(playerId),
       timestamp: now,
-      source: 'server',
       sessionId: activity.sessionId || null,
       autoFinished: Boolean(activity.autoFinished),
       mode,
@@ -121,7 +128,6 @@ class ClaimEngine {
       largestGapS: stats.largestGapS,
       gapsOver60s: stats.gapsOver60s,
       endToStartM: stats.endToStartM,
-      ...(activity.diagnostics || {}),
       gpxName: activity.gpx ? activity.gpx.name : null,
       fileName: activity.gpx ? activity.gpx.fileName : null,
       device: activity.device || null,
@@ -228,6 +234,22 @@ class ClaimEngine {
       takenFrom: result.changes.map(c => ({ userId: c.userId, territoryId: c.id, action: c.action, areaLost: c.areaLost })),
       flagsCaptured: captures.length
     };
+  }
+
+  /**
+   * The GPS diagnostics a device sends with a finished activity (shown on the audit page). They
+   * come from the player's device, so only these keys are kept, as numbers, true/false or short text.
+   */
+  static cleanDiagnostics(diagnostics) {
+    const out = {};
+    if (!diagnostics || typeof diagnostics !== 'object') return out;
+    for (const [key, type] of Object.entries(DIAGNOSTIC_FIELDS)) {
+      const value = diagnostics[key];
+      if (type === 'number' && typeof value === 'number' && Number.isFinite(value)) out[key] = value;
+      else if (type === 'boolean' && typeof value === 'boolean') out[key] = value;
+      else if (type === 'text' && typeof value === 'string') out[key] = value.slice(0, 200);
+    }
+    return out;
   }
 
   // Simplified route for the audit map: [lng, lat] at ~10cm precision

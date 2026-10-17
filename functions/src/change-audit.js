@@ -53,26 +53,28 @@ export function createChangeAuditor({ audit, alerts = null }) {
     // Console and tool edits identify the person by email: that's personal data, so it's sealed
     const email = by.authType !== 'authenticated' && by.authId && String(by.authId).includes('@') ? by.authId : null;
     const actor = { uid: by.authType === 'authenticated' ? by.authId || null : null, provider: by.authType || 'unknown', authId: email ? null : by.authId || null };
-    const base = { actor, userId: actor.uid, email, collection, docId: id, action, changedFields: keys, severity: collection === 'admins' ? 'high' : 'normal' };
+    const base = { userId: actor.uid, email, collection, docId: id, action, changedFields: keys, severity: collection === 'admins' ? 'high' : 'normal' };
+
+    const log = event => audit.log(event, null, { actor });
 
     if (collection === 'quests') {
       const q = after || before;
       if (after && (keys.includes('title') || keys.includes('description'))) await checkQuestWording(id, after);
-      return audit.log({ ...base, type: `quest_${action}`, questId: id, title: q.title || null,
+      return log({ ...base, type: `quest_${action}`, questId: id, title: q.title || null,
         window: q.startsAt ? { startsAt: q.startsAt, endsAt: q.endsAt } : null });
     }
     if (collection === 'settings') {
       const values = {};
       for (const k of keys) values[k] = { from: (before || {})[k] ?? null, to: (after || {})[k] ?? null };
-      return audit.log({ ...base, type: 'settings_change', settings: id, values });
+      return log({ ...base, type: 'settings_change', settings: id, values });
     }
     if (collection === 'admins') {
-      return audit.log({ ...base, type: after ? 'admin_granted' : 'admin_removed', targetUserId: id });
+      return log({ ...base, type: after ? 'admin_granted' : 'admin_removed', targetUserId: id });
     }
     if (collection === 'players') {
       // Nickname changes through the identity API are audited there, with the caller's details
       if (!keys.includes('name') || by.authType === 'service_account') return null;
-      return audit.log({ ...base, type: 'nickname_change', userId: id, userName: (after || {}).name || null,
+      return log({ ...base, type: 'nickname_change', userId: id, userName: (after || {}).name || null,
         from: (before || {}).name || null, to: (after || {}).name || null });
     }
     return null;
