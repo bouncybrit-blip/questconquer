@@ -8,8 +8,8 @@ service cloud.firestore {
     // Players edit their own presence; nicknames (checked against the name rules), team membership and
     // quest totals are kept by the server.
     // Personal data (email, real name, sign-in details) is never here: it's encrypted in identityPrivate,
-    // which, like passkeys, webauthnChallenges, stepUpGrants and auditChain, only the server can reach
-    // (no rule = no access).
+    // which, like passkeys, webauthnChallenges, stepUpGrants, auditChain, stravaLinks (encrypted Strava
+    // tokens) and stravaStates, only the server can reach (no rule = no access).
     function serverTotals() { return ['name', 'nameChangedAt', 'teamId', 'teamJoinedAt', 'questPoints', 'questsWon', 'questsCompleted', 'questsFailed', 'lastSeenAt']; }
     match /players/{uid} {
       allow read: if signedIn();

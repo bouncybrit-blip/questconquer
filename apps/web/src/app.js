@@ -14,7 +14,7 @@ import { RULES, TerritoryLib, ConflictResolver, MIN_LEFTOVER_KM2, GPX, flagHolde
 import { captainOf, validateTeamName, displayName } from '@questconquer/identity';
 import { createServices } from './services.js';
 
-const { identity, quests: questClient, territory: territoryClient, audit } = createServices({ offline: true });
+const { identity, quests: questClient, territory: territoryClient, audit, strava } = createServices({ offline: true });
 
 // Initialize map
 const map = L.map('map').setView([41.0926, -73.9182], 13); // Default to Nyack, NY
@@ -303,6 +303,7 @@ function enterGame(user) {
         if (nicknameNeeded) askForNickname();
     }).catch(error => console.error('Failed to check in:', error));
     if (!dataLoaded) audit.flush(userId);
+    loadStravaStatus().then(finishStravaConnect);
     if (!dataLoaded) {
         dataLoaded = true;
         loadData();
@@ -984,7 +985,7 @@ resumeCard.addEventListener('click', async (e) => {
 
 const gpxLayer = L.layerGroup().addTo(map);
 const gpxResult = $('gpxResult');
-let gpxUpload = null;   // { name, fileName, trackId, points, times, check }
+let gpxUpload = null;   // { name, fileName, trackId, points, times, check, stravaId? }
 
 $('gpxInput').addEventListener('change', async (e) => {
     const file = e.target.files[0];
@@ -1090,7 +1091,7 @@ function renderGpxResult() {
     const canClaim = check.rulesIssues.length === 0 && check.blockers.length === 0;
 
     gpxResult.innerHTML = `
-        <h4>📄 ${escapeHtml(upload.name || upload.fileName)}</h4>
+        <h4>${upload.stravaId ? '<span class="strava-mark">Strava</span>' : '📄'} ${escapeHtml(upload.name || upload.fileName)}</h4>
         <dl class="detail-fields">
             <dt>Recorded</dt><dd>${upload.times ? escapeHtml(new Date(upload.times[0]).toLocaleString()) : 'unknown (no timestamps)'}</dd>
             <dt>Distance</dt><dd>${st.distanceKm.toFixed(2)} km</dd>
@@ -1154,6 +1155,15 @@ function claimGpx(button) {
     button.textContent = 'Submitting…';
     const userName = players[userId].name;
 
+    // From Strava: the server fetches the route from Strava itself and makes the claim
+    if (upload.stravaId) {
+        strava.claim(upload.stravaId)
+            .then(({ sessionId }) => { watchSessionResult(sessionId); stravaActivities = null; renderStrava(); })
+            .catch(error => { showMessage('Strava import failed: ' + error.message, 'error'); button.disabled = false; button.textContent = 'Claim territory'; });
+        clearGpx();
+        return;
+    }
+
     // The whole route at once; the server makes the claim
     const submitted = territoryClient.submitRoute({
         userId, userName, teamId: teamOf(userId), mode: 'gpx', startedAt: upload.times[0],
@@ -1164,6 +1174,108 @@ function claimGpx(button) {
     watchSessionResult(submitted.id);
     clearGpx();
 }
+
+// --- Strava: connect, list recent activities, check and claim (same rules as GPX uploads) ---
+
+const stravaPanel = $('stravaPanel');
+let stravaStatus = null;        // { connected, connectedAt } once known
+let stravaActivities = null;    // recent activities, loaded on request
+let stravaBusy = false;
+
+function renderStrava() {
+    if (!stravaStatus) {
+        stravaPanel.innerHTML = '';
+        return;
+    }
+    if (!stravaStatus.connected) {
+        stravaPanel.innerHTML = `
+            <button class="strava-connect" data-strava="connect" ${active ? 'disabled' : ''}>Connect with Strava</button>
+            <div class="quest-meta">Claim territory from runs you record in Strava. Read-only: we never post to Strava.</div>`;
+        return;
+    }
+    const list = stravaActivities === null ? ''
+        : stravaActivities.length === 0 ? '<div class="empty">No recent Strava activities</div>'
+        : `<div class="strava-list">${stravaActivities.map(a => `
+            <div class="strava-item ${a.claimable ? '' : 'unavailable'}">
+                <span><b>${escapeHtml(a.name)}</b><br><small>${escapeHtml(a.sportType || '')} · ${escapeHtml(new Date(a.startDate).toLocaleString())} · ${a.distanceKm.toFixed(2)} km</small>
+                ${a.claimable ? '' : `<br><small class="strava-reason">${escapeHtml(a.reason)}</small>`}</span>
+                ${a.claimable ? `<button class="small finish" data-strava="check" data-id="${escapeHtml(a.id)}">Check</button>` : ''}
+            </div>`).join('')}</div>`;
+    stravaPanel.innerHTML = `
+        <div class="strava-head">
+            <span class="strava-mark">Strava</span> connected
+            <a href="#" data-strava="disconnect">Disconnect</a>
+        </div>
+        <button class="small secondary" data-strava="list" ${stravaBusy ? 'disabled' : ''}>${stravaActivities ? 'Refresh' : 'Show my recent activities'}</button>
+        ${list}`;
+}
+
+async function loadStravaStatus() {
+    try {
+        stravaStatus = await strava.status();
+    } catch (error) {
+        stravaStatus = null;   // not set up on this server yet: hide the panel
+    }
+    renderStrava();
+}
+
+// Back from Strava's approval page: ?strava=connected&state=…&code=…&scope=… (or &error=access_denied)
+async function finishStravaConnect() {
+    const params = new URLSearchParams(location.search);
+    if (params.get('strava') !== 'connected') return;
+    history.replaceState(null, '', location.pathname + location.hash);
+    if (params.get('error')) {
+        showToast('Strava connection cancelled.', 'play');
+        return;
+    }
+    try {
+        await strava.finish({ code: params.get('code'), state: params.get('state'), scope: params.get('scope') });
+        showToast('Strava connected. Show your recent activities to claim one.', 'play');
+        stravaActivities = null;
+    } catch (error) {
+        showToast('Could not connect Strava: ' + error.message, 'play');
+    }
+    await loadStravaStatus();
+    if (isMobile()) openMenu('play');
+}
+
+stravaPanel.addEventListener('click', async (e) => {
+    const button = e.target.closest('[data-strava]');
+    if (!button) return;
+    e.preventDefault();
+    const action = button.dataset.strava;
+    try {
+        if (action === 'connect') {
+            button.disabled = true;
+            await strava.connect();
+        } else if (action === 'disconnect') {
+            if (!confirm('Disconnect Strava? Territory you already claimed stays yours.')) return;
+            await strava.disconnect();
+            stravaActivities = null;
+            await loadStravaStatus();
+        } else if (action === 'list') {
+            stravaBusy = true;
+            renderStrava();
+            stravaActivities = await strava.list();
+        } else if (action === 'check') {
+            button.disabled = true;
+            button.textContent = 'Checking…';
+            const route = await strava.route(button.dataset.id);
+            clearGpx();
+            gpxUpload = { name: route.name, fileName: null, trackId: `strava-${button.dataset.id}`, points: route.points, times: route.times, stravaId: button.dataset.id };
+            gpxUpload.check = checkGpx(gpxUpload);
+            renderGpxResult();
+            drawGpx();
+        }
+    } catch (error) {
+        showMessage(error.message, 'error');
+        if (error.details && error.details.reason === 'not-connected') await loadStravaStatus();
+    } finally {
+        stravaBusy = false;
+        if (action !== 'check' && action !== 'connect') renderStrava();
+        else if (action === 'check') { button.disabled = false; button.textContent = 'Check'; }
+    }
+});
 
 // --- Map rendering ---
 

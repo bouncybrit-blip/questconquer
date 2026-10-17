@@ -12,7 +12,7 @@ import 'firebase/compat/functions';
 import { createApiClient, firebaseCallable, createAuditClient, createAlertsClient } from '@questconquer/platform/client';
 import { createIdentityClient } from '@questconquer/identity/client';
 import { createQuestClient } from '@questconquer/quest-engine/client';
-import { createTerritoryClient } from '@questconquer/territory/client';
+import { createTerritoryClient, createStravaClient } from '@questconquer/territory/client';
 import { installTerritoryQuests } from '@questconquer/territory';
 import { firebaseConfig, showEnvironmentBadge } from './firebase-config.js';
 
@@ -47,6 +47,7 @@ export function createServices({ offline = false } = {}) {
     quests: createQuestClient({ db, api: api('quests', 1) }),
     territory: createTerritoryClient({ db }),
     audit: createAuditClient({ api: api('audit', 1), piiApi: api('pii', 1), storage: safeStorage() }),
-    alerts: createAlertsClient({ db, api: api('alerts', 1) })
+    alerts: createAlertsClient({ db, api: api('alerts', 1) }),
+    strava: createStravaClient({ api: api('strava', 1) })
   };
 }

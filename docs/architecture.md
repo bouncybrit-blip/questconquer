@@ -49,6 +49,7 @@ operation, its input and output.
   | audit v1 | `audit_v1` | `log.page` (organisers), `client.report` (any player) |
   | pii v1 | `pii_v1` | `reveal` (organisers, with a passkey grant and a reason) |
   | alerts v1 | `alerts_v1` | `alert.update` (organisers: acknowledge, resolve, reopen) |
+  | strava v1 | `strava_v1` | `connect.start`, `connect.finish`, `status`, `disconnect`, `activities.list`, `activities.route`, `activities.import` |
 
 - Clients call it through `createApiClient(...)('identity', 1)`.
 - **Breaking changes** get a new version (`identity_v2`), deployed alongside the old one until no
@@ -150,6 +151,26 @@ in red.
 On sign-in, a nickname that breaks the rules (or is the account's real name) is cleared, and the
 player is asked for a new one. Refusals and clearances are audited. Add words to the lists in `names.js`, and examples to
 `tests/names.test.js`.
+
+## Strava import
+
+`packages/territory/src/strava-server.js` lets players connect Strava (read-only) and claim runs
+from their recent activities.
+
+**How a claim works:**
+1. The server fetches the route from Strava, so it can't be edited on the device.
+2. It writes the route as a GPX-style session, which goes through the same rules: within 48 hours,
+   once per activity, the speed limit, and loops. Motor-assisted activities (e-bikes) are refused.
+
+**Keys and tokens:**
+- **Settings:** the Strava app's client ID is set in `functions/.env.<project>` (`STRAVA_CLIENT_ID`).
+  The client secret is in Secret Manager (`firebase functions:secrets:set STRAVA_CLIENT_SECRET`).
+- **Players' tokens** are stored only encrypted, with a key derived from the client secret, in the
+  server-only `stravaLinks` collection.
+- **One account each:** a Strava account can be linked to one player.
+
+**Sign-in round trip:** Strava returns players to `/?strava=connected`, so the Strava app's
+callback domain must be the site's domain. Strava always allows localhost for testing.
 
 ## Alerts
 

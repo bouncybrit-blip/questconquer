@@ -6,7 +6,7 @@
 import { createAuditService, createAlertService } from '@questconquer/platform/server';
 import { createIdentityService } from '@questconquer/identity/server';
 import { createQuestService } from '@questconquer/quest-engine/server';
-import { createTerritoryService } from '@questconquer/territory/server';
+import { createTerritoryService, createStravaService } from '@questconquer/territory/server';
 import { installTerritoryQuests } from '@questconquer/territory';
 import { createChangeAuditor } from './change-audit.js';
 
@@ -16,9 +16,10 @@ import { createChangeAuditor } from './change-audit.js';
  *   vault: the PII vault (Cloud KMS in production)
  *   bucket: the audit bucket for the locked copy, or null
  *   webauthn: { origins } the site addresses passkeys may be used from
- * @returns {Object} { identity, quests, territory, audit, alerts, changes }
+ *   strava: { config: () => ({ clientId, clientSecret, origins }), fetch } for Strava import (optional)
+ * @returns {Object} { identity, quests, territory, audit, alerts, changes, strava }
  */
-export function createGameServer({ db, FieldValue, logger = console, vault, bucket = null, webauthn = {} }) {
+export function createGameServer({ db, FieldValue, logger = console, vault, bucket = null, webauthn = {}, strava = null }) {
   // The game's quest metrics (land, flags) are a plugin to the generic quest engine
   installTerritoryQuests();
 
@@ -40,5 +41,7 @@ export function createGameServer({ db, FieldValue, logger = console, vault, buck
   Object.assign(questSources, territory.questRecordSources);
   const changes = createChangeAuditor({ audit, alerts });
 
-  return { identity, quests, territory, audit, alerts, changes };
+  const stravaService = strava ? createStravaService({ db, audit, config: strava.config, fetch: strava.fetch }) : null;
+
+  return { identity, quests, territory, audit, alerts, changes, strava: stravaService };
 }

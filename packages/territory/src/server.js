@@ -231,3 +231,4 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
 }
 
 export { createTerritoryService };
+export { createStravaService } from './strava-server.js';

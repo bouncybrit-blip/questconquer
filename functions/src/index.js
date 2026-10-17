@@ -8,6 +8,8 @@
  *   audit_v1             audit API (read the log, device reports)                     callable
  *   pii_v1               reveal personal data after a passkey step-up                  callable, runs as pii-reveal
  *   alerts_v1            organisers acknowledge and resolve alerts                    callable
+ *   strava_v1            connect Strava and import runs (needs STRAVA_CLIENT_ID and    callable
+ *                        the STRAVA_CLIENT_SECRET secret)
  *   processSession       finished activity → territory claim                          on sessions/{id} write
  *   finishStaleSessions  abandoned and unprocessed activities                         every 15 minutes
  *   evaluateQuests       quest standings, points and outcomes                         every 5 minutes
@@ -25,6 +27,7 @@ import { initializeApp } from 'firebase-admin/app';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
 import { KeyManagementServiceClient } from '@google-cloud/kms';
+import { defineSecret, defineString } from 'firebase-functions/params';
 
 import { functionName } from '@questconquer/platform';
 import { toCallable, createKmsVault } from '@questconquer/platform/server';
@@ -32,6 +35,12 @@ import { createGameServer } from './server.js';
 
 initializeApp();
 const PROJECT = process.env.GCLOUD_PROJECT || process.env.GOOGLE_CLOUD_PROJECT || '';
+const SITE_ORIGINS = [`https://${PROJECT}.web.app`, `https://${PROJECT}.firebaseapp.com`, 'http://localhost:8000', 'http://localhost:4173'];
+
+// Strava: the client ID is a setting (functions/.env.<project>), the client secret is in Secret Manager
+// (firebase functions:secrets:set STRAVA_CLIENT_SECRET)
+const STRAVA_CLIENT_ID = defineString('STRAVA_CLIENT_ID', { default: '' });
+const STRAVA_CLIENT_SECRET = defineSecret('STRAVA_CLIENT_SECRET');
 
 // Personal data is sealed with the KMS key; only the pii-reveal account can open it
 const vault = createKmsVault({
@@ -39,15 +48,15 @@ const vault = createKmsVault({
   keyVersion: `projects/${PROJECT}/locations/us-central1/keyRings/questconquer/cryptoKeys/pii/cryptoKeyVersions/1`
 });
 
-const { identity, quests, territory, audit, alerts, changes } = createGameServer({
+const { identity, quests, territory, audit, alerts, changes, strava } = createGameServer({
   db: getFirestore(),
   FieldValue,
   logger,
   vault,
   bucket: PROJECT ? getStorage().bucket(`${PROJECT}-audit-log`) : null,
-  webauthn: {
-    rpName: 'QuestConquer',
-    origins: [`https://${PROJECT}.web.app`, `https://${PROJECT}.firebaseapp.com`, 'http://localhost:8000', 'http://localhost:4173']
+  webauthn: { rpName: 'QuestConquer', origins: SITE_ORIGINS },
+  strava: {
+    config: () => ({ clientId: STRAVA_CLIENT_ID.value(), clientSecret: STRAVA_CLIENT_SECRET.value(), origins: SITE_ORIGINS })
   }
 });
 
@@ -57,6 +66,7 @@ export const identity_v1 = toCallable(identity.api, firebase);
 export const quests_v1 = toCallable(quests.api, firebase);
 export const audit_v1 = toCallable(audit.api, firebase);
 export const alerts_v1 = toCallable(alerts.api, firebase);
+export const strava_v1 = toCallable(strava.api, firebase, { secrets: [STRAVA_CLIENT_SECRET] });
 // The only function that runs as the account allowed to decrypt
 export const pii_v1 = toCallable(audit.piiApi, firebase, { serviceAccount: 'pii-reveal@' });
 

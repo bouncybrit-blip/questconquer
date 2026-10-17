@@ -213,4 +213,26 @@ function createTerritoryClient({ db }) {
   };
 }
 
-export { createTerritoryClient };
+/**
+ * Strava import: connect the player's Strava account, list recent activities, preview one's route
+ * and claim it (the server fetches the route from Strava itself).
+ *   strava.status() / .connect() (sends the browser to Strava) / .finish({ code, state, scope }) / .disconnect()
+ *   strava.list() → activities; strava.route(id) → { name, points, times }; strava.claim(id) → { sessionId }
+ * @param {Object} deps - { api: (op, payload) => Promise for strava v1 }
+ */
+function createStravaClient({ api }) {
+  return {
+    status: () => api('status'),
+    async connect() {
+      const { url } = await api('connect.start');
+      window.location.assign(url);
+    },
+    finish: params => api('connect.finish', params),
+    disconnect: () => api('disconnect'),
+    list: async () => (await api('activities.list')).activities,
+    route: id => api('activities.route', { id }),
+    claim: id => api('activities.import', { id })
+  };
+}
+
+export { createTerritoryClient, createStravaClient };
