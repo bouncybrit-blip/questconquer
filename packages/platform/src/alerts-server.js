@@ -9,9 +9,10 @@
  *   alerts.raise({ key, type, severity, title, detail, subject, eventId })
  *
  * Raised today: questionable (cheeky but allowed) names, and security events from the audit log
- * (organiser rights, passkeys, failed passkey checks, personal data viewed, refused names).
+ * (organiser rights, passkey enrolment and passkeys, failed passkey checks, personal data viewed,
+ * refused names).
  *
- * API alerts v1 (organisers):
+ * API alerts v1 (organisers, with a live organiser session):
  *   alert.update { id, status: 'open' | 'acknowledged' | 'resolved', note } → { status }   audited
  *
  * Organisers read alerts live (database rules: admins only). Storage: alerts/{id}.
@@ -27,6 +28,7 @@ const STATUSES = ['open', 'acknowledged', 'resolved'];
 const FROM_AUDIT = {
   admin_granted: e => ({ severity: 'critical', title: 'Organiser rights granted', subject: { kind: 'player', id: e.targetUserId }, key: `admin:${e.targetUserId}:granted` }),
   admin_removed: e => ({ severity: 'warning', title: 'Organiser rights removed', subject: { kind: 'player', id: e.targetUserId }, key: `admin:${e.targetUserId}:removed` }),
+  passkey_enrolment_opened: e => ({ severity: 'warning', title: 'Passkey enrolment opened', subject: { kind: 'player', id: e.targetUserId }, key: `enrol:${e.targetUserId}:${e.until}` }),
   passkey_added: e => ({ severity: 'warning', title: 'Passkey added', detail: e.label || null, subject: { kind: 'player', id: e.userId }, key: `passkey:${e.passkeyId}:added` }),
   passkey_removed: e => ({ severity: 'warning', title: 'Passkey removed', subject: { kind: 'player', id: e.userId }, key: `passkey:${e.passkeyId}:removed` }),
   step_up_failed: e => ({ severity: 'warning', title: 'Failed passkey check', subject: { kind: 'player', id: e.userId }, key: `stepup:${e.userId}:${day()}` }),
@@ -38,9 +40,10 @@ const day = () => new Date().toISOString().slice(0, 10);
 const idFor = key => crypto.createHash('sha256').update(String(key)).digest('hex').slice(0, 32);
 
 /**
- * @param {Object} deps - { db, audit (optional; set with useAudit), isAdmin: async uid => boolean }
+ * @param {Object} deps - { db, requireOrganiser: async context => throws unless an organiser with a live session }
+ *   (audit is set later with useAudit)
  */
-function createAlertService({ db, isAdmin = async () => false }) {
+function createAlertService({ db, requireOrganiser = async () => { throw new ApiError('permission-denied', 'Organisers only'); } }) {
   let audit = null;
   const alerts = () => db.collection('alerts');
 
@@ -83,7 +86,7 @@ function createAlertService({ db, isAdmin = async () => false }) {
     version: 1,
     operations: {
       'alert.update': async ({ id, status, note }, context) => {
-        if (!(await isAdmin(context.uid))) throw new ApiError('permission-denied', 'Organisers only');
+        await requireOrganiser(context);
         if (!STATUSES.includes(status)) throw new ApiError('invalid-argument', 'Unknown status');
         const ref = alerts().doc(String(id || ''));
         const doc = await ref.get();

@@ -4,12 +4,20 @@ service cloud.firestore {
     function signedIn() { return request.auth != null; }
     function member() { return signedIn() && request.auth.token.firebase.sign_in_provider != 'anonymous'; }
     function isAdmin() { return member() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)); }
+    // Organiser tools need a live organiser session: a passkey check in the last 30 minutes, from this
+    // same sign-in (identity stepUp 'organiser' writes organiserSessions/{uid}, server-only)
+    function sessionPath() { return /databases/$(database)/documents/organiserSessions/$(request.auth.uid); }
+    function organiserNow() {
+      return isAdmin() && exists(sessionPath())
+        && get(sessionPath()).data.expiresAt > request.time.toMillis()
+        && get(sessionPath()).data.authTime == request.auth.token.auth_time * 1000;
+    }
 
     // Players edit their own presence; nicknames (checked against the name rules), team membership and
     // quest totals are kept by the server.
     // Personal data (email, real name, sign-in details) is never here: it's encrypted in identityPrivate,
-    // which, like passkeys, webauthnChallenges, stepUpGrants, auditChain, stravaLinks (encrypted Strava
-    // tokens) and stravaStates, only the server can reach (no rule = no access).
+    // which, like passkeys, webauthnChallenges, stepUpGrants, organiserSessions, auditChain, stravaLinks
+    // (encrypted Strava tokens) and stravaStates, only the server can reach (no rule = no access).
     function serverTotals() { return ['name', 'nameChangedAt', 'teamId', 'teamJoinedAt', 'questPoints', 'questsWon', 'questsCompleted', 'questsFailed', 'lastSeenAt']; }
     match /players/{uid} {
       allow read: if signedIn();
@@ -90,7 +98,7 @@ service cloud.firestore {
     }
     match /quests/{id} {
       allow read: if signedIn();
-      allow write: if isAdmin();
+      allow write: if organiserNow();
     }
     // Audit log: written and read only through the server (audit_v1), which logs every read;
     // personal data in it is encrypted and only revealed after a passkey challenge (pii_v1)
@@ -99,12 +107,12 @@ service cloud.firestore {
     }
     // Alerts for organisers: raised and updated by the server (alerts_v1)
     match /alerts/{id} {
-      allow read: if isAdmin();
+      allow read: if organiserNow();
     }
-    // Game settings (e.g. minimum loop perimeter): everyone reads, only admins change
+    // Game settings (e.g. minimum loop perimeter): everyone reads, only organisers change
     match /settings/{id} {
       allow read: if signedIn();
-      allow write: if isAdmin();
+      allow write: if organiserNow();
     }
     match /admins/{uid} {
       allow read: if signedIn() && request.auth.uid == uid;

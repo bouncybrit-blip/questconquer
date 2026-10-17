@@ -20,6 +20,8 @@
  *   identity.passkeys.list() / .add(label) / .remove(id)   organisers' passkeys (add and remove ask for a passkey
  *                                                       when one exists)
  *   identity.stepUp(purpose)                          → grantId   asks for the organiser's passkey; purpose 'pii' or 'passkey'
+ *   identity.organiser.status()                       → { admin, hasPasskey, canEnrol, session: { expiresAt } | null }
+ *   identity.organiser.start()                        → { expiresAt }   asks for the passkey: organiser tools work for 30 minutes
  *
  * Each subscribe returns an unsubscribe function. Team changes go through the identity API
  * (server checks and audit log); profile fields go straight to the player's own record.
@@ -69,10 +71,13 @@ function createIdentityClient({ firebase, db, auth, api }) {
 
   // A passkey check now: the server sends a challenge, the device signs it, the server returns a short grant
   async function stepUp(purpose) {
+    return (await passkeyCheck(purpose)).grantId;
+  }
+
+  async function passkeyCheck(purpose) {
     const { challengeId, options } = await api('stepUp.options', { purpose });
     const response = await startAuthentication({ optionsJSON: options });
-    const { grantId } = await api('stepUp.verify', { challengeId, response, purpose });
-    return grantId;
+    return api('stepUp.verify', { challengeId, response, purpose });
   }
 
   return {
@@ -81,6 +86,10 @@ function createIdentityClient({ firebase, db, auth, api }) {
     setNickname: name => api('profile.setNickname', { name }),
     validateNickname,
     stepUp,
+    organiser: {
+      status: () => api('organiser.status'),
+      start: async () => ({ expiresAt: (await passkeyCheck('organiser')).expiresAt })
+    },
     passkeys: {
       list: async () => (await api('passkey.list')).passkeys,
       async add(label) {

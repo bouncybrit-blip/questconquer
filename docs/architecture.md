@@ -215,10 +215,33 @@ visible, because the game needs them.
 5. `pii_v1.reveal` checks they're an organiser, the grant and the reason, decrypts with KMS, and
    logs a `pii_reveal` event with the reason and the fields shown.
 
+**Every organiser tool needs an organiser session.** That's a passkey check in the last 30 minutes,
+from the same sign-in.
+- **What it covers:**
+  - alerts;
+  - the audit log;
+  - creating and dissolving teams;
+  - revealing personal data;
+  - quest and settings edits. The database rules check these against `organiserSessions/{uid}`.
+- **How it starts:** `identity.organiser.start()` runs `stepUp('organiser')`, which writes
+  `organiserSessions/{uid}` (server-only) with the expiry and the sign-in time (`auth_time`).
+- **Signing in again elsewhere doesn't share it.** Someone else who signs in with the password has a
+  different sign-in time.
+- **The admin page** asks for the passkey on opening and again when the session ends
+  (`identity.organiser.status()`).
+
 Passkey rules:
-- The first passkey needs a sign-in in the last 10 minutes.
-- Adding or removing one needs the existing passkey, so a stolen login can't add its own.
-- Passkeys are recorded as high-severity events.
+- **The first passkey** can only be added while a project owner has opened enrolment for that
+  organiser:
+  - Run `node scripts/open-passkey-enrolment.mjs <project> <email>`. It sets
+    `admins/{uid}.passkeyEnrolUntil`, for 30 minutes by default.
+  - The organiser also needs a sign-in in the last 10 minutes.
+  - Adding the passkey closes enrolment.
+  - Opening enrolment is audited and raises an alert.
+- **Adding or removing a passkey** needs an existing one. So a stolen password, or a stolen session,
+  can't add its own.
+- **Passkeys are recorded as high-severity events.** Register a spare (for example on your phone)
+  so that losing one device doesn't lock you out.
 
 **The audit log is the server's, and tamper-evident.**
 - **Only the server writes events.** Players' devices report through `audit_v1.client.report`, and

@@ -14,7 +14,7 @@
  *   bucket, whose retention policy stops anyone deleting or changing it.
  * - Admins read the log through the API, and every page they read is itself logged.
  *
- * API audit v1 (admins, except client.report):
+ * API audit v1 (organisers with a live organiser session, except client.report):
  *   log.page { before, limit }       → { events (personal data still encrypted; piiFields lists it), more, head }
  *   client.report { id, type, details } → { recorded }    any signed-in player; idempotent by id
  *
@@ -45,7 +45,7 @@ const REVEAL_REASON_MIN = 8;
  * @param {Object} deps
  *   db: Firestore (admin), FieldValue
  *   vault: { seal(value, aad), open(envelope, aad) } (platform/vault.js)
- *   identity: { isAdmin(uid), getPlayer(uid), checkGrant(grantId, uid, purpose), privateEnvelope(uid) }
+ *   identity: { requireOrganiser(context), getPlayer(uid), checkGrant(grantId, uid, purpose), privateEnvelope(uid) }
  *             (set later with useIdentity, since identity also logs through this service)
  *   bucket: { file(name).save(text, options) } for the locked copy, or null
  *   logger
@@ -190,8 +190,9 @@ function createAuditService({ db, FieldValue, vault, bucket = null, logger = con
 
   // --- APIs ---
 
+  // Organisers, with a live organiser session (a passkey check in the last 30 minutes)
   async function requireAdmin(context) {
-    if (!(await identity.isAdmin(context.uid))) throw new ApiError('permission-denied', 'Organisers only');
+    await identity.requireOrganiser(context);
   }
 
   const api = defineApi({

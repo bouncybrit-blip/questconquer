@@ -14,6 +14,9 @@ const SERVER_FIELDS = {
     'activeSince', 'activeMode', 'lastActiveAt', 'updatedAt', 'lastSeenAt']
 };
 
+// A time from Firestore (a Timestamp, or milliseconds) as milliseconds
+const millisOf = value => (value && typeof value.toMillis === 'function' ? value.toMillis() : Number(value) || null);
+
 function changedKeys(before, after) {
   const keys = new Set([...Object.keys(before || {}), ...Object.keys(after || {})]);
   return [...keys].filter(k => JSON.stringify((before || {})[k]) !== JSON.stringify((after || {})[k])).sort();
@@ -69,6 +72,12 @@ export function createChangeAuditor({ audit, alerts = null }) {
       return log({ ...base, type: 'settings_change', settings: id, values });
     }
     if (collection === 'admins') {
+      if (before && after) {
+        // Passkey enrolment opened by a project owner (or closed when the first passkey is added)
+        const opened = keys.includes('passkeyEnrolUntil') && after.passkeyEnrolUntil;
+        return log({ ...base, type: opened ? 'passkey_enrolment_opened' : 'admin_changed', targetUserId: id,
+          ...(opened ? { until: millisOf(after.passkeyEnrolUntil) } : {}) });
+      }
       return log({ ...base, type: after ? 'admin_granted' : 'admin_removed', targetUserId: id });
     }
     if (collection === 'players') {

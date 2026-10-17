@@ -24,7 +24,7 @@ export function createGameServer({ db, FieldValue, logger = console, vault, buck
   installTerritoryQuests();
 
   const audit = createAuditService({ db, FieldValue, vault, bucket, logger });
-  const alerts = createAlertService({ db, isAdmin: uid => identity.isAdmin(uid) });
+  const alerts = createAlertService({ db, requireOrganiser: context => identity.requireOrganiser(context) });
   const identity = createIdentityService({ db, FieldValue, audit, vault, webauthn, alerts });
   audit.useIdentity(identity);
   audit.useAlerts(alerts);

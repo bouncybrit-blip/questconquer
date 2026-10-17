@@ -1,8 +1,9 @@
 /**
  * Territory Conquest admin page (organisers only): quests, game settings and
  * the audit log (audit.js). Nothing is shown unless the signed-in player is in
- * the admins collection, and Firestore rules only let admins publish quests,
- * change settings or read the audit log, whoever loads this page.
+ * the admins collection and has confirmed with their passkey in the last 30 minutes
+ * (the organiser session). The server and the Firestore rules check the same session,
+ * whoever loads this page.
  */
 
 import { QUEST_METRICS, QuestRules } from '@questconquer/quest-engine';
@@ -34,24 +35,84 @@ $('backToGame').addEventListener('click', (e) => {
     setTimeout(() => { if (!window.closed) location.href = 'index.html'; }, 300);
 });
 
-// --- Access ---
+// --- Access: organisers, with a passkey check every 30 minutes (the organiser session) ---
 
-function gate(message) {
+let started = false;
+let sessionTimer = null;
+
+// mode: 'confirm' (passkey check), 'enrol' (add the first passkey) or none
+function gate(message, mode = null) {
     $('gate').hidden = false;
     $('gateMessage').textContent = message;
+    $('gatePasskey').hidden = mode !== 'confirm';
+    $('gateEnrol').hidden = mode !== 'enrol';
     $('admin').hidden = true;
 }
 
-identity.onSignIn(async (user) => {
-    if (!(await identity.isAdmin(user.uid))) {
-        gate('This page is for organisers only.');
-        return;
-    }
-    state.adminUser = user;
+async function checkAccess() {
+    showFormMessage($('gateError'), '', '');
+    const status = await identity.organiser.status();
+    if (!status.admin) return gate('This page is for organisers only.');
+    if (status.session) return openAdmin(status.session.expiresAt);
+    if (status.hasPasskey) return gate('Organiser tools need a quick passkey check every 30 minutes.', 'confirm');
+    if (status.canEnrol) return gate('Add a passkey to use the organiser tools: your phone or computer\'s fingerprint, face or PIN, or a security key.', 'enrol');
+    return gate('Organiser tools need a passkey. Adding your first one has to be opened by a project owner (node scripts/open-passkey-enrolment.mjs <project> <your email>). Then sign out of the game, sign in again, and come back here within 10 minutes.');
+}
+
+function openAdmin(expiresAt) {
+    // When the session ends, ask for the passkey again
+    clearTimeout(sessionTimer);
+    sessionTimer = setTimeout(() => gate('Your organiser session has ended. Confirm with your passkey to carry on.', 'confirm'),
+        Math.max(0, expiresAt - Date.now()));
     $('gate').hidden = true;
     $('admin').hidden = false;
-    startAdmin();
+    if (!started) {
+        started = true;
+        startAdmin();
+    }
+}
+
+identity.onSignIn(async (user) => {
+    state.adminUser = user;
+    try {
+        await checkAccess();
+    } catch (error) {
+        gate(`Could not check your access: ${error.message}`);
+    }
 }, () => gate('Sign in to the game first, then open this page again.'));
+
+$('gateConfirm').addEventListener('click', async () => {
+    const button = $('gateConfirm');
+    button.disabled = true;
+    showFormMessage($('gateError'), 'Follow your device\'s prompt…', '');
+    try {
+        await identity.organiser.start();
+        // Live data stopped when the last session ended: start the page again under the new one
+        if (started) location.reload();
+        else await checkAccess();
+    } catch (error) {
+        showFormMessage($('gateError'), passkeyError(error), 'error');
+    } finally {
+        button.disabled = false;
+    }
+});
+
+$('gateEnrolForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const button = e.target.querySelector('button');
+    button.disabled = true;
+    showFormMessage($('gateError'), 'Follow your device\'s prompt…', '');
+    try {
+        await identity.passkeys.add($('gateEnrolLabel').value.trim() || 'Passkey');
+        showFormMessage($('gateError'), 'Passkey added. Now confirm with it once more to open the organiser tools.', 'success');
+        await identity.organiser.start();
+        await checkAccess();
+    } catch (error) {
+        showFormMessage($('gateError'), passkeyError(error), 'error');
+    } finally {
+        button.disabled = false;
+    }
+});
 
 function startAdmin() {
     questClient.subscribeQuests((list) => {
@@ -258,7 +319,9 @@ async function renderPasskeys() {
 
 function passkeyError(error) {
     if (error.name === 'NotAllowedError') return 'The passkey request was cancelled or timed out.';
-    if (error.details && error.details.reason === 'recent-sign-in-required') return 'For your first passkey, sign out and back in, then add it within 10 minutes.';
+    const reason = error.details && error.details.reason;
+    if (reason === 'recent-sign-in-required') return 'For your first passkey, sign out of the game and back in, then add it within 10 minutes.';
+    if (reason === 'enrolment-closed') return 'Passkey enrolment isn\'t open for your account: ask a project owner to open it.';
     return error.message;
 }
 
