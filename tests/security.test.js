@@ -173,6 +173,25 @@ describe('identity: private data, passkeys and step-up', () => {
     expect(w.get('players/olive').name).toBe('Olive');
   });
 
+  test('nicknames are set through the server and checked against the name rules; bad old ones are cleared', async () => {
+    const refused = await errorOf(w.identityOp('pat', 'profile.setNickname', { name: 'Big Dick 69' }));
+    expect(refused.code).toBe('invalid-argument');
+    expect(w.events().some(e => e.type === 'nickname_refused' && e.userId === 'pat')).toBe(true);
+    expect(await w.identityOp('pat', 'profile.setNickname', { name: '  Trail   Blazer ' })).toEqual({ name: 'Trail Blazer' });
+    expect(w.get('players/pat').name).toBe('Trail Blazer');
+    expect(w.events().find(e => e.type === 'nickname_change' && e.userId === 'pat')).toMatchObject({ from: null, to: 'Trail Blazer' });
+
+    w.write('players/pat', { name: 'B1g T1ts' }, true);   // e.g. set before the name rules existed
+    expect((await w.identityOp('pat', 'profile.checkIn')).nicknameNeeded).toBe(true);
+    expect(w.get('players/pat').name).toBe(null);
+    expect(w.events().filter(e => e.type === 'nickname_cleared' && e.userId === 'pat').pop()).toMatchObject({ reason: 'breaks the name rules', from: 'B1g T1ts' });
+    await w.identityOp('pat', 'profile.setNickname', { name: 'Trail Blazer' });
+  });
+
+  test('team names are checked by the server too', async () => {
+    expect((await errorOf(w.identityOp('pat', 'team.create', { name: 'Big Dick Energy' }))).code).toBe('invalid-argument');
+  });
+
   test('passkeys are for organisers; the first needs a recent sign-in and the site\'s own address', async () => {
     expect((await errorOf(w.identityOp('pat', 'passkey.registerOptions'))).code).toBe('permission-denied');
     expect((await errorOf(w.identityOp('olive', 'passkey.registerOptions', {}, { origin: 'https://evil.example' }))).code).toBe('failed-precondition');

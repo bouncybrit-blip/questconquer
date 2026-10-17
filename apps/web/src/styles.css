@@ -1221,6 +1221,11 @@ body.audit-page {
     font-size: 13px;
 }
 
+.chip-rule.warn {
+    background: #fee2e2;
+    color: #991b1b;
+}
+
 .team-note {
     font-size: 13px;
     color: #475569;

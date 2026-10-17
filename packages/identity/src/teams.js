@@ -2,6 +2,8 @@
  * Team rules shared by the identity client and server.
  */
 
+import { checkNameContent, NOT_ALLOWED } from './names.js';
+
 // Whoever created a team is its captain until they hand over; older teams only have a founder
 function captainOf(team) {
   return team ? (team.captainId || team.founder || null) : null;
@@ -21,6 +23,7 @@ function validateTeamName(name) {
   if (!/^[a-zA-Z0-9\s\-_]+$/.test(name)) {
     return { valid: false, error: 'Team name contains invalid characters' };
   }
+  if (!checkNameContent(name).ok) return { valid: false, error: NOT_ALLOWED };
   return { valid: true };
 }
 

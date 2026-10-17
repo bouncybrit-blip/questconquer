@@ -14,7 +14,9 @@
  *   team.dissolve {}                     → { dissolved }   captain only; history (land, points) is kept
  *
  *   profile.checkIn {}                   → { nicknameNeeded }  on every sign-in: records the account's
- *                                         email and real name in the encrypted private profile
+ *                                         email and real name in the encrypted private profile; clears a
+ *                                         nickname that is the real name or breaks the name rules
+ *   profile.setNickname { name }         → { name }   checked against the name rules (names.js)
  *
  * Passkeys and step-up (organisers): a passkey is a second proof, on the organiser's device, that
  * it's really them. It's asked for again at the moment of a sensitive action (revealing personal
@@ -39,6 +41,7 @@
 import * as webauthnLibrary from '@simplewebauthn/server';
 import { ApiError, defineApi } from '@questconquer/platform';
 import { captainOf, validateTeamName } from './teams.js';
+import { validateNickname } from './names.js';
 
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const GRANT_TTL_MS = 5 * 60 * 1000;
@@ -228,11 +231,15 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {} }) 
         await ref.set({ pii: await vault.seal(pii, `identityPrivate/${userId}`), updatedAt: now });
         // Every signed-in player has a public record (counted as a questor, can be invited)
         await players().doc(userId).set({ updatedAt: now }, { merge: true });
-        // Real names are private: a nickname that is the account's real name is cleared
+        // Real names are private, and nicknames must follow the name rules: otherwise it's cleared
         const player = await getPlayer(userId);
         let nicknameNeeded = !player.name;
-        if (player.name && token.name && player.name.trim().toLowerCase() === token.name.trim().toLowerCase()) {
+        const isRealName = player.name && token.name && player.name.trim().toLowerCase() === token.name.trim().toLowerCase();
+        const breaksRules = player.name && !validateNickname(player.name).valid;
+        if (isRealName || breaksRules) {
           await players().doc(userId).set({ name: null }, { merge: true });
+          await audit.log({ type: 'nickname_cleared', userId, from: breaksRules ? player.name : null,
+            reason: breaksRules ? 'breaks the name rules' : 'was the account\'s real name' }, context);
           nicknameNeeded = true;
         }
         // Sign-in times are private now; drop the old public one
@@ -240,6 +247,20 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {} }) 
         await audit.log({ type: 'sign_in', userId, userName: nicknameNeeded ? null : player.name || null, teamId: player.teamId || null,
           provider: context.signInProvider || null, email: token.email || null }, context);
         return { nicknameNeeded };
+      },
+
+      'profile.setNickname': async ({ name }, context) => {
+        const value = String(name || '').trim().replace(/\s+/g, ' ');
+        const check = validateNickname(value);
+        if (!check.valid) {
+          await audit.log({ type: 'nickname_refused', userId: context.uid, attempted: value.slice(0, 60) }, context);
+          throw new ApiError('invalid-argument', check.error);
+        }
+        const player = await getPlayer(context.uid);
+        if (player.name === value) return { name: value };
+        await players().doc(context.uid).set({ name: value, nameChangedAt: Date.now() }, { merge: true });
+        await audit.log({ type: 'nickname_change', userId: context.uid, userName: value, from: player.name || null, to: value }, context);
+        return { name: value };
       },
 
       'passkey.list': async (payload, context) => {

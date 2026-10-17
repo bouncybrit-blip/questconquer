@@ -484,14 +484,31 @@ function askForNickname() {
     userNameInput.focus();
 }
 
-// The player name is saved as soon as it's entered, not only when an activity starts
-function saveName() {
-    const name = userNameInput.value.trim();
-    if (!userId || !name || (players[userId] && players[userId].name === name)) return;
-    savePlayer({ name }).catch(error => console.error('Failed to save player name:', error));
+// The nickname is saved as soon as it's entered. The server checks it against the name rules
+// (no swearing, slurs or sexual names); the same check here gives instant feedback.
+// Resolves true once the box holds the saved nickname.
+async function saveName() {
+    const name = userNameInput.value.trim().replace(/\s+/g, ' ');
+    if (!userId || !name) return false;
+    if (players[userId] && players[userId].name === name) return true;
+    const check = identity.validateNickname(name);
+    if (!check.valid) {
+        showMessage(check.error, 'error');
+        return false;
+    }
+    try {
+        await identity.setNickname(name);
+        showMessage('', '');
+        return true;
+    } catch (error) {
+        showMessage(error.message, 'error');
+        return false;
+    }
 }
 
 userNameInput.addEventListener('change', saveName);
+
+const hasNickname = () => Boolean(players[userId] && players[userId].name);
 
 // --- Audit event log (admin page → Audit log); kept on the device until the server has it ---
 
@@ -520,9 +537,9 @@ modeInputs.forEach(input => input.addEventListener('change', () => {
     statusEl.textContent = 'Ready to start';
 }));
 
-startBtn.addEventListener('click', () => {
-    if (!userNameInput.value.trim()) {
-        showMessage('Please enter your player name', 'error');
+startBtn.addEventListener('click', async () => {
+    if (!userNameInput.value.trim() || !(await saveName())) {
+        if (!userNameInput.value.trim()) showMessage('Choose a nickname first', 'error');
         if (isMobile()) openMenu('play');
         return;
     }
@@ -550,7 +567,7 @@ function beginRecording(startedAt, points, times) {
     if (isMobile()) closeMenu();
     // Mark this player as questing now, and keep refreshing it while the activity runs
     const now = Date.now();
-    if (userId) savePlayer({ name: userNameInput.value.trim(), activeSince: startedAt, activeMode: mode, lastActiveAt: now }).catch(error => console.error('Failed to save player:', error));
+    if (userId) savePlayer({ activeSince: startedAt, activeMode: mode, lastActiveAt: now }).catch(error => console.error('Failed to save player:', error));
     clearInterval(heartbeatInterval);
     heartbeatInterval = setInterval(() => {
         savePlayer({ lastActiveAt: Date.now() }).catch(error => console.error('Failed to refresh presence:', error));
@@ -1040,7 +1057,7 @@ function checkGpx(upload) {
         blockers.push('You have already uploaded this activity');
     }
     if (active) blockers.push('Finish your current activity first');
-    if (!userNameInput.value.trim()) blockers.push('Enter your player name first');
+    if (!hasNickname()) blockers.push('Choose your nickname first (Play tab)');
 
     return {
         stats,
@@ -1130,8 +1147,7 @@ function claimGpx(button) {
     }
     button.disabled = true;
     button.textContent = 'Submitting…';
-    const userName = userNameInput.value.trim();
-    savePlayer({ name: userName }).catch(error => console.error('Failed to save player:', error));
+    const userName = players[userId].name;
 
     // The whole route at once; the server makes the claim
     const submitted = territoryClient.submitRoute({

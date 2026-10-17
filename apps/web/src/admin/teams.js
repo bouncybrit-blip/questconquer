@@ -4,7 +4,7 @@
  * Read-only: membership changes go through the captains (identity API).
  */
 
-import { captainOf } from '@questconquer/identity';
+import { captainOf, checkNameContent } from '@questconquer/identity';
 import { QuestRules } from '@questconquer/quest-engine';
 import { state, $, escapeHtml, playerLabel, isQuestingNow } from './context.js';
 
@@ -17,6 +17,9 @@ const record = r => `${r.questsWon || 0} / ${r.questsCompleted || 0} / ${r.quest
 function landHeld(userId) {
     return state.territories.filter(t => t.userId === userId).reduce((sum, t) => sum + (t.area || 0), 0);
 }
+
+// Names from before the name rules, or slipped past them, are flagged for organisers
+const flag = name => (name && !checkNameContent(name).ok ? ' <span class="chip-rule warn" title="This name breaks the name rules">⚠ name</span>' : '');
 
 function membersOf(teamId) {
     return Object.entries(state.players).filter(([, p]) => p.teamId === teamId);
@@ -56,7 +59,7 @@ export function renderTeams() {
 
         const memberRows = members.map(([uid, p]) => `
             <tr>
-                <td>${isQuestingNow(p, now) ? '<span class="live-dot" title="Questing now"></span>' : ''}<span title="${escapeHtml(uid)}">${escapeHtml(playerLabel(uid))}</span></td>
+                <td>${isQuestingNow(p, now) ? '<span class="live-dot" title="Questing now"></span>' : ''}<span title="${escapeHtml(uid)}">${escapeHtml(playerLabel(uid))}</span>${flag(p.name)}</td>
                 <td>${uid === captain ? '👑 Captain' : 'Member'}</td>
                 <td>${escapeHtml(date(p.teamJoinedAt))}</td>
                 <td>${landHeld(uid).toFixed(2)}</td>
@@ -67,7 +70,7 @@ export function renderTeams() {
         return `
             <details class="admin-team ${team.dissolved ? 'dissolved' : ''}" data-team="${team.id}" ${openTeams.has(team.id) ? 'open' : ''}>
                 <summary>
-                    <span class="admin-team-name">${escapeHtml(team.name)}</span>
+                    <span class="admin-team-name">${escapeHtml(team.name)}</span>${flag(team.name)}
                     <span class="chip-rule">${team.dissolved ? 'Dissolved' : team.joinPolicy === 'invite' ? 'Invite only' : 'Open'}</span>
                     <span class="quest-meta">${members.length} member${members.length === 1 ? '' : 's'} · captain ${escapeHtml(captain ? playerLabel(captain) : '-')}</span>
                 </summary>
@@ -95,7 +98,7 @@ export function renderTeams() {
         .filter(([uid]) => !search || playerLabel(uid).toLowerCase().includes(search));
     $('teamlessCount').textContent = `(${teamless.length})`;
     $('teamlessPlayers').innerHTML = teamless.length
-        ? teamless.map(([uid, p]) => `<span class="teamless" title="${escapeHtml(uid)}">${isQuestingNow(p, now) ? '<span class="live-dot"></span>' : ''}${escapeHtml(playerLabel(uid))}${p.questPoints ? ` <small>${Math.round(p.questPoints)} pts</small>` : ''}</span>`).join('')
+        ? teamless.map(([uid, p]) => `<span class="teamless" title="${escapeHtml(uid)}">${isQuestingNow(p, now) ? '<span class="live-dot"></span>' : ''}${escapeHtml(playerLabel(uid))}${flag(p.name)}${p.questPoints ? ` <small>${Math.round(p.questPoints)} pts</small>` : ''}</span>`).join('')
         : '<div class="empty">Everyone is in a team</div>';
 }
 

@@ -96,7 +96,8 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
       const activity = {
         sessionId,
         userId: session.userId,
-        userName: session.userName || (players[session.userId] && players[session.userId].name) || null,
+        // The nickname the server holds (checked against the name rules), not what the device sent
+        userName: (players[session.userId] && players[session.userId].name) || null,
         mode: session.mode,
         startedAt: session.startedAt,
         finishedAt: session.finishedAt || session.lastActivityAt || Date.now(),

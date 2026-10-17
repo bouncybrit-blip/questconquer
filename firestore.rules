@@ -5,11 +5,12 @@ service cloud.firestore {
     function member() { return signedIn() && request.auth.token.firebase.sign_in_provider != 'anonymous'; }
     function isAdmin() { return member() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)); }
 
-    // Players edit their own nickname and presence; team membership and quest totals are kept by the server.
+    // Players edit their own presence; nicknames (checked against the name rules), team membership and
+    // quest totals are kept by the server.
     // Personal data (email, real name, sign-in details) is never here: it's encrypted in identityPrivate,
     // which, like passkeys, webauthnChallenges, stepUpGrants and auditChain, only the server can reach
     // (no rule = no access).
-    function serverTotals() { return ['teamId', 'teamJoinedAt', 'questPoints', 'questsWon', 'questsCompleted', 'questsFailed', 'lastSeenAt']; }
+    function serverTotals() { return ['name', 'nameChangedAt', 'teamId', 'teamJoinedAt', 'questPoints', 'questsWon', 'questsCompleted', 'questsFailed', 'lastSeenAt']; }
     match /players/{uid} {
       allow read: if signedIn();
       allow create: if member() && request.auth.uid == uid

@@ -73,7 +73,7 @@
 
         <section id="tab-play" class="tab active">
             <div class="account">Signed in as <span id="accountName"></span> · <a href="#" id="signOutLink">Sign out</a><span id="adminLink" hidden> · <a href="admin.html" target="_blank">Admin</a></span></div>
-            <input type="text" id="userName" placeholder="Your player name" maxlength="40" autocomplete="off" />
+            <input type="text" id="userName" placeholder="Your nickname" maxlength="30" autocomplete="off" />
             <div class="team-line" id="teamLine"></div>
             <div class="mode desktop-only" id="modeToggle" hidden>
                 <label><input type="radio" name="mode" value="gps" checked> GPS</label>
@@ -180,7 +180,7 @@
             </div>
 
             <h3>Your privacy</h3>
-            <p>Other players see your nickname, your territory and scores, and that you're out right now. Pick a nickname that isn't your real name. Your email, your real name, the device and network you play from, and the copies of your routes kept for checking disputes are stored encrypted. Organisers can only see them for a stated reason, after confirming with their passkey, and every time they do it's recorded. Your raw recordings can only be read by you and the game's server.</p>
+            <p>Other players see your nickname, your territory and scores, and that you're out right now. Pick a nickname that isn't your real name. Nicknames and team names can't contain swearing, slurs or sexual terms. Your email, your real name, the device and network you play from, and the copies of your routes kept for checking disputes are stored encrypted. Organisers can only see them for a stated reason, after confirming with their passkey, and every time they do it's recorded. Your raw recordings can only be read by you and the game's server.</p>
 
             <h3>Organisers</h3>
             <p>Organisers run quests and settings from the admin page. To make someone an organiser, add a document to the <code>admins</code> collection in the Firebase console with their player ID. Yours is <code id="myUid">-</code></p>

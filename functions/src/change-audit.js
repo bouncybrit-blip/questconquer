@@ -47,7 +47,8 @@ export function createChangeAuditor({ audit }) {
       return audit.log({ ...base, type: after ? 'admin_granted' : 'admin_removed', targetUserId: id });
     }
     if (collection === 'players') {
-      if (!keys.includes('name')) return null;
+      // Nickname changes through the identity API are audited there, with the caller's details
+      if (!keys.includes('name') || by.authType === 'service_account') return null;
       return audit.log({ ...base, type: 'nickname_change', userId: id, userName: (after || {}).name || null,
         from: (before || {}).name || null, to: (after || {}).name || null });
     }

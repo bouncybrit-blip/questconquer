@@ -8,7 +8,8 @@
  *   identity.signOut()
  *   identity.checkIn()                                → { nicknameNeeded }  call after every sign-in: the server keeps
  *                                                       the account's email and real name, encrypted, and never as the nickname
- *   identity.profile.load(userId) / .save(userId, fields)   nickname and presence ({ activeSince, activeMode, lastActiveAt })
+ *   identity.setNickname(name)                        → { name }   checked by the server against the name rules
+ *   identity.profile.load(userId) / .save(userId, fields)   presence ({ activeSince, activeMode, lastActiveAt })
  *   identity.isAdmin(userId)
  *   identity.subscribePlayers(cb)  cb({ userId: player })     live
  *   identity.subscribeTeams(cb)    cb([team])                 live, sorted by name
@@ -26,6 +27,7 @@
 
 import { startRegistration, startAuthentication } from '@simplewebauthn/browser';
 import { captainOf, validateTeamName, displayName } from './teams.js';
+import { validateNickname } from './names.js';
 
 /**
  * @param {Object} deps
@@ -76,6 +78,8 @@ function createIdentityClient({ firebase, db, auth, api }) {
   return {
     signIn,
     checkIn: () => api('profile.checkIn'),
+    setNickname: name => api('profile.setNickname', { name }),
+    validateNickname,
     stepUp,
     passkeys: {
       list: async () => (await api('passkey.list')).passkeys,
@@ -108,7 +112,7 @@ function createIdentityClient({ firebase, db, auth, api }) {
         const doc = await db.collection('players').doc(userId).get();
         return doc.exists ? doc.data() : null;
       },
-      // Only the player's own name and presence; teams and totals are kept by the server
+      // Only the player's own presence; nicknames, teams and totals are kept by the server
       save(userId, fields) {
         return db.collection('players').doc(userId).set({ ...fields, updatedAt: Date.now() }, { merge: true });
       }

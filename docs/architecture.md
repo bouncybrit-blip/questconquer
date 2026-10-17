@@ -120,6 +120,27 @@ only installs `firebase-admin` and `firebase-functions`.
 - Without quests, the territory game runs on its own: `createTerritoryService({ quests: null })`
   and `NO_QUEST_HOOKS`.
 
+## Name rules
+
+Nicknames and team names are checked by `packages/identity/src/names.js`.
+- **The app** runs the check for instant feedback.
+- **The identity server** enforces it:
+  - `profile.setNickname` sets nicknames, and the database rules stop the browser writing names
+    directly;
+  - `team.create` checks team names.
+
+What it refuses:
+- swearing and slurs;
+- explicit sexual words;
+- body-part words in a sexual context: "big dick 69" is refused, "Moby Dick" is fine.
+
+Look-alike spellings are caught too: "b1g d1ck", "f u c k", "titz", "fvck".
+
+On sign-in, a nickname that breaks the rules (or is the account's real name) is cleared, and the
+player is asked for a new one. Refusals and clearances are audited. The admin Teams tab flags any
+name that breaks the rules. Add words to the lists in `names.js`, and examples to
+`tests/names.test.js`.
+
 ## Personal data and the audit log
 
 **What counts as personal data:** email, real name, IP address, device (user agent), GPS routes in
