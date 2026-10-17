@@ -17,6 +17,23 @@ const { identity, quests: questClient, territory: territoryClient } = services;
 const DEFAULT_MIN_PERIMETER_KM = RULES.MIN_PERIMETER_KM;
 let auditStarted = false;
 
+// --- Back to the game: return to the game window that opened this one, and close this one ---
+
+$('backToGame').addEventListener('click', (e) => {
+    let opener = null;
+    try {
+        opener = window.opener && !window.opener.closed && window.opener.location.origin === location.origin ? window.opener : null;
+    } catch (error) {
+        opener = null;   // opened from another site: just go to the game here
+    }
+    if (!opener) return;
+    e.preventDefault();
+    try { opener.focus(); } catch (error) { /* some browsers don't allow focusing another tab */ }
+    window.close();
+    // If the browser keeps this window open (e.g. it wasn't opened by the game), go to the game here
+    setTimeout(() => { if (!window.closed) location.href = 'index.html'; }, 300);
+});
+
 // --- Access ---
 
 function gate(message) {
