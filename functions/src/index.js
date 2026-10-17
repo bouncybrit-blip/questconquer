@@ -42,7 +42,7 @@ const SITE_ORIGINS = [`https://${PROJECT}.web.app`, `https://${PROJECT}.firebase
 // (firebase functions:secrets:set STRAVA_CLIENT_SECRET). A project without a client ID (QA for now) has
 // no Strava function and doesn't need the secret; the app hides Strava when the function isn't there.
 const STRAVA_ENABLED = Boolean(process.env.STRAVA_CLIENT_ID);
-const STRAVA_CLIENT_ID = defineString('STRAVA_CLIENT_ID', { default: '' });
+const STRAVA_CLIENT_ID = STRAVA_ENABLED ? defineString('STRAVA_CLIENT_ID') : null;
 const STRAVA_CLIENT_SECRET = STRAVA_ENABLED ? defineSecret('STRAVA_CLIENT_SECRET') : null;
 
 // Personal data is sealed with the KMS key; only the pii-reveal account can open it
