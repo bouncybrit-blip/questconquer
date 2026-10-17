@@ -45,6 +45,7 @@ const REVEAL_REASON_MIN = 8;
  */
 function createAuditService({ db, FieldValue, vault, bucket = null, logger = console }) {
   let identity = null;
+  let alerts = null;
   const events = () => db.collection('events');
   const headRef = () => db.collection('auditChain').doc('head');
 
@@ -83,6 +84,14 @@ function createAuditService({ db, FieldValue, vault, bucket = null, logger = con
     }));
     record.pii = Object.keys(pii).length ? await vault.seal(pii, `events/${ref.id}`) : null;
     await ref.set(record);
+    // Security-relevant events also raise an alert for organisers
+    if (alerts) {
+      try {
+        await alerts.fromAuditEvent(record, ref.id);
+      } catch (error) {
+        logger.error('Failed to raise alert', { type: record.type, error: error.message });
+      }
+    }
     return ref.id;
   }
 
@@ -254,7 +263,8 @@ function createAuditService({ db, FieldValue, vault, bucket = null, logger = con
     exportSealed,
     PII_FIELDS,
     // identity logs through the audit service and the audit service asks identity who is an admin
-    useIdentity(service) { identity = service; }
+    useIdentity(service) { identity = service; },
+    useAlerts(service) { alerts = service; }
   };
 }
 

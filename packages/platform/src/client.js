@@ -81,4 +81,22 @@ function createAuditClient({ api, piiApi = null, storage }) {
   };
 }
 
-export { createApiClient, firebaseCallable, createAuditClient };
+/**
+ * Alerts for organisers: things to look at, raised by the server (questionable names, security events…).
+ * @param {Object} options - { db (Firestore compat), api: (op, payload) => Promise for alerts v1 }
+ * @returns {Object} { subscribe(cb) → unsubscribe, update(id, status, note) }
+ */
+function createAlertsClient({ db, api }) {
+  return {
+    subscribe(cb) {
+      return db.collection('alerts').onSnapshot((snapshot) => {
+        const alerts = [];
+        snapshot.forEach(doc => alerts.push({ id: doc.id, ...doc.data() }));
+        cb(alerts.sort((a, b) => b.lastSeenAt - a.lastSeenAt));
+      }, error => console.error('Failed to load alerts:', error));
+    },
+    update: (id, status, note = null) => api('alert.update', { id, status, note })
+  };
+}
+
+export { createApiClient, firebaseCallable, createAuditClient, createAlertsClient };

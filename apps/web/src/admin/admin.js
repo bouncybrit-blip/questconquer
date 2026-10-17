@@ -8,7 +8,8 @@
 import { QUEST_METRICS, QuestRules } from '@questconquer/quest-engine';
 import { RULES } from '@questconquer/territory';
 import { services, state, $, escapeHtml, showFormMessage, playerLabel, teamLabel } from './context.js';
-import { renderTeams } from './teams.js';
+import { renderTeams, showTeam, showPlayer } from './teams.js';
+import { startAlerts, alertsPeopleChanged } from './alerts.js';
 import { builderDataChanged, builderShown, builderNew, builderLoad } from './quest-builder.js';
 import { startAudit } from './audit.js';
 
@@ -42,7 +43,7 @@ function startAdmin() {
         builderDataChanged();
     });
     // Players, teams, invitations and entries feed the Teams tab and who's enrolled in each quest
-    const peopleChanged = () => { renderQuestList(); renderTeams(); };
+    const peopleChanged = () => { renderQuestList(); renderTeams(); alertsPeopleChanged(); };
     identity.subscribePlayers((all) => { state.players = all; peopleChanged(); });
     identity.subscribeTeams((list) => { state.teams = Object.fromEntries(list.map(({ id, ...team }) => [id, team])); peopleChanged(); });
     identity.subscribeInvites((list) => { state.invites = list; renderTeams(); });
@@ -60,6 +61,12 @@ function startAdmin() {
     });
 
     renderPasskeys();
+    // Alerts link to the team or player they're about
+    startAlerts((kind, id) => {
+        if (kind === 'team') showTeam(id);
+        else showPlayer(id);
+        showSection('teams');
+    });
     showSection(location.hash.slice(1) || 'quests');
 }
 

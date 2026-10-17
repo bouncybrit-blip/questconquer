@@ -87,6 +87,10 @@ service cloud.firestore {
     match /events/{id} {
       allow read, write: if false;
     }
+    // Alerts for organisers: raised and updated by the server (alerts_v1)
+    match /alerts/{id} {
+      allow read: if isAdmin();
+    }
     // Game settings (e.g. minimum loop perimeter): everyone reads, only admins change
     match /settings/{id} {
       allow read: if signedIn();

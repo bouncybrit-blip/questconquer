@@ -1,12 +1,13 @@
 /**
  * The admin page's Teams tab: every team with its captain, members, scores, pending invitations
- * and the quests its members have entered, plus the players who aren't in a team.
- * Read-only: membership changes go through the captains (identity API).
+ * and the quests its members have entered, plus the players who aren't in a team. Organisers can
+ * create a team (with or without a captain) and dissolve one; other membership changes go
+ * through the captains. Names that break the rules are flagged red, cheeky ones amber.
  */
 
-import { captainOf, checkNameContent } from '@questconquer/identity';
+import { captainOf, checkNameContent, validateTeamName } from '@questconquer/identity';
 import { QuestRules } from '@questconquer/quest-engine';
-import { state, $, escapeHtml, playerLabel, isQuestingNow } from './context.js';
+import { services, state, $, escapeHtml, playerLabel, isQuestingNow, showFormMessage } from './context.js';
 
 const openTeams = new Set();   // expanded team cards, kept across live updates
 let expandedOnce = false;
@@ -18,8 +19,14 @@ function landHeld(userId) {
     return state.territories.filter(t => t.userId === userId).reduce((sum, t) => sum + (t.area || 0), 0);
 }
 
-// Names from before the name rules, or slipped past them, are flagged for organisers
-const flag = name => (name && !checkNameContent(name).ok ? ' <span class="chip-rule warn" title="This name breaks the name rules">⚠ name</span>' : '');
+// Names that break the rules (from before them, or slipped past) in red; cheeky but allowed ones in amber
+function flag(name) {
+    if (!name) return '';
+    const check = checkNameContent(name);
+    if (!check.ok) return ' <span class="chip-rule warn" title="This name breaks the name rules">⚠ name</span>';
+    if (check.questionable) return ' <span class="chip-rule caution" title="Allowed, but cheeky: worth a look">? cheeky name</span>';
+    return '';
+}
 
 function membersOf(teamId) {
     return Object.entries(state.players).filter(([, p]) => p.teamId === teamId);
@@ -27,6 +34,7 @@ function membersOf(teamId) {
 
 export function renderTeams() {
     if (!$('adminTeamList')) return;
+    renderCaptainChoices();
     const now = Date.now();
     const search = $('teamSearch').value.trim().toLowerCase();
     const showDissolved = $('showDissolved').checked;
@@ -72,7 +80,7 @@ export function renderTeams() {
                 <summary>
                     <span class="admin-team-name">${escapeHtml(team.name)}</span>${flag(team.name)}
                     <span class="chip-rule">${team.dissolved ? 'Dissolved' : team.joinPolicy === 'invite' ? 'Invite only' : 'Open'}</span>
-                    <span class="quest-meta">${members.length} member${members.length === 1 ? '' : 's'} · captain ${escapeHtml(captain ? playerLabel(captain) : '-')}</span>
+                    <span class="quest-meta">${members.length} member${members.length === 1 ? '' : 's'} · captain ${escapeHtml(captain ? playerLabel(captain) : 'none yet: the first to join leads')}</span>
                 </summary>
                 <div class="admin-team-stats">
                     <span><b>${(team.score || 0).toFixed(2)}</b> km² won</span>
@@ -90,6 +98,7 @@ export function renderTeams() {
                     </div>` : '<div class="quest-meta">No members</div>'}
                 ${pending.length ? `<div class="team-note">Invited, waiting for an answer: ${pending.map(i => `${escapeHtml(playerLabel(i.toUserId))} <small>(${escapeHtml(date(i.createdAt))})</small>`).join(', ')}</div>` : ''}
                 ${quests.length ? `<div class="team-note">Quests entered: ${quests.map(({ q, status, count }) => `${escapeHtml(q.title)} <small>(${count} entered · ${status})</small>`).join(', ')}</div>` : ''}
+                ${!team.dissolved ? `<div class="admin-team-actions"><button class="small cancel" data-dissolve="${team.id}">Dissolve team</button></div>` : ''}
             </details>`;
     }).join('');
 
@@ -100,6 +109,69 @@ export function renderTeams() {
     $('teamlessPlayers').innerHTML = teamless.length
         ? teamless.map(([uid, p]) => `<span class="teamless" title="${escapeHtml(uid)}">${isQuestingNow(p, now) ? '<span class="live-dot"></span>' : ''}${escapeHtml(playerLabel(uid))}${flag(p.name)}${p.questPoints ? ` <small>${Math.round(p.questPoints)} pts</small>` : ''}</span>`).join('')
         : '<div class="empty">Everyone is in a team</div>';
+}
+
+// The captain list for creating a team: every player, by nickname
+function renderCaptainChoices() {
+    const select = $('adminTeamCaptain');
+    const current = select.value;
+    select.innerHTML = '<option value="">No captain yet (first to join leads)</option>' + Object.entries(state.players)
+        .sort((a, b) => playerLabel(a[0]).localeCompare(playerLabel(b[0])))
+        .map(([uid, p]) => `<option value="${escapeHtml(uid)}">${escapeHtml(playerLabel(uid))}${p.teamId ? ` (in ${escapeHtml((state.teams[p.teamId] || {}).name || 'a team')})` : ''}</option>`).join('');
+    if ([...select.options].some(o => o.value === current)) select.value = current;
+}
+
+$('adminTeamForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const message = $('adminTeamMessage');
+    const name = $('adminTeamName').value.trim();
+    const check = validateTeamName(name);
+    if (!check.valid) return showFormMessage(message, check.error, 'error');
+    const button = e.target.querySelector('button[type="submit"]');
+    button.disabled = true;
+    try {
+        await services.identity.teams.adminCreate(name, $('adminTeamPolicy').value, $('adminTeamCaptain').value);
+        $('adminTeamName').value = '';
+        showFormMessage(message, `Created ${name}.${checkNameContent(name).questionable ? ' Its name is cheeky, so it\'s flagged.' : ''}`, 'success');
+    } catch (error) {
+        showFormMessage(message, error.message, 'error');
+    } finally {
+        button.disabled = false;
+    }
+});
+
+$('adminTeamList').addEventListener('click', async (e) => {
+    const button = e.target.closest('[data-dissolve]');
+    if (!button) return;
+    e.preventDefault();
+    const team = state.teams[button.dataset.dissolve];
+    const reason = prompt(`Dissolve ${team ? team.name : 'this team'}? Every member is removed; its history (land won, points) is kept.\n\nReason (recorded in the audit log):`);
+    if (reason === null) return;
+    button.disabled = true;
+    try {
+        await services.identity.teams.adminDissolve(button.dataset.dissolve, reason);
+    } catch (error) {
+        alert('Could not dissolve the team: ' + error.message);
+        button.disabled = false;
+    }
+});
+
+// Show one team (e.g. from an alert)
+export function showTeam(teamId) {
+    const team = state.teams[teamId];
+    if (!team) return;
+    $('teamSearch').value = team.name;
+    $('showDissolved').checked = Boolean(team.dissolved);
+    openTeams.add(teamId);
+    renderTeams();
+}
+
+// Show one player's team, or them among the players without a team
+export function showPlayer(userId) {
+    const player = state.players[userId];
+    $('teamSearch').value = player && player.name ? player.name : '';
+    if (player && player.teamId) openTeams.add(player.teamId);
+    renderTeams();
 }
 
 $('teamSearch').addEventListener('input', renderTeams);

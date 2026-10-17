@@ -48,6 +48,7 @@ operation, its input and output.
   | quests v1 | `quests_v1` | `entry.enter`, `entry.withdraw` |
   | audit v1 | `audit_v1` | `log.page` (organisers), `client.report` (any player) |
   | pii v1 | `pii_v1` | `reveal` (organisers, with a passkey grant and a reason) |
+  | alerts v1 | `alerts_v1` | `alert.update` (organisers: acknowledge, resolve, reopen) |
 
 - Clients call it through `createApiClient(...)('identity', 1)`.
 - **Breaking changes** get a new version (`identity_v2`), deployed alongside the old one until no
@@ -77,7 +78,7 @@ everything the server computes.
 | identity | `players` (public: nickname, presence, team, running totals), `identityPrivate` (encrypted: email, real name, sign-in details), `teams`, `invites`, `admins`, `passkeys`, `webauthnChallenges`, `stepUpGrants` |
 | quest-engine | `quests`, `entries`, `questEvents`, `points`, `questOutcomes` |
 | territory | `territories`, `ledger`, `activities`, `conflicts`, `sessions` (+ `chunks`), `settings` |
-| platform | `events` (audit log, hash-chained), `auditChain` (chain head), the `<project>-audit-log` bucket (locked copy) |
+| platform | `events` (audit log, hash-chained), `auditChain` (chain head), the `<project>-audit-log` bucket (locked copy), `alerts` |
 
 When an engine needs another's data, it asks that engine's service. For example:
 - The quest engine gets a player's team from `identity.getPlayer`.
@@ -136,10 +137,31 @@ What it refuses:
 
 Look-alike spellings are caught too: "b1g d1ck", "f u c k", "titz", "fvck".
 
+There's a middle tier: cheeky but allowed names. A milder body-part word with only a size word
+("Big Balls of Fire", "Big Bum Bags") is accepted but marked `questionable`. That raises an alert
+for organisers, and the admin Teams tab flags it in amber; names that break the rules are flagged
+in red.
+
 On sign-in, a nickname that breaks the rules (or is the account's real name) is cleared, and the
-player is asked for a new one. Refusals and clearances are audited. The admin Teams tab flags any
-name that breaks the rules. Add words to the lists in `names.js`, and examples to
+player is asked for a new one. Refusals and clearances are audited. Add words to the lists in `names.js`, and examples to
 `tests/names.test.js`.
+
+## Alerts
+
+`packages/platform/src/alerts-server.js` keeps a list of things organisers should look at, on the
+admin page's Alerts tab. Any engine can call `alerts.raise({ key, type, severity, title, detail,
+subject })`.
+- **Severity** is info, warning or critical.
+- **Same key, same alert:** raising an alert with an existing key counts it again instead of adding
+  a new one, and reopens it if it was resolved.
+- **Raised today:**
+  - questionable names;
+  - audit events: organiser rights granted or removed, passkeys added or removed, failed passkey
+    checks, personal data viewed, refused nickname attempts.
+
+  The `FROM_AUDIT` table maps audit events to alerts.
+- **Working an alert:** organisers acknowledge or resolve it with a note through `alerts_v1`. Every
+  change is audited.
 
 ## Personal data and the audit log
 

@@ -3,7 +3,7 @@
  * tests can run it against an in-memory database (tests/support/fake-firestore.js) and a local vault.
  */
 
-import { createAuditService } from '@questconquer/platform/server';
+import { createAuditService, createAlertService } from '@questconquer/platform/server';
 import { createIdentityService } from '@questconquer/identity/server';
 import { createQuestService } from '@questconquer/quest-engine/server';
 import { createTerritoryService } from '@questconquer/territory/server';
@@ -16,15 +16,18 @@ import { createChangeAuditor } from './change-audit.js';
  *   vault: the PII vault (Cloud KMS in production)
  *   bucket: the audit bucket for the locked copy, or null
  *   webauthn: { origins } the site addresses passkeys may be used from
- * @returns {Object} { identity, quests, territory, audit, changes }
+ * @returns {Object} { identity, quests, territory, audit, alerts, changes }
  */
 export function createGameServer({ db, FieldValue, logger = console, vault, bucket = null, webauthn = {} }) {
   // The game's quest metrics (land, flags) are a plugin to the generic quest engine
   installTerritoryQuests();
 
   const audit = createAuditService({ db, FieldValue, vault, bucket, logger });
-  const identity = createIdentityService({ db, FieldValue, audit, vault, webauthn });
+  const alerts = createAlertService({ db, isAdmin: uid => identity.isAdmin(uid) });
+  const identity = createIdentityService({ db, FieldValue, audit, vault, webauthn, alerts });
   audit.useIdentity(identity);
+  audit.useAlerts(alerts);
+  alerts.useAudit(audit);
   const questSources = {};   // filled in by the game below (quests read its activities, ledger and territories)
   const quests = createQuestService({
     db, identity, audit, logger, sources: questSources,
@@ -37,5 +40,5 @@ export function createGameServer({ db, FieldValue, logger = console, vault, buck
   Object.assign(questSources, territory.questRecordSources);
   const changes = createChangeAuditor({ audit });
 
-  return { identity, quests, territory, audit, changes };
+  return { identity, quests, territory, audit, alerts, changes };
 }

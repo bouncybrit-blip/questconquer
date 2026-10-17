@@ -23,6 +23,7 @@
             <button data-section="builder">Quest builder</button>
             <button data-section="teams">Teams</button>
             <button data-section="settings">Settings</button>
+            <button data-section="alerts">Alerts <span id="alertBadge" class="badge"></span></button>
             <button data-section="audit">Audit log</button>
         </nav>
 
@@ -34,7 +35,37 @@
             <div id="adminQuestList" class="admin-quest-grid"><div class="empty">No quests yet</div></div>
         </section>
 
+        <section id="section-alerts" class="admin-section">
+            <div class="audit-filters">
+                <label class="field">Show
+                    <select id="alertFilter">
+                        <option value="active">Open and acknowledged</option>
+                        <option value="open">Open only</option>
+                        <option value="all">All, including resolved</option>
+                    </select>
+                </label>
+            </div>
+            <div class="quest-meta" id="alertSummary"></div>
+            <div id="alertList" class="admin-alert-list"><div class="empty">Loading alerts…</div></div>
+        </section>
+
         <section id="section-teams" class="admin-section">
+            <form id="adminTeamForm" class="admin-card admin-team-create">
+                <h3>Create a team</h3>
+                <div class="inline-fields">
+                    <label class="field">Name <input type="text" id="adminTeamName" maxlength="50" placeholder="Team name" /></label>
+                    <label class="field">Who can join
+                        <select id="adminTeamPolicy">
+                            <option value="open">Anyone (open team)</option>
+                            <option value="invite">Invited players only</option>
+                        </select>
+                    </label>
+                    <label class="field">Captain <select id="adminTeamCaptain"></select></label>
+                    <button type="submit" class="small finish">Create team</button>
+                </div>
+                <p class="quest-meta">Without a captain, the first player to join leads the team. A player made captain leaves their current team.</p>
+                <div id="adminTeamMessage" class="message"></div>
+            </form>
             <div class="audit-filters">
                 <label class="field">Search <input type="text" id="teamSearch" placeholder="Team or player nickname" /></label>
                 <label class="check"><input type="checkbox" id="showDissolved" /> Show dissolved teams</label>

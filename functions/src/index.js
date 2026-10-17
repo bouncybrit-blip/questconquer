@@ -7,6 +7,7 @@
  *   quests_v1            quest API (enter, withdraw)                                  callable
  *   audit_v1             audit API (read the log, device reports)                     callable
  *   pii_v1               reveal personal data after a passkey step-up                  callable, runs as pii-reveal
+ *   alerts_v1            organisers acknowledge and resolve alerts                    callable
  *   processSession       finished activity → territory claim                          on sessions/{id} write
  *   finishStaleSessions  abandoned and unprocessed activities                         every 15 minutes
  *   evaluateQuests       quest standings, points and outcomes                         every 5 minutes
@@ -38,7 +39,7 @@ const vault = createKmsVault({
   keyVersion: `projects/${PROJECT}/locations/us-central1/keyRings/questconquer/cryptoKeys/pii/cryptoKeyVersions/1`
 });
 
-const { identity, quests, territory, audit, changes } = createGameServer({
+const { identity, quests, territory, audit, alerts, changes } = createGameServer({
   db: getFirestore(),
   FieldValue,
   logger,
@@ -55,6 +56,7 @@ const firebase = { onCall, HttpsError, logger };
 export const identity_v1 = toCallable(identity.api, firebase);
 export const quests_v1 = toCallable(quests.api, firebase);
 export const audit_v1 = toCallable(audit.api, firebase);
+export const alerts_v1 = toCallable(alerts.api, firebase);
 // The only function that runs as the account allowed to decrypt
 export const pii_v1 = toCallable(audit.piiApi, firebase, { serviceAccount: 'pii-reveal@' });
 

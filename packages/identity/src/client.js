@@ -152,7 +152,10 @@ function createIdentityClient({ firebase, db, auth, api }) {
       remove: userId => api('team.remove', { userId }),
       makeCaptain: userId => api('team.makeCaptain', { userId }),
       setPolicy: joinPolicy => api('team.setPolicy', { joinPolicy }),
-      dissolve: () => api('team.dissolve')
+      dissolve: () => api('team.dissolve'),
+      // Organisers only
+      adminCreate: (name, joinPolicy, captainId) => api('team.adminCreate', { name, joinPolicy, captainId: captainId || null }),
+      adminDissolve: (teamId, reason) => api('team.adminDissolve', { teamId, reason })
     },
 
     captainOf,

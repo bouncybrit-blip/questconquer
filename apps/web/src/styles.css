@@ -1137,7 +1137,7 @@ body.audit-page {
     background: white;
     border-radius: 8px;
     margin-bottom: 12px;
-    max-width: 520px;
+    max-width: 760px;
 }
 
 .admin-section {
@@ -1224,6 +1224,73 @@ body.audit-page {
 .chip-rule.warn {
     background: #fee2e2;
     color: #991b1b;
+}
+
+.chip-rule.caution {
+    background: #fef3c7;
+    color: #92400e;
+}
+
+.admin-team-create {
+    margin-bottom: 14px;
+}
+
+.admin-team-actions {
+    margin-top: 8px;
+}
+
+.admin-alert-list {
+    display: grid;
+    gap: 8px;
+}
+
+.admin-alert {
+    background: white;
+    border-radius: 8px;
+    padding: 10px 14px;
+    border-left: 4px solid #94a3b8;
+    display: grid;
+    gap: 4px;
+}
+
+.admin-alert.critical { border-left-color: #dc2626; }
+.admin-alert.warning { border-left-color: #f59e0b; }
+.admin-alert.info { border-left-color: #3b82f6; }
+.admin-alert.resolved { opacity: 0.6; }
+
+.admin-alert-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px;
+}
+
+.alert-severity {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    border-radius: 4px;
+    padding: 1px 6px;
+}
+
+.alert-severity.critical { background: #fee2e2; color: #991b1b; }
+.alert-severity.warning { background: #fef3c7; color: #92400e; }
+.alert-severity.info { background: #dbeafe; color: #1e40af; }
+
+.alert-status {
+    margin-left: auto;
+    font-size: 12px;
+    color: #64748b;
+}
+
+.admin-alert-detail {
+    font-size: 13px;
+}
+
+.admin-alert-actions {
+    display: flex;
+    gap: 6px;
 }
 
 .team-note {

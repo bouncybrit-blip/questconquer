@@ -14,14 +14,22 @@ const allowed = [
 
 const refused = [
   'big dick 69', 'her tits are huge', 'B1g D1ck', 'BigDick69', 'Dick 69', 'Big Dicks', 'Suck My Dick', 'mydick', 'Dick and Balls',
-  'my balls', 'Huge Balls', 'ballsdeep', 'Kinky Balls', 'Nice Ass', 'Big Booty Judy', 'Grab her butt', 'b00bs', '80085', 'Tits McGee',
+  'my balls', 'ballsdeep', 'balls deep', 'Kinky Balls', 'Nice Ass', 'Grab her butt', 'Suck my nuts', 'b00bs', '80085', 'Tits McGee',
   'f u c k', 'S.e.x Machine', 'Fvck yeah', 'phuck', 'fuuuuck', 'FuckWit', 'motherfucker', 'cunts united', 'Sh1t Happens', 'bitches',
   'Pussy Patrol', 'Wet Pussy', 'Sexy Walkers', 'XXX Runners', 'Porn Stars', 'Milf Hunters', 'Nude Runners', 'Slut Walk', 'Horny Hikers',
   'Cum Together', 'Anal Probe', 'B1g T1tz', 'boobz', 'Nice Buttz'
 ];
 
-test('ordinary names and innuendo are allowed', () => {
+// Cheeky but allowed: accepted, and flagged for organisers
+const questionable = ['Big Balls of Fire', 'Big Bum Bags', 'Huge Balls', 'Big Booty Judy', 'Hard Nuts', 'Great Balls of Fire', 'BigBum Brigade'];
+
+test('ordinary names and innuendo are allowed, and not flagged', () => {
   expect(allowed.filter(name => !checkNameContent(name).ok)).toEqual([]);
+  expect(allowed.filter(name => checkNameContent(name).questionable)).toEqual([]);
+});
+
+test('cheeky names are allowed but flagged as questionable', () => {
+  expect(questionable.filter(name => !(checkNameContent(name).ok && checkNameContent(name).questionable))).toEqual([]);
 });
 
 test('swearing, slurs and sexual names are refused, however they are spelled', () => {

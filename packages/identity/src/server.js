@@ -12,6 +12,11 @@
  *   team.makeCaptain { userId }          → { captainId }   captain only
  *   team.setPolicy { joinPolicy }        → { joinPolicy }  captain only: 'open' | 'invite'
  *   team.dissolve {}                     → { dissolved }   captain only; history (land, points) is kept
+ *   team.adminCreate { name, joinPolicy, captainId? } → { teamId }   organisers; without a captain, the
+ *                                         first player to join becomes captain
+ *   team.adminDissolve { teamId, reason } → { dissolved }  organisers
+ *
+ * Questionable (cheeky but allowed) nicknames and team names raise an alert for organisers.
  *
  *   profile.checkIn {}                   → { nicknameNeeded }  on every sign-in: records the account's
  *                                         email and real name in the encrypted private profile; clears a
@@ -41,7 +46,7 @@
 import * as webauthnLibrary from '@simplewebauthn/server';
 import { ApiError, defineApi } from '@questconquer/platform';
 import { captainOf, validateTeamName } from './teams.js';
-import { validateNickname } from './names.js';
+import { validateNickname, isQuestionableName } from './names.js';
 
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const GRANT_TTL_MS = 5 * 60 * 1000;
@@ -52,9 +57,10 @@ const RECENT_SIGN_IN_MS = 10 * 60 * 1000;
  *   db (Firestore admin), FieldValue
  *   audit: { log(event, context) }
  *   vault: { seal(value, aad) } for the private profile
+ *   alerts: { raise(alert) } for organisers (optional)
  *   webauthn: { origins: [allowed page origins], rpName } (+ library functions, replaceable in tests)
  */
-function createIdentityService({ db, FieldValue, audit, vault, webauthn = {} }) {
+function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, alerts = null }) {
   const players = () => db.collection('players');
   const teams = () => db.collection('teams');
   const invites = () => db.collection('invites');
@@ -91,6 +97,15 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {} }) 
     const increments = row => Object.fromEntries(Object.entries(row).map(([field, n]) => [field, FieldValue.increment(n)]));
     for (const [id, row] of Object.entries(playerRows)) tx.set(players().doc(id), increments(row), { merge: true });
     for (const [id, row] of Object.entries(teamRows)) tx.set(teams().doc(id), increments(row), { merge: true });
+  }
+
+  // Cheeky but allowed names: organisers get an alert (once per name)
+  async function flagName(kind, id, name) {
+    if (!alerts || !isQuestionableName(name)) return;
+    await alerts.raise({
+      key: `name:${kind}:${id}:${name.toLowerCase()}`, type: 'questionable_name', severity: 'info',
+      title: kind === 'team' ? 'Questionable team name' : 'Questionable nickname', detail: name, subject: { kind, id }
+    });
   }
 
   async function isAdmin(userId) {
@@ -187,6 +202,8 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {} }) 
 
   async function joinTeam(userId, team) {
     await players().doc(userId).set({ teamId: team.id, teamJoinedAt: Date.now() }, { merge: true });
+    // A team set up by an organiser without a captain: the first to join leads it
+    if (team.name && !captainOf(team)) await teams().doc(team.id).update({ captainId: userId, founder: userId });
     // Any other pending invitations to this team are no longer needed
     const pending = await invites().where('toUserId', '==', userId).where('status', '==', 'pending').get();
     for (const doc of pending.docs) {
@@ -260,6 +277,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {} }) 
         if (player.name === value) return { name: value };
         await players().doc(context.uid).set({ name: value, nameChangedAt: Date.now() }, { merge: true });
         await audit.log({ type: 'nickname_change', userId: context.uid, userName: value, from: player.name || null, to: value }, context);
+        await flagName('player', context.uid, value);
         return { name: value };
       },
 
@@ -407,8 +425,46 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {} }) 
         });
         await joinTeam(userId, { id: ref.id });
         await log('team_create', userId, { newTeamId: ref.id, teamName: name });
+        await flagName('team', ref.id, name);
         return { teamId: ref.id };
       }),
+
+      'team.adminCreate': async ({ name: rawName, joinPolicy, captainId }, context) => {
+        await requireAdminUser(context);
+        const name = String(rawName || '').trim();
+        const check = validateTeamName(name);
+        if (!check.valid) throw new ApiError('invalid-argument', check.error);
+        const taken = (await teams().get()).docs
+          .some(doc => !doc.data().dissolved && String(doc.data().name || '').toLowerCase() === name.toLowerCase());
+        if (taken) throw new ApiError('already-exists', 'A team with that name already exists');
+        if (joinPolicy === 'invite' && !captainId) {
+          throw new ApiError('invalid-argument', 'An invite-only team needs a captain to send the invitations');
+        }
+        let captain = null;
+        if (captainId) {
+          const doc = await players().doc(String(captainId)).get();
+          if (!doc.exists) throw new ApiError('not-found', 'That player no longer exists');
+          captain = { id: doc.id, ...doc.data() };
+          await leaveCurrentTeam(captain.id, captain);
+        }
+        const ref = await teams().add({
+          name, captainId: captain ? captain.id : null, founder: captain ? captain.id : null,
+          joinPolicy: joinPolicy === 'invite' ? 'invite' : 'open', createdAt: new Date().toISOString(), createdBy: context.uid
+        });
+        if (captain) await joinTeam(captain.id, { id: ref.id });
+        await logTeamEvent('team_create', context.uid, { newTeamId: ref.id, teamName: name, byOrganiser: true, captainId: captain ? captain.id : null }, context);
+        await flagName('team', ref.id, name);
+        return { teamId: ref.id };
+      },
+
+      'team.adminDissolve': async ({ teamId, reason }, context) => {
+        await requireAdminUser(context);
+        const team = await loadTeam(teamId);
+        const why = String(reason || '').trim().slice(0, 300) || 'dissolved by an organiser';
+        await dissolve(team.id, context.uid, `organiser: ${why}`);
+        await logTeamEvent('team_admin_dissolve', context.uid, { dissolvedTeamId: team.id, teamName: team.name, reason: why, severity: 'high' }, context);
+        return { dissolved: true };
+      },
 
       'team.join': withPlayer(async (data, userId, player, log) => {
         const team = await loadTeam(data.teamId);
