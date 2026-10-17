@@ -1329,6 +1329,77 @@ body.audit-page {
     }
 }
 
+/* --- Quests tab views --- */
+
+.quest-views {
+    display: flex;
+    gap: 4px;
+    background: #e2e8f0;
+    border-radius: 8px;
+    padding: 3px;
+    margin-bottom: 10px;
+}
+
+.quest-views button {
+    flex: 1;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    padding: 7px 4px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #475569;
+    cursor: pointer;
+}
+
+.quest-views button.active {
+    background: white;
+    color: #1e3a8a;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.15);
+}
+
+.quest-views .count:not(:empty) {
+    display: inline-block;
+    min-width: 18px;
+    margin-left: 2px;
+    border-radius: 9px;
+    background: #cbd5e1;
+    color: #1e293b;
+    font-size: 11px;
+    padding: 0 5px;
+}
+
+.quest-entry-cost {
+    font-size: 13px;
+    font-weight: 600;
+    color: #1e40af;
+    margin: 4px 0;
+}
+
+.result-line {
+    font-size: 14px;
+    margin: 6px 0 2px;
+}
+
+.result-line.won b { color: #a16207; }
+.result-line.completed b { color: #15803d; }
+.result-line.failed b { color: #b91c1c; }
+.result-line.cancelled b { color: #64748b; }
+
+.quest-card.hidden-result {
+    opacity: 0.6;
+}
+
+.show-hidden[hidden] {
+    display: none;
+}
+
+.show-hidden {
+    display: block;
+    margin-top: 8px;
+    font-size: 13px;
+}
+
 /* --- Quest cards: goal, rule chips, progress, markers --- */
 
 .quest-goal {

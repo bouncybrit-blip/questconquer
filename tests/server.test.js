@@ -340,3 +340,44 @@ describe('identity: teams, captains and invitations', () => {
     }
   });
 });
+
+describe('lasting quest results', () => {
+  const w = world();
+  const now = Date.now();
+
+  beforeAll(() => {
+    w.write('players/alice', { name: 'Alice', teamId: 'red' });
+    w.write('players/bob', { name: 'Bob', teamId: 'red' });
+    w.write('players/cara', { name: 'Cara', teamId: 'blue' });
+    w.write('teams/red', { name: 'Red' });
+    w.write('teams/blue', { name: 'Blue' });
+    w.write('activities/a1', { userId: 'alice', teamId: 'red', distanceKm: 6, mode: 'gps', counted: true, timestamp: now - 150 * 60e3 });
+    w.write('activities/a2', { userId: 'cara', teamId: 'blue', distanceKm: 4, mode: 'gps', counted: true, timestamp: now - 140 * 60e3 });
+  });
+
+  test('when a quest is final, each participant gets a result with the details, their outcome and points', async () => {
+    w.write('quests/done', { title: 'Most distance', description: 'Walk the most', metric: 'distance', participants: 'players',
+      startsAt: now - 3 * H, endsAt: now - H, goal: { kind: 'leaderboard' }, rewards: { places: [100, 60] } });
+    await w.quests.evaluateAll();
+    expect(w.get('questResults/done_alice')).toMatchObject({ userId: 'alice', title: 'Most distance', outcome: 'won', rank: 1, of: 2, points: 100, winner: 'Alice', score: '6.00 km' });
+    expect(w.get('questResults/done_cara')).toMatchObject({ outcome: 'completed', rank: 2, points: 60, winner: 'Alice' });
+    expect(w.get('quests/done').resultsWrittenAt).toBeTruthy();
+  });
+
+  test('results stay after the quest is deleted, and a hidden result stays hidden when rewritten', async () => {
+    w.write('questResults/done_alice', { hidden: true }, true);
+    const before = w.get('quests/done');
+    await w.store.delete('quests/done');
+    await w.quests.onQuestDeleted('done', before);   // already final: nothing to change
+    expect(w.get('questResults/done_alice')).toMatchObject({ title: 'Most distance', outcome: 'won', hidden: true });
+  });
+
+  test('a quest deleted before it ends leaves its entrants a cancelled result', async () => {
+    const live = { title: 'Team 20 km', metric: 'distance', participants: 'teams', startsAt: now - 3 * H, endsAt: now + H,
+      goal: { kind: 'target', target: 20 }, entry: { required: true } };
+    w.write('quests/live', live);
+    w.write('entries/live_bob', { questId: 'live', userId: 'bob', teamId: 'red', enteredAt: now - 3 * H, status: 'active' });
+    await w.quests.onQuestDeleted('live', live);
+    expect(w.get('questResults/live_bob')).toMatchObject({ title: 'Team 20 km', outcome: 'cancelled', teamName: 'Red', rank: null, winner: null });
+  });
+});

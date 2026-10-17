@@ -80,7 +80,13 @@ const watch = collection => onDocumentWrittenWithAuthContext({ document: `${coll
     event.data.after.exists ? event.data.after.data() : null,
     { authType: event.authType, authId: event.authId }
   ));
-export const auditQuestChanges = watch('quests');
+// Quests: audited, and a deleted quest's players keep their results
+export const auditQuestChanges = onDocumentWrittenWithAuthContext({ document: 'quests/{id}', retry: false }, async (event) => {
+  const before = event.data.before.exists ? event.data.before.data() : null;
+  const after = event.data.after.exists ? event.data.after.data() : null;
+  await changes.record('quests', event.params.id, before, after, { authType: event.authType, authId: event.authId });
+  if (before && !after) await quests.onQuestDeleted(event.params.id, before);
+});
 export const auditSettingsChanges = watch('settings');
 export const auditPlayerChanges = watch('players');
 export const auditAdminChanges = watch('admins');

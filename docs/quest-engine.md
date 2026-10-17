@@ -209,6 +209,24 @@ Original plan, for reference:
    rules table: pick a metric, participants and goal, then only the relevant settings appear, plus
    map tools for flags, markers and areas.
 
+## Players' view and lasting results
+
+The app's Quests tab has three views:
+- **Participating** (the default): quests the player has entered, and open quests they or their
+  team have scored in. Shows progress and standings.
+- **Available**: quests they could join, with the cost to enter. That's free, a fee (free while
+  payments are off), or "no entry needed" for open quests.
+- **Past results**: one card per finished quest they took part in. It shows the dates, goal, their
+  outcome, rank, score and points, and the winner.
+
+Past results come from `questResults/{questId}_{userId}`, which the server writes when a quest's
+results are final.
+- **Deleted quests:** the results survive. A quest deleted before it ends gives its entrants a
+  "cancelled" result.
+- **Finished quests from before this feature** get their results on the next scoring run.
+- **Hiding:** players can hide results from their own list and show them again. That's the only
+  field they can change.
+
 ## Decisions
 
 - **Quest points and territory are separate rankings**, not one combined score.

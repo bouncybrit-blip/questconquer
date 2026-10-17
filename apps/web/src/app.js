@@ -429,6 +429,11 @@ function loadData() {
         invalidate('flags', 'panel');
     });
 
+    questClient.subscribeMyResults(userId, (list) => {
+        myResults = list;
+        invalidate('panel');
+    });
+
     // Organisers get a link to the admin page (admin.html checks again before showing anything)
     identity.isAdmin(userId).then((admin) => {
         isAdmin = admin;
@@ -1326,22 +1331,130 @@ function renderMyStats() {
     $('myQuestRecord').textContent = `${me.questsWon || 0} / ${me.questsFailed || 0}`;
 }
 
+// --- Quests tab: Participating (default), Available, Past results ---
+
+let questView = 'participating';
+let myResults = [];   // lasting results kept by the server, even for deleted quests
+
+const RESULT_LABELS = {
+    won: { text: '🏆 Won', css: 'won' },
+    completed: { text: '✓ Completed', css: 'completed' },
+    failed: { text: '✗ Not completed', css: 'failed' },
+    cancelled: { text: 'Cancelled by the organisers', css: 'cancelled' },
+    took_part: { text: 'Took part', css: 'completed' }
+};
+
+// The server's standings are authoritative (and final once the quest is settled);
+// until its first run, work them out here from the same records
+function questStandings(raw, status, now) {
+    if (status === 'upcoming') return [];
+    const saved = raw.final || raw.live;
+    return saved && saved.standings ? saved.standings : QuestRules.standings(raw, questRecords(), now, { paymentsEnabled });
+}
+
+// Taking part: entered an entry quest, or scored in one that's open to everyone
+function isTakingPart(quest, standings) {
+    if (quest.entry.required) return entries.some(e => e.questId === quest.id && e.userId === userId && e.status === 'active');
+    return standings.some(row => isMine(row.key));
+}
+
+function sortQuests(questsToSort) {
+    return questsToSort.map(q => q).sort((a, b) => (a.status === 'active' ? 0 : 1) - (b.status === 'active' ? 0 : 1) || a.quest.endsAt - b.quest.endsAt);
+}
+
 function renderQuests() {
     const now = Date.now();
-    const order = { active: 0, upcoming: 1, ended: 2 };
-    const visible = quests
-        .filter(q => QUEST_METRICS[QuestRules.normalize(q).metric])
-        .map(q => ({ quest: q, status: QuestRules.status(q, now) }))
-        .filter(({ quest, status }) => status !== 'ended' || now - quest.endsAt < 30 * DAY)
-        .sort((a, b) => order[a.status] - order[b.status] ||
-            (a.status === 'ended' ? b.quest.endsAt - a.quest.endsAt : a.quest.endsAt - b.quest.endsAt));
+    const participating = [];
+    const available = [];
+    const finishing = [];   // ended, results not final yet
+    for (const raw of quests) {
+        const quest = QuestRules.normalize(raw);
+        if (!QUEST_METRICS[quest.metric]) continue;
+        const status = QuestRules.status(raw, now);
+        const standings = questStandings(raw, status, now);
+        const mine = isTakingPart(quest, standings);
+        const item = { quest: raw, status, standings };
+        if (status === 'ended') {
+            if (mine && !myResults.some(r => r.questId === raw.id)) finishing.push(item);
+        } else if (mine) {
+            participating.push(item);
+        } else {
+            available.push(item);
+        }
+    }
+    const hiddenCount = myResults.filter(r => r.hidden).length;
+    const showHidden = $('showHiddenResults').checked;
+    const past = myResults.filter(r => showHidden || !r.hidden);
 
-    const activeCount = visible.filter(v => v.status === 'active').length;
-    $('questBadge').textContent = activeCount || '';
-    questList.innerHTML = visible.length === 0
-        ? '<div class="empty">No quests right now. Check back soon.</div>'
-        : visible.map(({ quest, status }) => questCard(quest, status, now)).join('');
+    $('questBadge').textContent = participating.concat(available).filter(i => i.status === 'active').length || '';
+    $('countParticipating').textContent = participating.length || '';
+    $('countAvailable').textContent = available.length || '';
+    $('countPast').textContent = myResults.length - hiddenCount || '';
+    document.querySelectorAll('#questViews button').forEach(b => b.classList.toggle('active', b.dataset.view === questView));
+    $('showHiddenRow').hidden = questView !== 'past' || hiddenCount === 0;
+    $('hiddenCount').textContent = `(${hiddenCount})`;
+
+    if (questView === 'participating') {
+        questList.innerHTML = participating.length
+            ? sortQuests(participating).map(({ quest, status, standings }) => questCard(quest, status, now, standings)).join('')
+            : `<div class="empty">You're not taking part in any quests right now.${available.length ? ` <a href="#" data-view-link="available">See ${available.length} available quest${available.length === 1 ? '' : 's'}</a>` : ''}</div>`;
+    } else if (questView === 'available') {
+        questList.innerHTML = available.length
+            ? sortQuests(available).map(({ quest, status, standings }) => questCard(quest, status, now, standings, { available: true })).join('')
+            : '<div class="empty">No other quests open right now. Check back soon.</div>';
+    } else {
+        const cards = [
+            ...finishing.map(({ quest, standings }) => questCard(quest, 'ended', now, standings, { finishing: true })),
+            ...past.map(resultCard)
+        ];
+        questList.innerHTML = cards.length ? cards.join('') : '<div class="empty">No past quests yet. Your results appear here when a quest ends.</div>';
+    }
 }
+
+// A finished quest, from the lasting result (works even if the quest was deleted)
+function resultCard(r) {
+    const label = RESULT_LABELS[r.outcome] || RESULT_LABELS.took_part;
+    const gone = !quests.some(q => q.id === r.questId);
+    const place = r.rank ? `${ordinal(r.rank)} of ${r.of}` : '';
+    const facts = [place, r.score, r.timeMs != null && r.completed ? QuestRules.formatDuration(r.timeMs) : '', r.points ? `+${r.points} pts` : ''].filter(Boolean).join(' · ');
+    return `
+        <div class="quest-card ended result ${r.hidden ? 'hidden-result' : ''}">
+            <div class="quest-meta">${escapeHtml(new Date(r.startsAt).toLocaleDateString())} – ${escapeHtml(new Date(r.endsAt).toLocaleDateString())} · ${escapeHtml(r.metricLabel || '')}${gone ? ' · quest since removed' : ''}</div>
+            <h4>${escapeHtml(r.title)}</h4>
+            ${r.description ? `<p>${escapeHtml(r.description)}</p>` : ''}
+            ${r.goal ? `<div class="quest-goal">${escapeHtml(r.goal)}</div>` : ''}
+            <div class="result-line ${label.css}"><b>${label.text}</b>${facts ? ` · ${escapeHtml(facts)}` : ''}</div>
+            ${r.teamName ? `<div class="quest-meta">For ${escapeHtml(r.teamName)}${r.yourPart ? ` · your part ${escapeHtml(r.yourPart)}` : ''}</div>` : ''}
+            ${r.winner ? `<div class="quest-meta">Winner: ${escapeHtml(r.winner)}</div>` : ''}
+            <button class="small secondary" data-hide-result="${escapeHtml(r.id)}" data-hidden="${r.hidden ? '1' : ''}">${r.hidden ? 'Show in my results' : 'Hide'}</button>
+        </div>`;
+}
+
+function ordinal(n) {
+    const s = ['th', 'st', 'nd', 'rd'];
+    const v = n % 100;
+    return n + (s[(v - 20) % 10] || s[v] || s[0]);
+}
+
+// What it costs to take part
+function entryText(quest) {
+    if (!quest.entry.required) {
+        return quest.participants === 'teams' && !myTeamId()
+            ? 'No entry needed: join a team and its activities count'
+            : 'No entry needed: your activities count automatically';
+    }
+    const fee = quest.entry.fee && quest.entry.fee.amount > 0 ? quest.entry.fee : null;
+    if (!fee) return 'Entry: free';
+    return paymentsEnabled ? `Entry: ${fee.amount} ${fee.currency}` : `Entry: ${fee.amount} ${fee.currency}, free while we're testing`;
+}
+
+document.getElementById('questViews').addEventListener('click', (e) => {
+    const button = e.target.closest('[data-view]');
+    if (!button) return;
+    questView = button.dataset.view;
+    renderQuests();
+});
+$('showHiddenResults').addEventListener('change', renderQuests);
 
 function questRecords() {
     return { activities, ledger, questEvents, entries, territories: allTerritories };
@@ -1355,7 +1468,7 @@ function questChips(quest) {
         .map(chip => `<span class="chip-rule">${escapeHtml(chip)}</span>`).join('');
 }
 
-function questCard(raw, status, now) {
+function questCard(raw, status, now, standingsIn = null, { available = false, finishing = false } = {}) {
     const quest = QuestRules.normalize(raw);
     const metric = QUEST_METRICS[quest.metric];
     const target = QuestRules.target(quest);
@@ -1363,12 +1476,7 @@ function questCard(raw, status, now) {
         : status === 'upcoming' ? `Starts in ${QuestRules.formatDuration(quest.startsAt - now)}`
         : `Ended ${new Date(quest.endsAt).toLocaleDateString()}`;
 
-    // The server's standings are authoritative (and final once the quest is settled);
-    // until its first run, work them out here from the same records
-    const saved = raw.final || raw.live;
-    const standings = status === 'upcoming' ? []
-        : saved && saved.standings ? saved.standings
-        : QuestRules.standings(quest, questRecords(), now, { paymentsEnabled });
+    const standings = standingsIn || questStandings(raw, status, now);
 
     const doneMark = (row) => quest.goal.kind !== 'leaderboard' && row.completed
         ? ` ✓${row.timeMs != null ? ` ${QuestRules.formatDuration(row.timeMs)}` : ''}` : '';
@@ -1390,8 +1498,9 @@ function questCard(raw, status, now) {
 
     // Outcome once it's over
     let result = '';
+    if (finishing) result = '<div class="quest-meta">The quest has ended: your result will be final within 15 minutes.</div>';
     if (status === 'ended' && standings.length) {
-        result = `<div class="quest-winner">🏆 ${escapeHtml(competitorName(standings[0].key))} wins</div>`;
+        result += `<div class="quest-winner">🏆 ${escapeHtml(competitorName(standings[0].key))} leads</div>`;
         const outcome = QuestRules.outcomes(quest, standings, quest.endsAt + QUEST_SETTLE_GRACE_MS + 1).find(o => isMine(o.key));
         if (outcome) result += `<div class="quest-you">Your result: ${{ won: '🏆 Won', completed: '✓ Completed', failed: '✗ Failed' }[outcome.outcome]}</div>`;
     }
@@ -1426,6 +1535,8 @@ function questCard(raw, status, now) {
             ${quest.description ? `<p>${escapeHtml(quest.description)}</p>` : ''}
             <div class="quest-goal">${escapeHtml(QuestRules.describeGoal(quest))}</div>
             <div class="quest-chips">${questChips(quest)}</div>
+            ${available ? `<div class="quest-entry-cost">${escapeHtml(entryText(quest))}</div>` : ''}
+            ${available && standings.length ? `<div class="quest-meta">${standings.length} ${quest.participants === 'teams' ? 'team' : 'player'}${standings.length === 1 ? '' : 's'} taking part</div>` : ''}
             ${teamless}
             ${flags}${markers}
             ${you}
@@ -1440,6 +1551,20 @@ questList.addEventListener('click', async (e) => {
     if (e.target.closest('[data-goto-team]')) {
         e.preventDefault();
         goToTeamPage();
+        return;
+    }
+    const viewLink = e.target.closest('[data-view-link]');
+    if (viewLink) {
+        e.preventDefault();
+        questView = viewLink.dataset.viewLink;
+        renderQuests();
+        return;
+    }
+    const hide = e.target.closest('[data-hide-result]');
+    if (hide) {
+        hide.disabled = true;
+        questClient.setResultHidden(hide.dataset.hideResult, !hide.dataset.hidden)
+            .catch(error => { showToast('Could not update: ' + error.message, 'quests'); hide.disabled = false; });
         return;
     }
     const target = e.target.closest('[data-show], [data-enter], [data-withdraw]');

@@ -52,6 +52,13 @@ service cloud.firestore {
     match /questOutcomes/{id} {
       allow read: if signedIn();
     }
+    // Each player's lasting quest results: their own to read, and to hide or show again
+    match /questResults/{id} {
+      allow read: if signedIn() && resource.data.userId == request.auth.uid;
+      allow update: if member() && resource.data.userId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['hidden'])
+        && request.resource.data.hidden is bool;
+    }
 
     // Activities in progress: the device uploads the route in chunks while recording,
     // then marks the session finished; the server does the rest and writes the result

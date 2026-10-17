@@ -122,7 +122,13 @@
         <section id="tab-ranks" class="tab"></section>
 
         <section id="tab-quests" class="tab">
+            <div class="quest-views" id="questViews" role="tablist">
+                <button data-view="participating" class="active">Participating <span class="count" id="countParticipating"></span></button>
+                <button data-view="available">Available <span class="count" id="countAvailable"></span></button>
+                <button data-view="past">Past results <span class="count" id="countPast"></span></button>
+            </div>
             <div id="questList"><div class="empty">No quests yet</div></div>
+            <label class="check show-hidden" id="showHiddenRow" hidden><input type="checkbox" id="showHiddenResults" /> <span>Show hidden results <span id="hiddenCount"></span></span></label>
         </section>
 
         <section id="tab-help" class="tab help">

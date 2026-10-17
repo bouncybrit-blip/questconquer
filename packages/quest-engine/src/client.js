@@ -9,6 +9,9 @@
  *   quests.enter(questId) / quests.withdraw(questId)  through the quests API; a team quest without a
  *                                                     team fails with error.details.reason 'needs-team'
  *   quests.loadRecords(questId)  { questEvents, entries } for one quest (e.g. a dry run)
+ *   quests.subscribeMyResults(userId, cb)  cb([result])  the player's lasting quest results (kept even
+ *                                                     if a quest is deleted)
+ *   quests.setResultHidden(resultId, hidden)          hide a result from the player's own list, or show it again
  *   quests.admin.publish(definition) → id / .update(id, fields) / .end(id) / .remove(id)
  *                                                     organisers only (database rules check)
  *
@@ -30,6 +33,13 @@ function createQuestClient({ db, api }) {
     subscribeQuests: cb => live('quests', cb),
     subscribeEntries: cb => live('entries', cb),
     subscribeEvents: cb => live('questEvents', cb),
+
+    subscribeMyResults: (userId, cb) => db.collection('questResults').where('userId', '==', userId).onSnapshot((snapshot) => {
+      const results = [];
+      snapshot.forEach(doc => results.push({ id: doc.id, ...doc.data() }));
+      cb(results.sort((a, b) => b.endsAt - a.endsAt));
+    }, error => console.error('Failed to load quest results:', error)),
+    setResultHidden: (resultId, hidden) => db.collection('questResults').doc(resultId).update({ hidden: Boolean(hidden) }),
 
     enter: questId => api('entry.enter', { questId }),
     withdraw: questId => api('entry.withdraw', { questId }),

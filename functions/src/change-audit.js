@@ -7,7 +7,7 @@
 
 // Fields the server itself keeps on these records (not worth an audit event each time)
 const SERVER_FIELDS = {
-  quests: ['live', 'final', 'finalized'],
+  quests: ['live', 'final', 'finalized', 'resultsWrittenAt'],
   players: ['teamId', 'teamJoinedAt', 'questPoints', 'questsWon', 'questsCompleted', 'questsFailed',
     'activeSince', 'activeMode', 'lastActiveAt', 'updatedAt', 'lastSeenAt']
 };
