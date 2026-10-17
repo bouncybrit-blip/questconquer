@@ -76,7 +76,15 @@ function createStravaService({ db, audit, config, fetch: http = globalThis.fetch
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ client_id: clientId, client_secret: clientSecret, ...body })
     });
-    if (!res.ok) throw new ApiError('failed-precondition', 'Strava refused the connection: please connect again', { reason: 'strava-auth' });
+    if (!res.ok) {
+      // Strava says what it rejected (e.g. AuthorizationCode/code or Application/client_secret); no secrets in it
+      let problem = null;
+      try {
+        const body = await res.json();
+        problem = (body.errors || []).map(e => `${e.resource}.${e.field}: ${e.code}`).join('; ') || null;
+      } catch (error) { /* no details */ }
+      throw new ApiError('failed-precondition', 'Strava refused the connection: please connect again', { reason: 'strava-auth', strava: problem });
+    }
     return res.json();
   }
 
