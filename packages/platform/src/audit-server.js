@@ -3,7 +3,10 @@
  *
  * - Only the server writes audit events. Players' devices report what only they can see (e.g. a
  *   GPX check) through the API, and those are stamped with the caller's account, server time,
- *   IP address and device, and marked as client-reported.
+ *   IP address and device, and marked as client-reported. Devices may only report CLIENT_TYPES.
+ * - Who did it (actor) and where it came from (source) are set by the server code that calls
+ *   log(), never taken from the event's data, so data a player supplied can't pose as the server.
+ *   Only server events raise alerts.
  * - Personal data in an event (PII_FIELDS: email, real name, IP, device, GPS routes, file names)
  *   is sealed into one encrypted envelope (`pii`); the rest stays readable for investigations.
  * - sealPending() (every few minutes) chains new events: each gets a sequence number and a hash
@@ -30,6 +33,10 @@ const PII_FIELDS = ['email', 'realName', 'ip', 'userAgent', 'device', 'route', '
 // Fields the server sets; a client report can't supply them
 const RESERVED = ['id', 'type', 'userId', 'userName', 'teamId', 'timestamp', 'recordedAt', 'source', 'actor', 'pii', 'piiFields',
   'seq', 'prevHash', 'hash', 'sealed', 'sealedAt', 'clientEventId'];
+// What a device may report (anything security-relevant is recorded by the server itself)
+const CLIENT_TYPES = ['activity_start', 'activity_resume', 'activity_cancel', 'gpx_check'];
+// Set by log() itself, never from the event
+const SERVER_SET = ['actor', 'source', 'recordedAt', 'pii', 'piiFields', 'seq', 'prevHash', 'hash', 'sealed', 'sealedAt'];
 const MAX_REPORT_BYTES = 20000;
 const SEAL_BATCH = 200;
 const REVEAL_REASON_MIN = 8;
@@ -59,16 +66,19 @@ function createAuditService({ db, FieldValue, vault, bucket = null, logger = con
    * context) are added as personal data.
    * @param {Object} event - { type, userId, … }
    * @param {Object} context - the API caller ({ uid, signInProvider, ip, userAgent }) or omitted for server jobs
-   * @param {Object} options - { id } to choose the document ID (idempotent writes)
+   * @param {Object} options
+   *   id: the document ID (idempotent writes)
+   *   actor: who made the change, when it isn't the API caller (e.g. a console edit seen by a trigger)
+   *   source: 'server' (default) or 'client' for device reports
    * @returns {Promise<string>} event ID
    */
-  async function log(event, context = null, { id = null } = {}) {
+  async function log(event, context = null, { id = null, actor = null, source = 'server' } = {}) {
     const ref = id ? events().doc(id) : events().doc();
     const now = Date.now();
     const pii = {};
     const doc = {};
     for (const [key, value] of Object.entries(event)) {
-      if (value === undefined) continue;
+      if (value === undefined || SERVER_SET.includes(key)) continue;
       if (PII_FIELDS.includes(key)) { if (value !== null) pii[key] = value; } else doc[key] = value;
     }
     if (context && context.ip) pii.ip = context.ip;
@@ -77,15 +87,15 @@ function createAuditService({ db, FieldValue, vault, bucket = null, logger = con
       ...doc,
       timestamp: doc.timestamp || now,
       recordedAt: now,
-      source: doc.source || 'server',
-      actor: doc.actor || actorOf(context || {}),
+      source: source === 'client' ? 'client' : 'server',
+      actor: actor || actorOf(context || {}),
       piiFields: Object.keys(pii).sort(),
       sealed: false
     }));
     record.pii = Object.keys(pii).length ? await vault.seal(pii, `events/${ref.id}`) : null;
     await ref.set(record);
-    // Security-relevant events also raise an alert for organisers
-    if (alerts) {
+    // Security-relevant events also raise an alert for organisers (only the server's own events)
+    if (alerts && record.source === 'server') {
       try {
         await alerts.fromAuditEvent(record, ref.id);
       } catch (error) {
@@ -202,7 +212,7 @@ function createAuditService({ db, FieldValue, vault, bucket = null, logger = con
       },
 
       'client.report': async ({ id, type, details = {} }, context) => {
-        if (typeof type !== 'string' || !/^[a-z_]{2,40}$/.test(type)) throw new ApiError('invalid-argument', 'Unknown event type');
+        if (!CLIENT_TYPES.includes(type)) throw new ApiError('invalid-argument', 'Unknown event type');
         if (JSON.stringify(details).length > MAX_REPORT_BYTES) throw new ApiError('invalid-argument', 'Event too large');
         const docId = id && /^[A-Za-z0-9_-]{6,40}$/.test(id) ? `c_${context.uid}_${id}` : null;
         if (docId && (await events().doc(docId).get()).exists) return { recorded: true };
@@ -215,10 +225,9 @@ function createAuditService({ db, FieldValue, vault, bucket = null, logger = con
           userId: context.uid,
           userName: player.name || null,
           teamId: player.teamId || null,
-          source: 'client',
           clientEventId: id || null,
           clientTime: typeof details.timestamp === 'number' ? details.timestamp : null
-        }, context, { id: docId });
+        }, context, { id: docId, source: 'client' });
         return { recorded: true };
       }
     }
@@ -268,4 +277,4 @@ function createAuditService({ db, FieldValue, vault, bucket = null, logger = con
   };
 }
 
-export { createAuditService, PII_FIELDS };
+export { createAuditService, PII_FIELDS, CLIENT_TYPES };

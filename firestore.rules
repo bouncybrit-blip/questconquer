@@ -74,7 +74,10 @@ service cloud.firestore {
         && resource.data.status == 'recording'
         && request.resource.data.status in ['recording', 'finished', 'cancelled']
         && request.resource.data.diff(resource.data).affectedKeys()
-             .hasOnly(['status', 'finishedAt', 'lastActivityAt', 'pointCount', 'diagnostics']);
+             .hasOnly(['status', 'finishedAt', 'lastActivityAt', 'pointCount', 'diagnostics'])
+        // GPS diagnostics: a small map (the server keeps only the keys it knows)
+        && (request.resource.data.get('diagnostics', null) == null
+            || (request.resource.data.diagnostics is map && request.resource.data.diagnostics.size() <= 20));
 
       match /chunks/{chunkId} {
         allow read: if signedIn()

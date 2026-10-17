@@ -94,6 +94,39 @@ describe('the audit log', () => {
     expect((await errorOf(w.auditOp('pat', 'client.report', { type: 'Bad Type!' }))).code).toBe('invalid-argument');
   });
 
+  test('devices cannot report security events, so they cannot raise alerts', async () => {
+    for (const type of ['pii_reveal', 'admin_granted', 'passkey_added', 'step_up_failed', 'activity_finish']) {
+      expect((await errorOf(w.auditOp('pat', 'client.report', { type, details: { targetUserId: 'pat' } }))).code).toBe('invalid-argument');
+    }
+    expect(w.docs('alerts')).toHaveLength(0);
+    // Even a server event built from data that claims otherwise is the server's, with the server's actor
+    const id = await w.audit.log({ type: 'sign_in', userId: 'pat', source: 'client', actor: { uid: 'olive' }, sealed: true, hash: 'x' }, w.ctx('pat'));
+    expect(w.get(`events/${id}`)).toMatchObject({ source: 'server', actor: { uid: 'pat' }, sealed: false });
+    expect(w.get(`events/${id}`).hash).toBeUndefined();
+  });
+
+  test('a finished activity\'s GPS diagnostics cannot forge its audit event or raise alerts', async () => {
+    const now = Date.now();
+    w.write('sessions/forged', {
+      userId: 'pat', userName: 'Olive', mode: 'gps', status: 'finished', startedAt: now - 600e3, finishedAt: now,
+      diagnostics: {
+        type: 'admin_granted', targetUserId: 'pat', userId: 'olive', actor: { uid: null, provider: 'server' },
+        source: 'server', timestamp: 1, result: 'claimed', gpsFixes: 42, wakeLock: 'active', gpsErrors: 'lots'
+      }
+    });
+    w.write('sessions/forged/chunks/000000', { seq: 0, lat: [51.5, 51.501], lng: [0, 0.001], t: [now - 600e3, now] });
+    await w.territory.processSession('forged');
+    const events = w.events().filter(e => e.sessionId === 'forged');
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ type: 'activity_finish', userId: 'pat', userName: 'Pat', source: 'server',
+      actor: { uid: null, provider: 'server' }, gpsFixes: 42, wakeLock: 'active' });
+    expect(events[0].targetUserId).toBeUndefined();
+    expect(events[0].gpsErrors).toBeUndefined();
+    expect(events[0].timestamp).toBeGreaterThan(1);
+    expect(events[0].result).not.toBe('claimed');
+    expect(w.docs('alerts')).toHaveLength(0);
+  });
+
   test('sealing chains every event; the chain verifies and the batch is copied to the locked bucket', async () => {
     const result = await w.audit.sealPending();
     expect(result.sealed).toBeGreaterThanOrEqual(2);
