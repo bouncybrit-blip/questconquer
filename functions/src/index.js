@@ -8,8 +8,9 @@
  *   audit_v1             audit API (read the log, device reports)                     callable
  *   pii_v1               reveal personal data after a passkey step-up                  callable, runs as pii-reveal
  *   alerts_v1            organisers acknowledge and resolve alerts                    callable
- *   strava_v1            connect Strava and import runs (needs STRAVA_CLIENT_ID and    callable
- *                        the STRAVA_CLIENT_SECRET secret)
+ *   strava_v1            connect Strava and import runs: only in projects with a      callable
+ *                        STRAVA_CLIENT_ID (functions/.env.<project>) and the
+ *                        STRAVA_CLIENT_SECRET secret; dev only for now
  *   processSession       finished activity → territory claim                          on sessions/{id} write
  *   finishStaleSessions  abandoned and unprocessed activities                         every 15 minutes
  *   evaluateQuests       quest standings, points and outcomes                         every 5 minutes
@@ -38,9 +39,11 @@ const PROJECT = process.env.GCLOUD_PROJECT || process.env.GOOGLE_CLOUD_PROJECT |
 const SITE_ORIGINS = [`https://${PROJECT}.web.app`, `https://${PROJECT}.firebaseapp.com`, 'http://localhost:8000', 'http://localhost:4173'];
 
 // Strava: the client ID is a setting (functions/.env.<project>), the client secret is in Secret Manager
-// (firebase functions:secrets:set STRAVA_CLIENT_SECRET)
+// (firebase functions:secrets:set STRAVA_CLIENT_SECRET). A project without a client ID (QA for now) has
+// no Strava function and doesn't need the secret; the app hides Strava when the function isn't there.
+const STRAVA_ENABLED = Boolean(process.env.STRAVA_CLIENT_ID);
 const STRAVA_CLIENT_ID = defineString('STRAVA_CLIENT_ID', { default: '' });
-const STRAVA_CLIENT_SECRET = defineSecret('STRAVA_CLIENT_SECRET');
+const STRAVA_CLIENT_SECRET = STRAVA_ENABLED ? defineSecret('STRAVA_CLIENT_SECRET') : null;
 
 // Personal data is sealed with the KMS key; only the pii-reveal account can open it
 const vault = createKmsVault({
@@ -55,9 +58,9 @@ const { identity, quests, territory, audit, alerts, changes, strava } = createGa
   vault,
   bucket: PROJECT ? getStorage().bucket(`${PROJECT}-audit-log`) : null,
   webauthn: { rpName: 'QuestConquer', origins: SITE_ORIGINS },
-  strava: {
+  strava: STRAVA_ENABLED ? {
     config: () => ({ clientId: STRAVA_CLIENT_ID.value(), clientSecret: STRAVA_CLIENT_SECRET.value(), origins: SITE_ORIGINS })
-  }
+  } : null
 });
 
 const firebase = { onCall, HttpsError, logger };
@@ -66,7 +69,7 @@ export const identity_v1 = toCallable(identity.api, firebase);
 export const quests_v1 = toCallable(quests.api, firebase);
 export const audit_v1 = toCallable(audit.api, firebase);
 export const alerts_v1 = toCallable(alerts.api, firebase);
-export const strava_v1 = toCallable(strava.api, firebase, { secrets: [STRAVA_CLIENT_SECRET] });
+export const strava_v1 = STRAVA_ENABLED ? toCallable(strava.api, firebase, { secrets: [STRAVA_CLIENT_SECRET] }) : undefined;
 // The only function that runs as the account allowed to decrypt
 export const pii_v1 = toCallable(audit.piiApi, firebase, { serviceAccount: 'pii-reveal@' });
 

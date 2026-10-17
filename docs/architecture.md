@@ -164,6 +164,8 @@ from their recent activities.
 
 **Keys and tokens:**
 - **Settings:** the Strava app's client ID is set in `functions/.env.<project>` (`STRAVA_CLIENT_ID`).
+  A project without one has no `strava_v1` function and needs no secret, and the app hides
+  Strava. Only dev has it for now: QA doesn't.
   The client secret is in Secret Manager (`firebase functions:secrets:set STRAVA_CLIENT_SECRET`).
 - **Players' tokens** are stored only encrypted, with a key derived from the client secret, in the
   server-only `stravaLinks` collection.
