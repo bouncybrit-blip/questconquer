@@ -60,26 +60,28 @@ python3 -m http.server 8000
    cd path/to/v0.1/functions && npm install
    ```
 
-## Environments: dev and prod
+## Environments: dev and QA
 
-There are two Firebase projects:
+There are two Firebase projects. Nothing is in production yet:
 
 | | Project | Website | Used by |
 |---|---|---|---|
-| **prod** | `territory-conquest-a668b` | https://territory-conquest-a668b.web.app | Live players |
-| **dev** | `questconquer-dev` | https://questconquer-dev.web.app | Testing; also `http://localhost` |
+| **qa** | `territory-conquest-a668b` | https://territory-conquest-a668b.web.app | Invited testers (blue **QA** badge) |
+| **dev** | `questconquer-dev` | https://questconquer-dev.web.app | Development; also `http://localhost` (orange **DEV** badge) |
 
-`firebase-config.js` picks the project from the page's address: only the live site's own
-addresses use prod; everything else uses dev and shows an orange **DEV** badge. On localhost you
-can add `?env=prod` to look at production (careful: live data).
+`firebase-config.js` picks the project from the page's address: only the QA site's own addresses
+use QA; everything else uses dev. On localhost you can add `?env=qa` to look at QA (careful:
+testers' data).
 
 The Firebase tool also defaults to **dev** (`.firebaserc`), so a plain `firebase deploy` never
-touches live players. Production deploys must say so with `--project prod`.
+touches testers. QA deploys must say so with `--project qa`. (The QA project kept its original
+Firebase ID, which can't be changed; its display name can be changed in the Firebase console under
+Project settings.)
 
 ## Branches
 
 ```
-main                      → prod (live players)
+qa                        → QA (invited testers)
 └── develop               → dev (questconquer-dev): the shared test environment
     ├── feature/ios-app        native iPhone app (Capacitor, background GPS, Sign in with Apple, App Store)
     ├── feature/android-app    native Android app (Capacitor, background GPS, Play Store)
@@ -88,7 +90,7 @@ main                      → prod (live players)
 ```
 
 - Work happens on a feature branch; finished pieces merge into `develop`, which is what runs on
-  the dev site. When `develop` is solid it merges into `main` and is deployed to prod.
+  the dev site. When `develop` is ready for testers it merges into `qa` and is deployed to QA.
 - Only `develop` deploys **server functions and rules** to dev (there is one copy of each per
   project). Feature branches test server changes locally first.
 - Feature branches can test **website** changes on their own preview link without replacing the
@@ -100,8 +102,8 @@ main                      → prod (live players)
 
 ## Deploying
 
-Workflow: work on a git branch → deploy to **dev** and test → merge into `main` → deploy `main`
-to **prod**.
+Workflow: work on a git branch → deploy to **dev** and test → merge into `qa` → deploy `qa`
+to **QA** for testers.
 
 Deploy in this order. The database rules stop browsers writing territories, so the server must be
 live first:
@@ -114,8 +116,8 @@ firebase deploy --only hosting            # the app
 firebase deploy --only firestore:rules    # lock territories, scores and records to the server
 ```
 
-Those go to **dev**. For **prod**, run the same commands from `main` with `--project prod`, e.g.
-`firebase deploy --only hosting --project prod`.
+Those go to **dev**. For **QA**, run the same commands from the `qa` branch with `--project qa`,
+e.g. `firebase deploy --only hosting --project qa`.
 
 The functions run in `us-central1`, matching both projects' Firestore location (`nam5`, US).
 

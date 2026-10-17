@@ -1,8 +1,8 @@
 // Firebase projects. These web configs are public by design; security comes from firestore.rules.
-// The live site uses production. Everything else (the dev site, localhost) uses the dev project,
-// so testing never touches live players' data.
+// The QA site (for invited testers) uses the QA project. Everything else (the dev site, localhost)
+// uses the dev project, so development never touches testers' data. There is no production yet.
 const FIREBASE_PROJECTS = {
-  prod: {
+  qa: {
     apiKey: "AIzaSyDMq8Vk3P3k7cDpk4RaZDYh4wMV1Vf7IGQ",
     authDomain: "territory-conquest-a668b.firebaseapp.com",
     projectId: "territory-conquest-a668b",
@@ -20,25 +20,26 @@ const FIREBASE_PROJECTS = {
   }
 };
 
-const PROD_HOSTS = ['territory-conquest-a668b.web.app', 'territory-conquest-a668b.firebaseapp.com'];
+const QA_HOSTS = ['territory-conquest-a668b.web.app', 'territory-conquest-a668b.firebaseapp.com'];
 
-// On your own computer, add ?env=prod to the address to look at production (careful: it's live data)
+// On your own computer, add ?env=qa to the address to look at QA (careful: it's testers' data)
 const FIREBASE_ENV = (() => {
   const local = ['localhost', '127.0.0.1'].includes(location.hostname);
   const requested = new URLSearchParams(location.search).get('env');
   if (local && FIREBASE_PROJECTS[requested]) return requested;
-  return PROD_HOSTS.includes(location.hostname) ? 'prod' : 'dev';
+  return QA_HOSTS.includes(location.hostname) ? 'qa' : 'dev';
 })();
 
 const firebaseConfig = FIREBASE_PROJECTS[FIREBASE_ENV];
 
-// Make it obvious when a page isn't talking to production
-if (FIREBASE_ENV !== 'prod') {
-  document.title = `[DEV] ${document.title}`;
+// Every environment is a test version for now: say which one
+{
+  const qa = FIREBASE_ENV === 'qa';
+  if (!qa) document.title = `[DEV] ${document.title}`;
   const badge = document.createElement('div');
-  badge.textContent = 'DEV';
-  badge.title = `Test project: ${firebaseConfig.projectId}`;
-  badge.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:3000;background:#f59e0b;color:#111;' +
+  badge.textContent = qa ? 'QA · test version' : 'DEV';
+  badge.title = qa ? 'Test version for invited testers: things may change or be reset' : `Development project: ${firebaseConfig.projectId}`;
+  badge.style.cssText = `position:fixed;left:8px;bottom:8px;z-index:3000;background:${qa ? '#3b82f6' : '#f59e0b'};color:${qa ? '#fff' : '#111'};` +
     'font:700 12px sans-serif;padding:3px 8px;border-radius:4px;pointer-events:none;opacity:0.9';
   document.body.appendChild(badge);
 }

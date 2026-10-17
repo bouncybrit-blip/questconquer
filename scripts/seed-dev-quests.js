@@ -19,7 +19,7 @@ const PROJECT = 'questconquer-dev';
 const store = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.config/configstore/firebase-tools.json'), 'utf8'));
 if (!store.tokens || !store.tokens.refresh_token) throw new Error('Not logged in: run `firebase login` first');
 const db = new Firestore({
-  projectId: PROJECT,   // dev only: this script never touches production
+  projectId: PROJECT,   // dev only: this script never touches QA
   credentials: {
     type: 'authorized_user',
     client_id: '563584335869-fgrhgmd47bqnekij5i8b5pr03ho849e6.apps.googleusercontent.com',
