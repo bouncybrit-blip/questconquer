@@ -1,0 +1,181 @@
+/**
+ * Territory Conquest's quest plugin: the quest metrics that only make sense in this game (land
+ * gained and held, capture the flag), and the flag helpers the claim process and the map use.
+ * Install it once, before quests are evaluated or shown: installTerritoryQuests().
+ */
+
+import * as turf from '@turf/turf';
+import { QuestRules, registerMetrics } from '@questconquer/quest-engine';
+import { TerritoryLib } from './territory-lib.js';
+
+// Flag capture events for one flag of a quest, oldest first
+function flagEvents(quest, records, flagIndex) {
+  return (records.questEvents || [])
+    .filter(e => e.questId === quest.id && e.kind !== 'marker' && e.flagIndex === flagIndex)
+    .sort((a, b) => a.timestamp - b.timestamp);
+}
+
+const TERRITORY_QUEST_METRICS = {
+  areaGained: {
+    label: 'Territory gained',
+    integer: false, uses: 'activities', mapElements: [],
+    unit: 'km²', dimension: 'area',
+    description: 'Land won minus land lost during the quest (land counts for the team it was won for)',
+    contributions: (quest, records) => {
+      // Gains come from an activity; check the quest's rules against it. Losses always count.
+      const activityByTerritory = new Map((records.activities || []).filter(a => a.territoryId).map(a => [a.territoryId, a]));
+      const eligible = new Set(QuestRules.eligibleActivities(quest, records));
+      return (records.ledger || [])
+        .filter(e => QuestRules.inWindow(quest, e.timestamp))
+        .filter((e) => {
+          if (e.reason !== 'gain') return true;
+          const activity = activityByTerritory.get(e.territoryId);
+          return !activity || eligible.has(activity);
+        })
+        .map(e => ({ playerId: e.userId, teamId: e.teamId || null, value: e.delta, at: e.timestamp }));
+    }
+  },
+
+  areaHeld: {
+    label: 'Territory held',
+    integer: false, uses: 'territories', mapElements: ['area'],
+    unit: 'km²', dimension: 'area',
+    description: 'Land held right now, optionally only the part inside the quest area',
+    snapshot: true,   // a current value, not a running total; the server freezes it when the quest ends
+    contributions: (quest, records, now) => (records.territories || []).map((t) => {
+      let area = t.feature ? TerritoryLib.areaKm2(t.feature) : (t.area || 0);
+      if (quest.map.area && t.feature) {
+        const inside = TerritoryLib.intersect(t.feature, quest.map.area);
+        area = inside ? TerritoryLib.areaKm2(inside) : 0;
+      }
+      return { playerId: t.userId, teamId: t.teamId || null, value: area, at: now };
+    }).filter(c => c.value > 0)
+  },
+
+  flagCaptures: {
+    label: 'Flag captures',
+    integer: true, uses: 'flags', mapElements: ['flags'],
+    unit: 'captures',
+    description: 'Times a flag was taken from someone else (re-enclosing your own flag does not count)',
+    contributions: (quest, records) => {
+      const out = [];
+      (quest.map.flags || []).forEach((flag, flagIndex) => {
+        let holder = flag.initialHolder || null;
+        for (const e of flagEvents(quest, records, flagIndex)) {
+          if (e.holderKey !== holder && QuestRules.inWindow(quest, e.timestamp)) {
+            out.push({ playerId: e.userId, teamId: e.teamId || null, value: 1, at: e.timestamp });
+          }
+          holder = e.holderKey;
+        }
+      });
+      return out;
+    }
+  },
+
+  flagHold: {
+    label: 'Flag hold time',
+    integer: false, uses: 'flags', mapElements: ['flags'], duration: true,
+    unit: 'min',
+    description: 'Total minutes the flags were held during the quest',
+    contributions: (quest, records, now) => {
+      const out = [];
+      const to = Math.min(quest.endsAt, now);
+      (quest.map.flags || []).forEach((flag, flagIndex) => {
+        const initial = flag.initialHolder || null;
+        let holder = { key: initial, playerId: QuestRules.playerFromKey(initial), teamId: QuestRules.teamFromKey(initial) };
+        let since = quest.startsAt;
+        const close = (until) => {
+          if (holder.key && until > since) {
+            out.push({ playerId: holder.playerId, teamId: holder.teamId, value: (until - since) / 60000, start: since, at: until });
+          }
+        };
+        for (const e of flagEvents(quest, records, flagIndex)) {
+          if (e.timestamp > to) break;
+          const next = { key: e.holderKey, playerId: e.userId || null, teamId: e.teamId || null };
+          if (e.timestamp <= quest.startsAt) {
+            holder = next;
+            continue;
+          }
+          close(e.timestamp);
+          holder = next;
+          since = e.timestamp;
+        }
+        close(to);
+      });
+      return out;
+    }
+  }
+};
+
+// The original fixed quest types that used these metrics
+const TERRITORY_LEGACY_TYPES = {
+  team_territory: { metric: 'areaGained', participants: 'teams' },
+  player_territory: { metric: 'areaGained', participants: 'players' },
+  capture_flag: { metric: 'flagHold', participants: 'teams' }
+};
+
+let installed = false;
+
+function installTerritoryQuests() {
+  if (installed) return;
+  installed = true;
+  registerMetrics(TERRITORY_QUEST_METRICS, TERRITORY_LEGACY_TYPES);
+}
+
+// Competitor key for flag holders: teams compete as teams, teamless players as themselves
+function holderKey(teamId, userId) {
+  return teamId ? `team:${teamId}` : `player:${userId}`;
+}
+
+/**
+ * Who holds a flag right now: the territory containing it (land counts for the team it was won for)
+ * @param {Object} flag - { lat, lng }
+ * @param {Array} territories - [{ userId, teamId, feature }]
+ * @returns {Object|null} { key, territory }
+ */
+function flagHolder(flag, territories) {
+  const point = turf.point([flag.lng, flag.lat]);
+  const territory = territories.find(t => t.feature && turf.booleanPointInPolygon(point, t.feature));
+  return territory ? { key: holderKey(territory.teamId, territory.userId), territory } : null;
+}
+
+/**
+ * Flag captures caused by a claim (run on the server): flags of upcoming or live flag quests
+ * inside the claimant's resulting territory. Works for new and original quest types.
+ * @returns {Array} [{ questId, flagIndex, holderKey, teamId, userId, timestamp }]
+ */
+function flagCaptures(quests, feature, ownerId, teamId, now = Date.now()) {
+  const events = [];
+  for (const raw of quests) {
+    const quest = QuestRules.normalize(raw);
+    if (!['flagCaptures', 'flagHold'].includes(quest.metric) || QuestRules.status(quest, now) === 'ended') continue;
+    (quest.map.flags || []).forEach((flag, flagIndex) => {
+      if (turf.booleanPointInPolygon(turf.point([flag.lng, flag.lat]), feature)) {
+        events.push({
+          questId: quest.id, flagIndex, holderKey: holderKey(teamId, ownerId),
+          teamId: teamId || null, userId: ownerId, timestamp: now
+        });
+      }
+    });
+  }
+  return events;
+}
+
+/**
+ * Quest hooks for the claim engine: flag captures when a claim encloses a flag, and GPS markers
+ * reached by an activity (for every live marker quest whose rules the activity meets).
+ */
+const territoryQuestHooks = {
+  claimEvents: flagCaptures,
+  activityEvents(quests, activity, points, times) {
+    const events = [];
+    for (const raw of quests) {
+      const quest = QuestRules.normalize(raw);
+      if (quest.metric !== 'markers' || !QuestRules.eligibleActivities(quest, { activities: [activity] }).length) continue;
+      events.push(...QuestRules.markerHits(quest, points, times, activity.userId, activity.teamId));
+    }
+    return events;
+  }
+};
+
+export { territoryQuestHooks, TERRITORY_QUEST_METRICS, TERRITORY_LEGACY_TYPES, installTerritoryQuests, flagEvents, flagHolder, flagCaptures, holderKey };

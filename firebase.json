@@ -1,18 +1,7 @@
 {
   "hosting": {
-    "public": ".",
+    "public": "apps/web/dist",
     "ignore": [
-      "firebase.json",
-      ".firebaserc",
-      "firestore.rules",
-      "firestore.indexes.json",
-      "functions/**",
-      "package-lock.json",
-      "plan",
-      "*.md",
-      "docs/**",
-      "scripts/**",
-      "_archive/**",
       "**/.*"
     ],
     "headers": [
@@ -25,6 +14,9 @@
           }
         ]
       }
+    ],
+    "predeploy": [
+      "test -f \"$PROJECT_DIR/apps/web/dist/index.html\" || (echo \"No website build: deploy with npm run deploy (it builds first)\" && exit 1)"
     ]
   },
   "firestore": {
@@ -38,10 +30,12 @@
       "ignore": [
         "node_modules",
         ".git",
-        "*.log"
+        "*.log",
+        "src",
+        "index.legacy.js"
       ],
       "predeploy": [
-        "mkdir -p \"$RESOURCE_DIR/shared\" && cp territory-lib.js conflict-resolver.js quests.js quest-engine.js claim-engine.js team-manager.js \"$RESOURCE_DIR/shared/\""
+        "test -f \"$RESOURCE_DIR/lib/index.js\" || (echo \"No server build: deploy with npm run deploy (it builds first)\" && exit 1)"
       ]
     }
   ]

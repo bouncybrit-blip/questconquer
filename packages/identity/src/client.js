@@ -1,0 +1,176 @@
+/**
+ * Identity client: what an app uses for sign-in, the player's profile, players and teams.
+ *
+ *   const identity = createIdentityClient({ firebase, db, auth, api });
+ *
+ *   identity.onSignIn(user => …, signedOut => …)       signed-in (non-anonymous) player, or the sign-in screen
+ *   identity.signIn.google() / .email(email, password) / .createAccount(email, password) / .resetPassword(email)
+ *   identity.signOut()
+ *   identity.checkIn()                                → { nicknameNeeded }  call after every sign-in: the server keeps
+ *                                                       the account's email and real name, encrypted, and never as the nickname
+ *   identity.setNickname(name)                        → { name }   checked by the server against the name rules
+ *   identity.profile.load(userId) / .save(userId, fields)   presence ({ activeSince, activeMode, lastActiveAt })
+ *   identity.isAdmin(userId)
+ *   identity.subscribePlayers(cb)  cb({ userId: player })     live
+ *   identity.subscribeTeams(cb)    cb([team])                 live, sorted by name
+ *   identity.subscribeInvites(cb)  cb([invite])               live
+ *   identity.teams.create(name, joinPolicy) / .join(teamId) / .leave() / .invite(userId) / .cancelInvite(inviteId)
+ *                 .respond(inviteId, accept) / .remove(userId) / .makeCaptain(userId) / .setPolicy(joinPolicy) / .dissolve()
+ *
+ *   identity.passkeys.list() / .add(label) / .remove(id)   organisers' passkeys (add and remove ask for a passkey
+ *                                                       when one exists)
+ *   identity.stepUp(purpose)                          → grantId   asks for the organiser's passkey; purpose 'pii' or 'passkey'
+ *   identity.organiser.status()                       → { admin, hasPasskey, canEnrol, session: { expiresAt } | null }
+ *   identity.organiser.start()                        → { expiresAt }   asks for the passkey: organiser tools work for 30 minutes
+ *
+ * Each subscribe returns an unsubscribe function. Team changes go through the identity API
+ * (server checks and audit log); profile fields go straight to the player's own record.
+ */
+
+import { startRegistration, startAuthentication } from '@simplewebauthn/browser';
+import { captainOf, validateTeamName, displayName } from './teams.js';
+import { validateNickname } from './names.js';
+
+/**
+ * @param {Object} deps
+ *   firebase: the Firebase compat namespace (for auth providers)
+ *   db, auth: Firestore and Auth (compat)
+ *   api: (op, payload) => Promise, for identity v1 (from createApiClient(...)('identity', 1))
+ */
+function createIdentityClient({ firebase, db, auth, api }) {
+  const live = (query, onDocs, label) => query.onSnapshot((snapshot) => {
+    const docs = [];
+    snapshot.forEach(doc => docs.push({ id: doc.id, ...doc.data() }));
+    onDocs(docs);
+  }, error => console.error(`Failed to load ${label}:`, error));
+
+  // Anonymous players (from before logins) are linked instead of replaced, keeping their user ID
+  const anonymousUser = () => (auth.currentUser && auth.currentUser.isAnonymous ? auth.currentUser : null);
+
+  const signIn = {
+    async google() {
+      const provider = new firebase.auth.GoogleAuthProvider();
+      const anonymous = anonymousUser();
+      if (!anonymous) return auth.signInWithPopup(provider);
+      try {
+        return await anonymous.linkWithPopup(provider);
+      } catch (error) {
+        // Google account already used elsewhere: sign in to that account instead
+        if (error.code !== 'auth/credential-already-in-use' || !error.credential) throw error;
+        return auth.signInWithCredential(error.credential);
+      }
+    },
+    email: (email, password) => auth.signInWithEmailAndPassword(email, password),
+    createAccount(email, password) {
+      const anonymous = anonymousUser();
+      if (!anonymous) return auth.createUserWithEmailAndPassword(email, password);
+      return anonymous.linkWithCredential(firebase.auth.EmailAuthProvider.credential(email, password));
+    },
+    resetPassword: email => auth.sendPasswordResetEmail(email)
+  };
+
+  // A passkey check now: the server sends a challenge, the device signs it, the server returns a short grant
+  async function stepUp(purpose) {
+    return (await passkeyCheck(purpose)).grantId;
+  }
+
+  async function passkeyCheck(purpose) {
+    const { challengeId, options } = await api('stepUp.options', { purpose });
+    const response = await startAuthentication({ optionsJSON: options });
+    return api('stepUp.verify', { challengeId, response, purpose });
+  }
+
+  return {
+    signIn,
+    checkIn: () => api('profile.checkIn'),
+    setNickname: name => api('profile.setNickname', { name }),
+    validateNickname,
+    stepUp,
+    organiser: {
+      status: () => api('organiser.status'),
+      start: async () => ({ expiresAt: (await passkeyCheck('organiser')).expiresAt })
+    },
+    passkeys: {
+      list: async () => (await api('passkey.list')).passkeys,
+      async add(label) {
+        let grantId = null;
+        const existing = (await api('passkey.list')).passkeys;
+        if (existing.length) grantId = await stepUp('passkey');
+        const { challengeId, options } = await api('passkey.registerOptions', { grantId });
+        const response = await startRegistration({ optionsJSON: options });
+        return api('passkey.register', { challengeId, response, label });
+      },
+      async remove(id) {
+        const grantId = await stepUp('passkey');
+        return api('passkey.remove', { id, grantId });
+      }
+    },
+    signOut: () => auth.signOut(),
+    currentUser: () => auth.currentUser,
+
+    // Calls signedIn(user) for a signed-in player, signedOut(anonymousUser|null) otherwise
+    onSignIn(signedIn, signedOut) {
+      return auth.onAuthStateChanged((user) => {
+        if (user && !user.isAnonymous) signedIn(user);
+        else signedOut(user || null);
+      });
+    },
+
+    profile: {
+      async load(userId) {
+        const doc = await db.collection('players').doc(userId).get();
+        return doc.exists ? doc.data() : null;
+      },
+      // Only the player's own presence; nicknames, teams and totals are kept by the server
+      save(userId, fields) {
+        return db.collection('players').doc(userId).set({ ...fields, updatedAt: Date.now() }, { merge: true });
+      }
+    },
+
+    async isAdmin(userId) {
+      try {
+        return (await db.collection('admins').doc(userId).get()).exists;
+      } catch (error) {
+        return false;
+      }
+    },
+
+    subscribePlayers(cb) {
+      return live(db.collection('players'), (docs) => {
+        const players = {};
+        docs.forEach(({ id, ...data }) => { players[id] = data; });
+        cb(players);
+      }, 'players');
+    },
+
+    subscribeTeams(cb) {
+      return live(db.collection('teams'), docs => cb(docs.sort((a, b) => (a.name || '').localeCompare(b.name || ''))), 'teams');
+    },
+
+    subscribeInvites(cb) {
+      return live(db.collection('invites'), cb, 'invites');
+    },
+
+    teams: {
+      create: (name, joinPolicy) => api('team.create', { name, joinPolicy }),
+      join: teamId => api('team.join', { teamId }),
+      leave: () => api('team.leave'),
+      invite: toUserId => api('team.invite', { toUserId }),
+      cancelInvite: inviteId => api('team.cancelInvite', { inviteId }),
+      respond: (inviteId, accept) => api('team.respond', { inviteId, accept: Boolean(accept) }),
+      remove: userId => api('team.remove', { userId }),
+      makeCaptain: userId => api('team.makeCaptain', { userId }),
+      setPolicy: joinPolicy => api('team.setPolicy', { joinPolicy }),
+      dissolve: () => api('team.dissolve'),
+      // Organisers only
+      adminCreate: (name, joinPolicy, captainId) => api('team.adminCreate', { name, joinPolicy, captainId: captainId || null }),
+      adminDissolve: (teamId, reason) => api('team.adminDissolve', { teamId, reason })
+    },
+
+    captainOf,
+    validateTeamName,
+    displayName
+  };
+}
+
+export { createIdentityClient };

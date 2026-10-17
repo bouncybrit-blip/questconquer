@@ -1,0 +1,47 @@
+/**
+ * The game's server, assembled from the engines' services. Kept free of Firebase imports, so
+ * tests can run it against an in-memory database (tests/support/fake-firestore.js) and a local vault.
+ */
+
+import { createAuditService, createAlertService } from '@questconquer/platform/server';
+import { createIdentityService } from '@questconquer/identity/server';
+import { createQuestService } from '@questconquer/quest-engine/server';
+import { createTerritoryService, createStravaService } from '@questconquer/territory/server';
+import { installTerritoryQuests } from '@questconquer/territory';
+import { createChangeAuditor } from './change-audit.js';
+
+/**
+ * @param {Object} deps
+ *   db (Firestore admin), FieldValue, logger
+ *   vault: the PII vault (Cloud KMS in production)
+ *   bucket: the audit bucket for the locked copy, or null
+ *   webauthn: { origins } the site addresses passkeys may be used from
+ *   strava: { config: () => ({ clientId, clientSecret, origins }), fetch } for Strava import (optional)
+ * @returns {Object} { identity, quests, territory, audit, alerts, changes, strava }
+ */
+export function createGameServer({ db, FieldValue, logger = console, vault, bucket = null, webauthn = {}, strava = null }) {
+  // The game's quest metrics (land, flags) are a plugin to the generic quest engine
+  installTerritoryQuests();
+
+  const audit = createAuditService({ db, FieldValue, vault, bucket, logger });
+  const alerts = createAlertService({ db, requireOrganiser: context => identity.requireOrganiser(context) });
+  const identity = createIdentityService({ db, FieldValue, audit, vault, webauthn, alerts });
+  audit.useIdentity(identity);
+  audit.useAlerts(alerts);
+  alerts.useAudit(audit);
+  const questSources = {};   // filled in by the game below (quests read its activities, ledger and territories)
+  const quests = createQuestService({
+    db, identity, audit, logger, sources: questSources,
+    settings: async () => {
+      const doc = await db.collection('settings').doc('game').get();
+      return doc.exists ? doc.data() : {};
+    }
+  });
+  const territory = createTerritoryService({ db, FieldValue, identity, quests, audit, logger });
+  Object.assign(questSources, territory.questRecordSources);
+  const changes = createChangeAuditor({ audit, alerts });
+
+  const stravaService = strava ? createStravaService({ db, audit, config: strava.config, fetch: strava.fetch }) : null;
+
+  return { identity, quests, territory, audit, alerts, changes, strava: stravaService };
+}

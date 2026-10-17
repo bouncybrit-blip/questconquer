@@ -1,0 +1,23 @@
+{
+  "name": "questconquer",
+  "private": true,
+  "description": "Territory Conquest: a GPS territory game built from reusable engines (identity, quests, territory)",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w apps/web",
+    "build": "npm run build -w apps/web && npm run build:functions",
+    "build:functions": "node scripts/build-functions.mjs",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "deploy": "npm run build && firebase deploy"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.0",
+    "happy-dom": "^15.11.7",
+    "vitest": "^2.1.0"
+  }
+}
