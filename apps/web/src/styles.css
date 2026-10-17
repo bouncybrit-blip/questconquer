@@ -1171,6 +1171,76 @@ body.audit-page {
     max-width: 480px;
 }
 
+.admin-team-grid {
+    display: grid;
+    gap: 10px;
+    margin-bottom: 16px;
+}
+
+.admin-team {
+    background: white;
+    border-radius: 8px;
+    padding: 10px 14px;
+}
+
+.admin-team.dissolved {
+    opacity: 0.7;
+}
+
+.admin-team summary {
+    cursor: pointer;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px 10px;
+}
+
+.admin-team-name {
+    font-weight: 700;
+    font-size: 15px;
+}
+
+.admin-team-stats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 18px;
+    font-size: 13px;
+    margin: 10px 0 8px;
+}
+
+#teamlessPlayers {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.teamless {
+    background: #f1f5f9;
+    border-radius: 12px;
+    padding: 3px 10px;
+    font-size: 13px;
+}
+
+.team-note {
+    font-size: 13px;
+    color: #475569;
+    margin-top: 6px;
+}
+
+.enrolment {
+    margin: 6px 0 8px;
+    font-size: 13px;
+}
+
+.enrolment summary {
+    cursor: pointer;
+    font-weight: 600;
+}
+
+.enrol-row {
+    margin: 3px 0 0 14px;
+}
+
 #adminQuestList .quest-card {
     background: white;
 }

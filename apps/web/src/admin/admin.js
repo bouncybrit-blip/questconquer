@@ -7,7 +7,8 @@
 
 import { QUEST_METRICS, QuestRules } from '@questconquer/quest-engine';
 import { RULES } from '@questconquer/territory';
-import { services, state, $, escapeHtml, showFormMessage } from './context.js';
+import { services, state, $, escapeHtml, showFormMessage, playerLabel, teamLabel } from './context.js';
+import { renderTeams } from './teams.js';
 import { builderDataChanged, builderShown, builderNew, builderLoad } from './quest-builder.js';
 import { startAudit } from './audit.js';
 
@@ -40,11 +41,16 @@ function startAdmin() {
         renderQuestList();
         builderDataChanged();
     });
-    identity.subscribePlayers((all) => { state.players = all; });
-    identity.subscribeTeams((list) => { state.teams = Object.fromEntries(list.map(({ id, ...team }) => [id, team])); });
+    // Players, teams, invitations and entries feed the Teams tab and who's enrolled in each quest
+    const peopleChanged = () => { renderQuestList(); renderTeams(); };
+    identity.subscribePlayers((all) => { state.players = all; peopleChanged(); });
+    identity.subscribeTeams((list) => { state.teams = Object.fromEntries(list.map(({ id, ...team }) => [id, team])); peopleChanged(); });
+    identity.subscribeInvites((list) => { state.invites = list; renderTeams(); });
+    questClient.subscribeEntries((list) => { state.entries = list; peopleChanged(); });
     territoryClient.subscribeTerritories((list) => {
         state.territories = list;
         builderDataChanged();
+        renderTeams();
     });
     territoryClient.subscribeSettings((settings) => {
         const km = Number(settings && settings.minPerimeterKm);
@@ -100,8 +106,8 @@ function renderQuestList() {
                 <div class="quest-chips">${metric ? QuestRules.ruleChips(quest).map(c => `<span class="chip-rule">${escapeHtml(c)}</span>`).join('') : ''}</div>
                 <div class="quest-meta">
                     ${escapeHtml(new Date(quest.startsAt).toLocaleString())} → ${escapeHtml(new Date(quest.endsAt).toLocaleString())}
-                    · ${leader.length} taking part
                 </div>
+                ${enrolment(raw, quest, leader)}
                 ${!raw.finalized ? `<button class="small finish" data-edit="${raw.id}">Edit</button>` : ''}
                 <button class="small secondary" data-duplicate="${raw.id}">Duplicate</button>
                 ${status !== 'ended' ? `<button class="small secondary" data-end="${raw.id}">End now</button>` : ''}
@@ -109,6 +115,51 @@ function renderQuestList() {
             </div>`;
     }).join('');
 }
+
+// Who's in a quest: entrants for entry quests (by team for team quests), otherwise who has scored
+const closedEnrolments = new Set();   // lists the organiser has collapsed (they start open)
+
+function enrolment(raw, quest, standings) {
+    const nameList = ids => ids.map(id => `<span title="${escapeHtml(id)}">${escapeHtml(playerLabel(id))}</span>`).join(', ');
+    const entries = state.entries.filter(e => e.questId === raw.id);
+    const active = entries.filter(e => e.status === 'active').sort((a, b) => a.enteredAt - b.enteredAt);
+    const withdrawn = entries.length - active.length;
+    let summary;
+    let body;
+    if (quest.entry.required) {
+        if (quest.participants === 'teams') {
+            const byTeam = {};
+            for (const e of active) (byTeam[e.teamId || ''] = byTeam[e.teamId || ''] || []).push(e.userId);
+            const teamIds = Object.keys(byTeam);
+            summary = `Enrolled: ${active.length} questor${active.length === 1 ? '' : 's'} in ${teamIds.length} team${teamIds.length === 1 ? '' : 's'}`;
+            body = teamIds.map(id => `<div class="enrol-row"><b>${escapeHtml(id ? teamLabel(id) : 'No team')}</b> (${byTeam[id].length}): ${nameList(byTeam[id])}</div>`).join('');
+        } else {
+            summary = `Enrolled: ${active.length} questor${active.length === 1 ? '' : 's'}`;
+            body = active.map(e => `<div class="enrol-row">${escapeHtml(playerLabel(e.userId))}${e.teamId ? ` <small>· ${escapeHtml(teamLabel(e.teamId))}</small>` : ''} <small>· entered ${escapeHtml(new Date(e.enteredAt).toLocaleString())}</small></div>`).join('');
+        }
+        if (withdrawn) body += `<div class="quest-meta">${withdrawn} withdrew</div>`;
+    } else {
+        // Open quests have no entry list: everyone whose activities count takes part
+        const teams = standings.filter(r => r.key.startsWith('team:')).map(r => r.key.slice(5));
+        const players = standings.filter(r => r.key.startsWith('player:')).map(r => r.key.slice(7));
+        summary = `Open to everyone · ${standings.length} ${quest.participants === 'teams' ? `team${standings.length === 1 ? '' : 's'}` : `questor${standings.length === 1 ? '' : 's'}`} taking part`;
+        body = teams.length ? teams.map(id => `<div class="enrol-row"><b>${escapeHtml(teamLabel(id))}</b></div>`).join('')
+            : players.length ? `<div class="enrol-row">${nameList(players)}</div>` : '';
+    }
+    return `
+        <details class="enrolment" data-quest="${raw.id}" ${closedEnrolments.has(raw.id) ? '' : 'open'}>
+            <summary>${escapeHtml(summary)}</summary>
+            ${body || '<div class="quest-meta">Nobody yet</div>'}
+        </details>`;
+}
+
+// Keep enrolment lists open across live updates
+$('adminQuestList').addEventListener('toggle', (e) => {
+    const details = e.target.closest && e.target.closest('details.enrolment');
+    if (!details) return;
+    if (details.open) closedEnrolments.delete(details.dataset.quest);
+    else closedEnrolments.add(details.dataset.quest);
+}, true);
 
 $('newQuestBtn').addEventListener('click', () => {
     builderNew();

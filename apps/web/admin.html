@@ -21,6 +21,7 @@
         <nav class="tabs admin-tabs">
             <button data-section="quests" class="active">Quests</button>
             <button data-section="builder">Quest builder</button>
+            <button data-section="teams">Teams</button>
             <button data-section="settings">Settings</button>
             <button data-section="audit">Audit log</button>
         </nav>
@@ -31,6 +32,17 @@
                 <button id="newQuestBtn" class="small finish">+ New quest</button>
             </div>
             <div id="adminQuestList" class="admin-quest-grid"><div class="empty">No quests yet</div></div>
+        </section>
+
+        <section id="section-teams" class="admin-section">
+            <div class="audit-filters">
+                <label class="field">Search <input type="text" id="teamSearch" placeholder="Team or player nickname" /></label>
+                <label class="check"><input type="checkbox" id="showDissolved" /> Show dissolved teams</label>
+            </div>
+            <div class="quest-meta" id="teamsSummary"></div>
+            <div id="adminTeamList" class="admin-team-grid"><div class="empty">Loading teams…</div></div>
+            <h3>Players without a team <span class="quest-meta" id="teamlessCount"></span></h3>
+            <div id="teamlessPlayers" class="admin-card"></div>
         </section>
 
         <section id="section-builder" class="admin-section">

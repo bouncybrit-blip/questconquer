@@ -15,8 +15,26 @@ export const state = {
     quests: [],
     territories: [],   // [{ id, userId, teamId, feature, ... }]
     players: {},       // userId -> { name, teamId }
-    teams: {}          // teamId -> { name, ... }
+    teams: {},         // teamId -> { name, ... }
+    entries: [],       // quest entries [{ questId, userId, teamId, enteredAt, status }]
+    invites: []        // team invitations
 };
+
+const PRESENCE_TIMEOUT_MS = 3 * 60000;
+
+// A player's nickname, or a short tag for players who haven't chosen one
+export function playerLabel(id) {
+    const player = state.players[id];
+    return (player && player.name) || `Player ${String(id || '').slice(0, 4)}`;
+}
+
+export function teamLabel(id) {
+    return (state.teams[id] && state.teams[id].name) || 'Unknown team';
+}
+
+export function isQuestingNow(player, now = Date.now()) {
+    return Boolean(player && player.activeSince) && now - (player.lastActiveAt || 0) < PRESENCE_TIMEOUT_MS;
+}
 
 export const $ = id => document.getElementById(id);
 
