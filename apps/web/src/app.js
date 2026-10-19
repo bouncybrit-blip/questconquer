@@ -147,6 +147,8 @@ toastEl.addEventListener('click', () => {
 const mobileQuery = window.matchMedia('(max-width: 700px)');
 const menuBtn = $('menuBtn');
 const bannerStartBtn = $('bannerStartBtn');
+const bannerStartLabel = $('bannerStartLabel');
+const bannerStartTime = $('bannerStartTime');
 const ranksDrop = $('ranksDrop');
 
 function isMobile() {
@@ -878,7 +880,8 @@ function updateClock() {
     const elapsed = Math.floor((Date.now() - startTime) / 1000);
     const pad = n => n.toString().padStart(2, '0');
     durationEl.textContent = `${pad(Math.floor(elapsed / 3600))}:${pad(Math.floor((elapsed % 3600) / 60))}:${pad(elapsed % 60)}`;
-    if (active) bannerStartBtn.innerHTML = `■ Stop<small>${durationEl.textContent}</small>`;
+    // Only the text changes (never the button's elements), so a tap during a tick still lands
+    if (active) bannerStartTime.textContent = durationEl.textContent;
 
     if (mode !== 'gps') return;
     gpsWatchdog();
@@ -900,7 +903,9 @@ function setControlsActive(isActive) {
     statusEl.classList.toggle('active', isActive);
     bannerStartBtn.disabled = false;
     bannerStartBtn.classList.toggle('active', isActive);
-    bannerStartBtn.innerHTML = isActive ? `■ Stop<small>${durationEl.textContent}</small>` : '▶ Start';
+    bannerStartLabel.textContent = isActive ? '■ Stop' : '▶ Start';
+    bannerStartTime.textContent = isActive ? durationEl.textContent : '';
+    bannerStartTime.hidden = !isActive;
 }
 
 function stopActivity() {
