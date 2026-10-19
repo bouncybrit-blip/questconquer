@@ -730,10 +730,19 @@ button.banner-start.active {
     background: #ef4444;
 }
 
+/* Taps on the label or the timer count as taps on the button itself */
+button.banner-start > * {
+    pointer-events: none;
+}
+
 button.banner-start small {
     display: block;
     font-size: 12px;
     font-weight: 600;
+}
+
+button.banner-start small[hidden] {
+    display: none;
 }
 
 button.menu-btn {

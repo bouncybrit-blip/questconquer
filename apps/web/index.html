@@ -24,7 +24,8 @@
             <div class="chip"><span class="chip-label">You</span><span class="chip-value" id="statYou">-</span></div>
         </div>
         <button id="ranksToggle" class="ranks-toggle desktop-only" aria-expanded="false">Ranks ▾</button>
-        <button id="bannerStartBtn" class="banner-start mobile-only">▶ Start</button>
+        <!-- Built once and only its text changes: iPhones drop a tap if the element under the finger is replaced mid-tap -->
+        <button id="bannerStartBtn" class="banner-start mobile-only"><span id="bannerStartLabel">▶ Start</span><small id="bannerStartTime" hidden></small></button>
         <button id="menuBtn" class="menu-btn mobile-only" aria-label="Menu" aria-expanded="false">☰</button>
     </header>
 
