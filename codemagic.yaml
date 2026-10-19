@@ -62,7 +62,7 @@ workflows:
         bundle_identifier: net.thekellysite.questconquer
       vars:
         APP_ENV: qa
-        APP_STORE_APPLE_ID: "0000000000"   # TODO: the app's Apple ID (App Store Connect → App Information)
+        APP_STORE_APPLE_ID: "6824525342"   # the app's Apple ID (App Store Connect → App Information)
     scripts:
       - *install
       - *web
