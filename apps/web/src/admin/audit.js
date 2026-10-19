@@ -56,7 +56,25 @@ const EVENT_LABELS = {
     step_up: 'Confirmed with passkey',
     step_up_failed: '⚠ Passkey check failed',
     pii_reveal: '⚠ Viewed personal data',
-    audit_view: 'Read the audit log'
+    audit_view: 'Read the audit log',
+    player_review: 'Opened a player\'s record',
+    player_suspended: '⚠ Suspended a player',
+    player_unsuspended: '⚠ Unlocked a player',
+    account_deleted: 'Deleted their account',
+    passkey_enrolment_opened: '⚠ Passkey enrolment opened',
+    admin_changed: 'Organiser record changed',
+    alert_update: 'Updated an alert',
+    team_admin_dissolve: 'Dissolved a team (organiser)',
+    nickname_refused: 'Nickname refused',
+    nickname_cleared: 'Nickname cleared',
+    strava_connected: 'Connected Strava',
+    strava_disconnected: 'Disconnected Strava',
+    strava_import: 'Imported from Strava'
+};
+
+const STEP_UP_PURPOSES = {
+    pii: 'to view personal data', passkey: 'to manage passkeys', organiser: 'to open the organiser tools',
+    review: 'to open a player\'s record', account: 'to suspend or unlock a player'
 };
 
 const MODE_LABELS = { gps: 'GPS', click: 'Click (test)', gpx: 'GPX upload' };
@@ -288,7 +306,19 @@ function summaryText(e) {
             return escapeHtml(e.label || '');
         case 'step_up':
         case 'step_up_failed':
-            return escapeHtml(e.purpose === 'pii' ? 'to view personal data' : 'to manage passkeys');
+            return `${escapeHtml(STEP_UP_PURPOSES[e.purpose] || e.purpose || '')}${e.targetUserId ? `: ${escapeHtml(playerName(e.targetUserId))}` : ''}`;
+        case 'player_review':
+        case 'player_suspended':
+        case 'player_unsuspended':
+            return `${escapeHtml(e.targetName || playerName(e.targetUserId))}<div class="reason">${escapeHtml(e.reason || '')}</div>`;
+        case 'alert_update':
+            return `${escapeHtml(e.alertType || '')} → ${escapeHtml(e.status || '')}${e.note ? `<div class="reason">${escapeHtml(e.note)}</div>` : ''}`;
+        case 'team_admin_dissolve':
+            return `${escapeHtml(e.teamName || '')}<div class="reason">${escapeHtml(e.reason || '')}</div>`;
+        case 'nickname_refused':
+            return escapeHtml(e.attempted || '');
+        case 'strava_import':
+            return `${escapeHtml(e.sportType || '')} · ${e.points || 0} points`;
         case 'gpx_check': {
             const issues = [...(e.rulesIssues || []), ...(e.blockers || [])];
             const facts = `${escapeHtml(e.gpxName || e.fileName || '')}${e.distanceKm != null ? ` · ${e.distanceKm.toFixed(2)} km` : ''}`;
@@ -511,4 +541,9 @@ async function drawRoute(e, coords) {
     }
 }
 
-export { startAudit };
+// For the Players tab: an event's label and its one-line summary (HTML, already escaped)
+function describeEvent(e) {
+    return { label: EVENT_LABELS[e.type] || e.type, summary: summaryText(e) };
+}
+
+export { startAudit, describeEvent };

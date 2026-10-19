@@ -7,7 +7,7 @@
 
 import { captainOf, checkNameContent, validateTeamName } from '@questconquer/identity';
 import { QuestRules } from '@questconquer/quest-engine';
-import { services, state, $, escapeHtml, playerLabel, isQuestingNow, showFormMessage } from './context.js';
+import { services, state, $, escapeHtml, playerLabel, isQuestingNow, showFormMessage, openPlayer } from './context.js';
 
 const openTeams = new Set();   // expanded team cards, kept across live updates
 let expandedOnce = false;
@@ -67,7 +67,7 @@ export function renderTeams() {
 
         const memberRows = members.map(([uid, p]) => `
             <tr>
-                <td>${isQuestingNow(p, now) ? '<span class="live-dot" title="Questing now"></span>' : ''}<span title="${escapeHtml(uid)}">${escapeHtml(playerLabel(uid))}</span>${flag(p.name)}</td>
+                <td>${isQuestingNow(p, now) ? '<span class="live-dot" title="Questing now"></span>' : ''}<a href="#" data-open-player="${escapeHtml(uid)}" title="Open in Players">${escapeHtml(playerLabel(uid))}</a>${flag(p.name)}</td>
                 <td>${uid === captain ? '👑 Captain' : 'Member'}</td>
                 <td>${escapeHtml(date(p.teamJoinedAt))}</td>
                 <td>${landHeld(uid).toFixed(2)}</td>
@@ -107,7 +107,7 @@ export function renderTeams() {
         .filter(([uid]) => !search || playerLabel(uid).toLowerCase().includes(search));
     $('teamlessCount').textContent = `(${teamless.length})`;
     $('teamlessPlayers').innerHTML = teamless.length
-        ? teamless.map(([uid, p]) => `<span class="teamless" title="${escapeHtml(uid)}">${isQuestingNow(p, now) ? '<span class="live-dot"></span>' : ''}${escapeHtml(playerLabel(uid))}${flag(p.name)}${p.questPoints ? ` <small>${Math.round(p.questPoints)} pts</small>` : ''}</span>`).join('')
+        ? teamless.map(([uid, p]) => `<span class="teamless" data-open-player="${escapeHtml(uid)}" title="Open in Players">${isQuestingNow(p, now) ? '<span class="live-dot"></span>' : ''}${escapeHtml(playerLabel(uid))}${flag(p.name)}${p.questPoints ? ` <small>${Math.round(p.questPoints)} pts</small>` : ''}</span>`).join('')
         : '<div class="empty">Everyone is in a team</div>';
 }
 
@@ -140,6 +140,16 @@ $('adminTeamForm').addEventListener('submit', async (e) => {
     }
 });
 
+// Player names open the player in the Players tab
+for (const id of ['adminTeamList', 'teamlessPlayers']) {
+    $(id).addEventListener('click', (e) => {
+        const link = e.target.closest('[data-open-player]');
+        if (!link) return;
+        e.preventDefault();
+        openPlayer(link.dataset.openPlayer);
+    });
+}
+
 $('adminTeamList').addEventListener('click', async (e) => {
     const button = e.target.closest('[data-dissolve]');
     if (!button) return;
@@ -163,14 +173,6 @@ export function showTeam(teamId) {
     $('teamSearch').value = team.name;
     $('showDissolved').checked = Boolean(team.dissolved);
     openTeams.add(teamId);
-    renderTeams();
-}
-
-// Show one player's team, or them among the players without a team
-export function showPlayer(userId) {
-    const player = state.players[userId];
-    $('teamSearch').value = player && player.name ? player.name : '';
-    if (player && player.teamId) openTeams.add(player.teamId);
     renderTeams();
 }
 

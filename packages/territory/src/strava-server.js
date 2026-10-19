@@ -282,7 +282,13 @@ function createStravaService({ db, audit, config, fetch: http = globalThis.fetch
     return true;
   }
 
-  return { api, forgetPlayer };
+  // For the organisers' review: connected or not (the tokens never leave the server)
+  async function playerFile(userId) {
+    const doc = await links().doc(userId).get();
+    return doc.exists ? { connected: true, connectedAt: doc.data().connectedAt || null, scope: doc.data().scope || null } : { connected: false };
+  }
+
+  return { api, forgetPlayer, playerFile };
 }
 
 export { createStravaService };

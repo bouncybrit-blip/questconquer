@@ -4,6 +4,7 @@
  */
 
 import { createAuditService, createAlertService } from '@questconquer/platform/server';
+import { guardApi } from '@questconquer/platform';
 import { createIdentityService } from '@questconquer/identity/server';
 import { createQuestService } from '@questconquer/quest-engine/server';
 import { createTerritoryService, createStravaService } from '@questconquer/territory/server';
@@ -48,6 +49,20 @@ export function createGameServer({ db, FieldValue, logger = console, vault, buck
   identity.onAccountDelete(uid => territory.forgetPlayer(uid));
   identity.onAccountDelete(uid => quests.forgetPlayer(uid));
   if (stravaService) identity.onAccountDelete(uid => stravaService.forgetPlayer(uid));
+
+  // An organiser reviewing a player: each engine adds its part of the record
+  identity.onPlayerFile('quests', uid => quests.playerFile(uid));
+  identity.onPlayerFile('territory', uid => territory.playerFile(uid));
+  if (stravaService) identity.onPlayerFile('strava', uid => stravaService.playerFile(uid));
+  identity.onPlayerFile('trail', uid => audit.eventsFor(uid));
+  identity.onPlayerFile('alerts', uid => alerts.aboutPlayer(uid));
+
+  // A suspended player: every API refuses them before any operation runs
+  const active = context => identity.assertActive(context);
+  for (const service of [identity, quests, audit, alerts, stravaService]) {
+    if (service) service.api = guardApi(service.api, active);
+  }
+  audit.piiApi = guardApi(audit.piiApi, active);
 
   return { identity, quests, territory, audit, alerts, changes, strava: stravaService };
 }

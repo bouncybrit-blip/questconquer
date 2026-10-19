@@ -2,7 +2,11 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
-    function member() { return signedIn() && request.auth.token.firebase.sign_in_provider != 'anonymous'; }
+    // Signed in with a real account, and not suspended (identity player.suspend; suspensions is server-only)
+    function member() {
+      return signedIn() && request.auth.token.firebase.sign_in_provider != 'anonymous'
+        && !exists(/databases/$(database)/documents/suspensions/$(request.auth.uid));
+    }
     function isAdmin() { return member() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)); }
     // Organiser tools need a live organiser session: a passkey check in the last 30 minutes, from this
     // same sign-in (identity stepUp 'organiser' writes organiserSessions/{uid}, server-only)
@@ -16,8 +20,8 @@ service cloud.firestore {
     // Players edit their own presence; nicknames (checked against the name rules), team membership and
     // quest totals are kept by the server.
     // Personal data (email, real name, sign-in details) is never here: it's encrypted in identityPrivate,
-    // which, like passkeys, webauthnChallenges, stepUpGrants, organiserSessions, auditChain, stravaLinks
-    // (encrypted Strava tokens) and stravaStates, only the server can reach (no rule = no access).
+    // which, like passkeys, webauthnChallenges, stepUpGrants, organiserSessions, suspensions, auditChain,
+    // stravaLinks (encrypted Strava tokens) and stravaStates, only the server can reach (no rule = no access).
     function serverTotals() { return ['name', 'nameChangedAt', 'teamId', 'teamJoinedAt', 'questPoints', 'questsWon', 'questsCompleted', 'questsFailed', 'lastSeenAt']; }
     match /players/{uid} {
       allow read: if signedIn();
