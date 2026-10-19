@@ -39,6 +39,7 @@
             <button data-section="quests" class="active">Quests</button>
             <button data-section="builder">Quest builder</button>
             <button data-section="teams">Teams</button>
+            <button data-section="players">Players</button>
             <button data-section="settings">Settings</button>
             <button data-section="alerts">Alerts <span id="alertBadge" class="badge"></span></button>
             <button data-section="audit">Audit log</button>
@@ -64,6 +65,18 @@
             </div>
             <div class="quest-meta" id="alertSummary"></div>
             <div id="alertList" class="admin-alert-list"><div class="empty">Loading alerts…</div></div>
+        </section>
+
+        <!-- Players: players.js. A player's full record needs a reason and a passkey check for that player -->
+        <section id="section-players" class="admin-section">
+            <div class="player-layout">
+                <div>
+                    <label class="field">Search <input type="text" id="playerSearch" placeholder="Nickname, team or player ID" /></label>
+                    <div class="quest-meta" id="playerCount"></div>
+                    <div id="playerList" class="player-list"><div class="empty">Loading players…</div></div>
+                </div>
+                <div id="playerDetail"><div class="empty">Choose a player</div></div>
+            </div>
         </section>
 
         <section id="section-teams" class="admin-section">

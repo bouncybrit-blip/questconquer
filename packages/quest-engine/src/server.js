@@ -182,6 +182,36 @@ function createQuestService({ db, identity, audit, settings = async () => ({}), 
     return rows.length;
   }
 
+  /**
+   * A player's quests for the organisers' review: every entry (with how it was paid for), their
+   * lasting results and points. Paid entry isn't built yet, so payment is 'not_required' for now;
+   * when it is, the payment record (provider, amount, status, refunds) shows here.
+   */
+  async function playerFile(userId) {
+    const [entrySnap, resultSnap, pointSnap] = await Promise.all([
+      db.collection('entries').where('userId', '==', userId).get(),
+      db.collection('questResults').where('userId', '==', userId).get(),
+      db.collection('points').where('playerId', '==', userId).get()
+    ]);
+    const titles = {};
+    for (const questId of new Set(entrySnap.docs.map(d => d.data().questId))) {
+      const doc = await quests().doc(questId).get();
+      titles[questId] = doc.exists ? doc.data().title || 'Quest' : null;
+    }
+    return {
+      entries: entrySnap.docs.map((doc) => {
+        const e = doc.data();
+        return {
+          questId: e.questId, title: titles[e.questId] ?? null, questDeleted: titles[e.questId] === null,
+          status: e.status, enteredAt: e.enteredAt || null, withdrawnAt: e.withdrawnAt || null,
+          teamId: e.teamId || null, payment: e.payment || { status: 'not_required' }
+        };
+      }).sort((a, b) => (b.enteredAt || 0) - (a.enteredAt || 0)),
+      results: resultSnap.docs.map(doc => ({ id: doc.id, ...doc.data() })).sort((a, b) => (b.endsAt || 0) - (a.endsAt || 0)),
+      points: pointSnap.docs.reduce((sum, doc) => sum + (doc.data().points || 0), 0)
+    };
+  }
+
   // A deleted account: active entries are withdrawn and their lasting results removed;
   // points and outcomes stay (by ID only), so other players' standings don't change
   async function forgetPlayer(userId) {
@@ -302,7 +332,7 @@ function createQuestService({ db, identity, audit, settings = async () => ({}), 
     logger.info('Evaluated quest', { questId: quest.id, participants: standings.length, awards: awards.length, outcomes: outcomes.length, finalize });
   }
 
-  return { api, allQuests, recordEvents, evaluateAll, evaluateQuest, onQuestDeleted, writeResults, forgetPlayer };
+  return { api, allQuests, recordEvents, evaluateAll, evaluateQuest, onQuestDeleted, writeResults, forgetPlayer, playerFile };
 }
 
 export { createQuestService };

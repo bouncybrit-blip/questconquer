@@ -1836,3 +1836,93 @@ ul.contributors li span {
     font-weight: 700;
     text-align: right;
 }
+
+/* --- Admin: Players tab (admin/players.js) --- */
+
+.player-layout {
+    display: grid;
+    grid-template-columns: 280px minmax(0, 1fr);
+    gap: 16px;
+    align-items: start;
+}
+
+.player-list {
+    display: grid;
+    gap: 4px;
+    max-height: 70vh;
+    overflow: auto;
+    margin-top: 6px;
+}
+
+button.player-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    margin: 0;
+    padding: 8px 10px;
+    background: white;
+    color: #1f2937;
+    border: 1px solid #e5e7eb;
+    font-size: 14px;
+    font-weight: 400;
+    text-align: left;
+}
+
+button.player-row small {
+    margin-left: auto;
+    color: #6b7280;
+}
+
+button.player-row.active {
+    border-color: #3b82f6;
+    background: #eff6ff;
+}
+
+#playerDetail {
+    display: grid;
+    gap: 12px;
+}
+
+#playerDetail h3 {
+    margin: 0 0 8px;
+}
+
+.record-grid {
+    display: grid;
+    grid-template-columns: 140px minmax(0, 1fr);
+    gap: 6px 12px;
+    font-size: 14px;
+}
+
+.record-grid > span:nth-child(odd) {
+    color: #6b7280;
+}
+
+.revealed {
+    margin-top: 4px;
+    padding: 4px 8px;
+    background: #fef9c3;
+    border-radius: 4px;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+}
+
+.teamless[data-open-player] {
+    cursor: pointer;
+}
+
+@media (max-width: 900px) {
+    .player-layout {
+        grid-template-columns: 1fr;
+    }
+
+    .player-list {
+        max-height: 30vh;
+    }
+}
+
+.player-id {
+    font-size: 12px;
+    color: #6b7280;
+}

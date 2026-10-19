@@ -32,6 +32,9 @@ const FROM_AUDIT = {
   passkey_added: e => ({ severity: 'warning', title: 'Passkey added', detail: e.label || null, subject: { kind: 'player', id: e.userId }, key: `passkey:${e.passkeyId}:added` }),
   passkey_removed: e => ({ severity: 'warning', title: 'Passkey removed', subject: { kind: 'player', id: e.userId }, key: `passkey:${e.passkeyId}:removed` }),
   step_up_failed: e => ({ severity: 'warning', title: 'Failed passkey check', subject: { kind: 'player', id: e.userId }, key: `stepup:${e.userId}:${day()}` }),
+  player_review: e => ({ severity: 'info', title: 'Player record opened', detail: e.reason || null, subject: { kind: 'player', id: e.userId }, key: `review:${e.userId}:${day()}` }),
+  player_suspended: e => ({ severity: 'warning', title: 'Player suspended', detail: e.reason || null, subject: { kind: 'player', id: e.targetUserId }, key: `suspend:${e.targetUserId}:${Date.now()}` }),
+  player_unsuspended: e => ({ severity: 'warning', title: 'Player unlocked', detail: e.reason || null, subject: { kind: 'player', id: e.targetUserId }, key: `unsuspend:${e.targetUserId}:${Date.now()}` }),
   pii_reveal: e => ({ severity: 'info', title: 'Personal data viewed', detail: e.reason || null, subject: { kind: 'player', id: e.userId }, key: `pii:${e.userId}:${day()}` }),
   nickname_refused: e => ({ severity: 'info', title: 'Refused nickname attempt', detail: e.attempted || null, subject: { kind: 'player', id: e.userId }, key: `refused:${e.userId}:${day()}` })
 };
@@ -99,7 +102,15 @@ function createAlertService({ db, requireOrganiser = async () => { throw new Api
     }
   });
 
-  return { api, raise, fromAuditEvent, useAudit(service) { audit = service; } };
+  // Alerts about a player, for the organisers' review
+  async function aboutPlayer(userId) {
+    const snap = await alerts().get();
+    return snap.docs.map(doc => ({ id: doc.id, ...doc.data() }))
+      .filter(a => a.subject && a.subject.kind === 'player' && a.subject.id === userId)
+      .sort((a, b) => (b.lastSeenAt || 0) - (a.lastSeenAt || 0));
+  }
+
+  return { api, raise, fromAuditEvent, aboutPlayer, useAudit(service) { audit = service; } };
 }
 
 export { createAlertService, FROM_AUDIT };

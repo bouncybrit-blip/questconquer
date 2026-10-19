@@ -43,18 +43,34 @@
  *                                          sign-in in the last 10 minutes; more need a step-up grant
  *   passkey.register { challengeId, response, label } → { id }
  *   passkey.remove { id, grantId }       → { removed }
- *   stepUp.options { purpose }           → { challengeId, options }
+ *   stepUp.options { purpose, target? }  → { challengeId, options }   purposes 'pii', 'passkey', 'organiser',
+ *                                          and, for one player (target: their ID), 'review' and 'account'
  *   stepUp.verify { challengeId, response, purpose } → { grantId, expiresAt }   a grant for 5 minutes
  *                                          ('organiser': a session for 30 minutes)
  *
+ * Reviewing a player (organisers with a live session; every call audited, with its reason):
+ *   player.review { playerId, grantId, reason } → { file }   needs a passkey check for that player
+ *                                          ('review'). The file: account (sign-up, last sign-in, sign-in
+ *                                          methods, suspension), team, invitations, and each engine's part
+ *                                          (onPlayerFile: quests and payments, land and activities, Strava,
+ *                                          the player's audit trail, alerts). Personal data stays encrypted:
+ *                                          pii_v1 reveals it, with its own passkey check
+ *   player.suspend { playerId, grantId, reason }   → { suspended }   a passkey check for that player
+ *   player.unsuspend { playerId, grantId, reason } → { suspended: false }   ('account'). A suspended player
+ *                                          can't sign in (Firebase Auth disabled, sessions revoked), every
+ *                                          API refuses them (assertActive, used as each API's guard), the
+ *                                          database rules refuse their writes, and their activities don't
+ *                                          claim land. Organisers can't be suspended (remove their rights first)
+ *
  * Other engines use the service directly (same server): getPlayer, getPlayers, teamOf, membersOf,
- * isAdmin, requireOrganiser, checkGrant, privateEnvelope, addTotals, onAccountDelete(async uid => …) (running totals such as quest points or a team's
+ * isAdmin, requireOrganiser, checkGrant, privateEnvelope, addTotals, onAccountDelete(async uid => …),
+ * onPlayerFile(name, async uid => section), isSuspended(uid), assertActive(context) (running totals such as quest points or a team's
  * land score, inside their transaction).
  *
  * Storage: players/{userId} (public: nickname, presence, teamId, totals), identityPrivate/{userId}
  * (encrypted: email, real name, sign-in details), teams, invites, admins (set in the console),
- * passkeys, webauthnChallenges, stepUpGrants, organiserSessions. The last four and identityPrivate are
- * server-only.
+ * passkeys, webauthnChallenges, stepUpGrants, organiserSessions, suspensions. The last five and
+ * identityPrivate are server-only.
  */
 
 import * as webauthnLibrary from '@simplewebauthn/server';
@@ -66,7 +82,10 @@ const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const GRANT_TTL_MS = 5 * 60 * 1000;
 const RECENT_SIGN_IN_MS = 10 * 60 * 1000;
 const ORGANISER_SESSION_MS = 30 * 60 * 1000;
-const STEP_UP_PURPOSES = ['pii', 'passkey', 'organiser'];
+const STEP_UP_PURPOSES = ['pii', 'passkey', 'organiser', 'review', 'account'];
+// Passkey checks for these are for one player only (the target)
+const TARGETED_PURPOSES = ['review', 'account'];
+const REASON_MIN = 8;
 
 // A time from Firestore (a Timestamp, or milliseconds) as milliseconds
 const millis = value => (value && typeof value.toMillis === 'function' ? value.toMillis() : Number(value) || 0);
@@ -82,6 +101,7 @@ const millis = value => (value && typeof value.toMillis === 'function' ? value.t
  */
 function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, alerts = null, authAdmin = null }) {
   const deleteHooks = [];
+  const fileSources = [];   // [name, async uid => section] for player.review
   const players = () => db.collection('players');
   const teams = () => db.collection('teams');
   const invites = () => db.collection('invites');
@@ -179,9 +199,9 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
     return snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
   }
 
-  async function saveChallenge(userId, purpose, challenge, rpID) {
+  async function saveChallenge(userId, purpose, challenge, rpID, target = null) {
     const ref = db.collection('webauthnChallenges').doc();
-    await ref.set({ uid: userId, purpose, challenge, rpID, expiresAt: Date.now() + CHALLENGE_TTL_MS, used: false });
+    await ref.set({ uid: userId, purpose, target, challenge, rpID, expiresAt: Date.now() + CHALLENGE_TTL_MS, used: false });
     return ref.id;
   }
 
@@ -200,14 +220,59 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
   }
 
   /**
-   * Is this a live step-up grant for this user and purpose?
+   * Is this a live step-up grant for this user and purpose (and, for one-player purposes, this player)?
    */
-  async function checkGrant(grantId, userId, purpose) {
+  async function checkGrant(grantId, userId, purpose, target = undefined) {
     if (typeof grantId !== 'string' || !grantId) return false;
     const doc = await db.collection('stepUpGrants').doc(grantId).get();
     if (!doc.exists) return false;
     const grant = doc.data();
+    if (target !== undefined && grant.target !== target) return false;
     return grant.uid === userId && grant.purpose === purpose && grant.expiresAt > Date.now();
+  }
+
+  // --- Suspensions ---
+
+  async function isSuspended(userId) {
+    if (!userId) return false;
+    return (await db.collection('suspensions').doc(userId).get()).exists;
+  }
+
+  // Every API's guard (functions/src/server.js): a suspended player can't do anything
+  async function assertActive(context = {}) {
+    if (context.uid && await isSuspended(context.uid)) {
+      throw new ApiError('permission-denied', 'This account is suspended. Contact the organisers.', { reason: 'suspended' });
+    }
+  }
+
+  // The reason given for a review or an account change, and the player-specific passkey check
+  async function requirePlayerAction(context, purpose, { playerId, grantId, reason }) {
+    await requireOrganiser(context);
+    if (typeof playerId !== 'string' || !playerId) throw new ApiError('invalid-argument', 'Which player?');
+    const why = String(reason || '').trim();
+    if (why.length < REASON_MIN) throw new ApiError('invalid-argument', 'Say why (at least a few words)');
+    if (!(await checkGrant(grantId, context.uid, purpose, playerId))) {
+      throw new ApiError('permission-denied', 'Confirm with your passkey first', { reason: 'step-up-required' });
+    }
+    return why.slice(0, 500);
+  }
+
+  // Sign-up and sign-in times and sign-in methods; never the email (that's personal data, revealed by pii_v1)
+  async function accountOf(userId) {
+    if (!authAdmin || !authAdmin.getUser) return null;
+    try {
+      const user = await authAdmin.getUser(userId);
+      return {
+        createdAt: user.metadata && user.metadata.creationTime ? Date.parse(user.metadata.creationTime) : null,
+        lastSignInAt: user.metadata && user.metadata.lastSignInTime ? Date.parse(user.metadata.lastSignInTime) : null,
+        providers: (user.providerData || []).map(p => p.providerId),
+        emailVerified: Boolean(user.emailVerified),
+        disabled: Boolean(user.disabled)
+      };
+    } catch (error) {
+      if (error.code === 'auth/user-not-found') return { deleted: true };
+      throw error;
+    }
   }
 
   // --- Teams ---
@@ -349,6 +414,65 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         return { deleted: true };
       },
 
+      'player.review': async (payload, context) => {
+        const why = await requirePlayerAction(context, 'review', payload);
+        const userId = payload.playerId;
+        const playerDoc = await players().doc(userId).get();
+        const player = playerDoc.exists ? { id: userId, ...playerDoc.data() } : null;
+        const teamDoc = player && player.teamId ? await teams().doc(player.teamId).get() : null;
+        const suspension = await db.collection('suspensions').doc(userId).get();
+        const [invitesTo, invitesFrom] = await Promise.all([
+          invites().where('toUserId', '==', userId).get(),
+          invites().where('fromUserId', '==', userId).get()
+        ]);
+        const file = {
+          playerId: userId,
+          player,
+          team: teamDoc && teamDoc.exists ? { id: teamDoc.id, name: teamDoc.data().name || null, captain: captainOf(teamDoc.data()) === userId } : null,
+          account: await accountOf(userId),
+          organiser: await isAdmin(userId),
+          suspension: suspension.exists ? suspension.data() : null,
+          invites: [...invitesTo.docs, ...invitesFrom.docs].map(doc => ({ id: doc.id, ...doc.data() }))
+            .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+        };
+        // Each engine's part of the record
+        for (const [name, load] of fileSources) file[name] = await load(userId);
+        await audit.log({ type: 'player_review', userId: context.uid, targetUserId: userId, targetName: (player && player.name) || null, reason: why, grantId: payload.grantId }, context);
+        return { file };
+      },
+
+      'player.suspend': async (payload, context) => {
+        const why = await requirePlayerAction(context, 'account', payload);
+        const userId = payload.playerId;
+        if (userId === context.uid) throw new ApiError('invalid-argument', 'You can\'t suspend your own account');
+        if (await isAdmin(userId)) throw new ApiError('failed-precondition', 'Organisers can\'t be suspended: remove their organiser rights first (Firebase console)', { reason: 'organiser' });
+        const ref = db.collection('suspensions').doc(userId);
+        if ((await ref.get()).exists) return { suspended: true };
+        const player = await getPlayer(userId);
+        await ref.set({ since: Date.now(), by: context.uid, reason: why });
+        if (authAdmin && authAdmin.updateUser) {
+          await authAdmin.updateUser(userId, { disabled: true });
+          await authAdmin.revokeRefreshTokens(userId);
+        }
+        await audit.log({ type: 'player_suspended', userId: context.uid, targetUserId: userId, targetName: player.name || null, reason: why, severity: 'high' }, context);
+        return { suspended: true };
+      },
+
+      'player.unsuspend': async (payload, context) => {
+        const why = await requirePlayerAction(context, 'account', payload);
+        const userId = payload.playerId;
+        const ref = db.collection('suspensions').doc(userId);
+        const existing = await ref.get();
+        if (!existing.exists) return { suspended: false };
+        const suspendedSince = existing.data().since || null;
+        const player = await getPlayer(userId);
+        await ref.delete();
+        if (authAdmin && authAdmin.updateUser) await authAdmin.updateUser(userId, { disabled: false });
+        await audit.log({ type: 'player_unsuspended', userId: context.uid, targetUserId: userId, targetName: player.name || null, reason: why,
+          suspendedSince, severity: 'high' }, context);
+        return { suspended: false };
+      },
+
       'organiser.status': async (payload, context) => {
         const adminDoc = await db.collection('admins').doc(context.uid).get();
         if (!adminDoc.exists) return { admin: false, hasPasskey: false, canEnrol: false, session: null };
@@ -453,9 +577,12 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         return { removed: true };
       },
 
-      'stepUp.options': async ({ purpose }, context) => {
+      'stepUp.options': async (payload, context) => {
+        const { purpose } = payload;
         await requireAdminUser(context);
         if (!STEP_UP_PURPOSES.includes(purpose)) throw new ApiError('invalid-argument', 'Unknown purpose');
+        const target = TARGETED_PURPOSES.includes(purpose) ? String(payload.target || '') : null;
+        if (TARGETED_PURPOSES.includes(purpose) && !target) throw new ApiError('invalid-argument', 'Which player is this for?');
         const { rpID } = relyingParty(context);
         const keys = (await passkeysOf(context.uid)).filter(k => !k.rpID || k.rpID === rpID);
         if (!keys.length) throw new ApiError('failed-precondition', 'Add a passkey first (Settings → Your passkeys)', { reason: 'no-passkey' });
@@ -464,7 +591,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
           allowCredentials: keys.map(k => ({ id: k.id, transports: k.transports || [] })),
           userVerification: 'required'
         });
-        const challengeId = await saveChallenge(context.uid, `stepUp:${purpose}`, options.challenge, rpID);
+        const challengeId = await saveChallenge(context.uid, `stepUp:${purpose}`, options.challenge, rpID, target);
         return { challengeId, options };
       },
 
@@ -502,14 +629,14 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         await keyRef.update({ counter: result.authenticationInfo.newCounter, lastUsedAt: Date.now() });
         const grant = db.collection('stepUpGrants').doc();
         const expiresAt = Date.now() + (purpose === 'organiser' ? ORGANISER_SESSION_MS : GRANT_TTL_MS);
-        await grant.set({ uid: context.uid, purpose, passkeyId: key.id, createdAt: Date.now(), expiresAt });
+        await grant.set({ uid: context.uid, purpose, target: challenge.target || null, passkeyId: key.id, createdAt: Date.now(), expiresAt });
         if (purpose === 'organiser') {
           // Tied to this sign-in: the database rules check the same sign-in time on quest and settings edits
           await db.collection('organiserSessions').doc(context.uid).set({
             expiresAt, authTime: (context.token && context.token.authTime) || null, passkeyId: key.id, grantId: grant.id, startedAt: Date.now()
           });
         }
-        await audit.log({ type: 'step_up', userId: context.uid, purpose, passkeyId: key.id, grantId: grant.id }, context);
+        await audit.log({ type: 'step_up', userId: context.uid, purpose, targetUserId: challenge.target || null, passkeyId: key.id, grantId: grant.id }, context);
         return { grantId: grant.id, expiresAt };
       },
 
@@ -679,7 +806,10 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
 
   return {
     api, getPlayer, getPlayers, teamOf, membersOf, addTotals, isAdmin, requireOrganiser, checkGrant, privateEnvelope,
-    onAccountDelete(hook) { deleteHooks.push(hook); }
+    onAccountDelete(hook) { deleteHooks.push(hook); },
+    onPlayerFile(name, load) { fileSources.push([name, load]); },
+    isSuspended,
+    assertActive
   };
 }
 

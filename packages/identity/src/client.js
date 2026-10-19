@@ -21,7 +21,12 @@
  *
  *   identity.passkeys.list() / .add(label) / .remove(id)   organisers' passkeys (add and remove ask for a passkey
  *                                                       when one exists)
- *   identity.stepUp(purpose)                          → grantId   asks for the organiser's passkey; purpose 'pii' or 'passkey'
+ *   identity.stepUp(purpose, target?)                 → grantId   asks for the organiser's passkey; purpose 'pii' or 'passkey',
+ *                                                       or 'review' / 'account' for one player (target: their ID)
+ *   identity.withPasskey(purpose, target, grantId => call)   runs call with a passkey grant, reusing one from the
+ *                                                       last 5 minutes, and asks again once if the server says it ran out
+ *   identity.players.review(playerId, reason)         → { file }   a player's whole record (organisers; passkey for that player)
+ *   identity.players.suspend(playerId, reason) / .unsuspend(playerId, reason)   (organisers; passkey for that player)
  *   identity.organiser.status()                       → { admin, hasPasskey, canEnrol, session: { expiresAt } | null }
  *   identity.organiser.start()                        → { expiresAt }   asks for the passkey: organiser tools work for 30 minutes
  *
@@ -92,14 +97,35 @@ function createIdentityClient({ firebase, db, auth, api, nativeSignIn = null }) 
   };
 
   // A passkey check now: the server sends a challenge, the device signs it, the server returns a short grant
-  async function stepUp(purpose) {
-    return (await passkeyCheck(purpose)).grantId;
+  async function stepUp(purpose, target) {
+    return (await passkeyCheck(purpose, target)).grantId;
   }
 
-  async function passkeyCheck(purpose) {
-    const { challengeId, options } = await api('stepUp.options', { purpose });
+  async function passkeyCheck(purpose, target) {
+    const { challengeId, options } = await api('stepUp.options', { purpose, target });
     const response = await startAuthentication({ optionsJSON: options });
     return api('stepUp.verify', { challengeId, response, purpose });
+  }
+
+  // A passkey check is reused for its 5 minutes (per purpose and player); if the server says it has
+  // run out, ask again once
+  const grants = new Map();
+  async function withGrant(purpose, target, call) {
+    const key = `${purpose}:${target || ''}`;
+    const fresh = async () => {
+      const { grantId, expiresAt } = await passkeyCheck(purpose, target);
+      grants.set(key, { grantId, expiresAt });
+      return grantId;
+    };
+    const cached = grants.get(key);
+    const grantId = cached && cached.expiresAt - Date.now() > 15000 ? cached.grantId : await fresh();
+    try {
+      return await call(grantId);
+    } catch (error) {
+      if (!(error.details && error.details.reason === 'step-up-required')) throw error;
+      grants.delete(key);
+      return call(await fresh());
+    }
   }
 
   return {
@@ -113,6 +139,12 @@ function createIdentityClient({ firebase, db, auth, api, nativeSignIn = null }) 
     },
     validateNickname,
     stepUp,
+    withPasskey: withGrant,
+    players: {
+      review: (playerId, reason) => withGrant('review', playerId, grantId => api('player.review', { playerId, grantId, reason })),
+      suspend: (playerId, reason) => withGrant('account', playerId, grantId => api('player.suspend', { playerId, grantId, reason })),
+      unsuspend: (playerId, reason) => withGrant('account', playerId, grantId => api('player.unsuspend', { playerId, grantId, reason }))
+    },
     organiser: {
       status: () => api('organiser.status'),
       start: async () => ({ expiresAt: (await passkeyCheck('organiser')).expiresAt })

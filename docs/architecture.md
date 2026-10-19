@@ -275,6 +275,49 @@ creates the KMS key, the `pii-reveal` account and its permissions, and the audit
 code that runs as `pii-reveal`. Google's own Cloud Audit Logs record both, outside this app.
 Protect Owner accounts with strong two-step verification and keep their number small.
 
+## Reviewing a player
+
+The admin page's **Players** tab (`apps/web/src/admin/players.js`) lists every player with what's
+public about them. An organiser can open a player's full record.
+
+**Opening a record** needs:
+- a reason;
+- a passkey check for **that player**. `stepUp` purpose `review`, with the player as `target`. A
+  grant for one player doesn't open anyone else's.
+
+`identity_v1` `player.review` builds the record:
+- **Identity:** the account (sign-up, last sign-in, sign-in methods, suspension, never the email),
+  the team and invitations.
+- **Each engine's part,** through `identity.onPlayerFile` hooks wired in `functions/src/server.js`:
+
+  | Source | Section |
+  |---|---|
+  | quest engine | Entries, with their **payment** record, lasting results and points |
+  | territory | Land, activities and sessions (no routes) |
+  | Strava | Whether the player is connected |
+  | audit service | The player's audit trail: what they did and what was done to them (`targetUserId`), newest 200 |
+  | alerts | Alerts about them |
+
+Opening a record is audited (`player_review`, with the reason) and raises an info alert for the
+reviewer, once a day.
+
+**From the record:**
+- **Personal data** (email, real name, IP addresses, devices, routes) stays encrypted. Revealing it
+  goes through `pii_v1`, with its own passkey check, as in the audit log.
+- **Suspend or unlock:** `player.suspend` / `player.unsuspend` need a passkey check for that player
+  (purpose `account`) and a reason. Organisers can't be suspended: remove their rights in the console
+  first. A suspended player:
+  - **Can't sign in:** Firebase Auth is disabled, and their sessions are revoked.
+  - **Can't call any API:** every API is wrapped with `guardApi(api, identity.assertActive)`.
+  - **Can't write to the database:** the rules' `member()` checks `suspensions/{uid}`.
+  - **Can't claim land:** `processSession` rejects their activities.
+
+  Both actions are audited at high severity and raise a warning alert.
+
+**Payments:** paid entry isn't built yet. When it is, each entry's `payment` record (provider,
+amount, currency, status, refunds) appears in the Quests and payments section with no change to the
+page.
+
 ## Deleting an account
 
 Players delete their own account from Help → Delete your account (`identity_v1` `profile.delete`).

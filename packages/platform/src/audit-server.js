@@ -188,6 +188,24 @@ function createAuditService({ db, FieldValue, vault, bucket = null, logger = con
     return rows.length;
   }
 
+  /**
+   * A player's audit trail for the organisers' review: what they did, and what was done to them
+   * (targetUserId), newest first. Personal data stays encrypted (piiFields says what's there).
+   */
+  async function eventsFor(userId, limit = 200) {
+    const [own, about] = await Promise.all([
+      events().where('userId', '==', userId).orderBy('recordedAt', 'desc').limit(limit).get(),
+      events().where('targetUserId', '==', userId).orderBy('recordedAt', 'desc').limit(limit).get()
+    ]);
+    const byId = new Map();
+    for (const doc of [...own.docs, ...about.docs]) {
+      const { pii, ...rest } = doc.data();
+      byId.set(doc.id, { id: doc.id, ...rest });
+    }
+    const list = [...byId.values()].sort((a, b) => b.recordedAt - a.recordedAt);
+    return { events: list.slice(0, limit), more: own.size === limit || about.size === limit };
+  }
+
   // --- APIs ---
 
   // Organisers, with a live organiser session (a passkey check in the last 30 minutes)
@@ -271,6 +289,7 @@ function createAuditService({ db, FieldValue, vault, bucket = null, logger = con
     log,
     sealPending,
     exportSealed,
+    eventsFor,
     PII_FIELDS,
     // identity logs through the audit service and the audit service asks identity who is an admin
     useIdentity(service) { identity = service; },

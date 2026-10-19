@@ -6,26 +6,10 @@ import { createGameServer } from '../functions/src/server.js';
 import { createLocalVault } from '@questconquer/platform/server';
 import { verifyChain } from '@questconquer/platform';
 import { createFakeFirestore } from './support/fake-firestore.js';
+import { fakeWebauthn, ORIGIN } from './support/fake-webauthn.js';
 
 const quiet = { info() {}, warn() {}, error() {} };
-const ORIGIN = 'https://questconquer-dev.web.app';
 const AUTH_TIME = Date.now() - 60e3;   // when the test accounts signed in
-
-// Stands in for @simplewebauthn/server: a "device response" says which challenge it signed
-let nonce = 0;
-const fakeWebauthn = {
-  origins: [ORIGIN],
-  generateRegistrationOptions: async opts => ({ challenge: `reg-${++nonce}`, rp: { id: opts.rpID }, excludeCredentials: opts.excludeCredentials }),
-  verifyRegistrationResponse: async ({ response, expectedChallenge }) => ({
-    verified: response.challenge === expectedChallenge,
-    registrationInfo: { credential: { id: response.id, publicKey: new Uint8Array([1, 2, 3]), counter: 0, transports: ['internal'] }, credentialDeviceType: 'singleDevice', credentialBackedUp: false }
-  }),
-  generateAuthenticationOptions: async opts => ({ challenge: `auth-${++nonce}`, allowCredentials: opts.allowCredentials }),
-  verifyAuthenticationResponse: async ({ response, expectedChallenge, credential }) => {
-    if (response.forged) throw new Error('Signature verification failed');
-    return { verified: response.challenge === expectedChallenge && response.id === credential.id, authenticationInfo: { newCounter: credential.counter + 1 } };
-  }
-};
 
 function world() {
   const fake = createFakeFirestore();

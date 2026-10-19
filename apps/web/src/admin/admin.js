@@ -8,8 +8,9 @@
 
 import { QUEST_METRICS, QuestRules } from '@questconquer/quest-engine';
 import { RULES } from '@questconquer/territory';
-import { services, state, $, escapeHtml, showFormMessage, playerLabel, teamLabel } from './context.js';
-import { renderTeams, showTeam, showPlayer } from './teams.js';
+import { services, state, $, escapeHtml, showFormMessage, playerLabel, teamLabel, openPlayer } from './context.js';
+import { renderTeams, showTeam } from './teams.js';
+import { renderPlayers } from './players.js';
 import { startAlerts, alertsPeopleChanged } from './alerts.js';
 import { builderDataChanged, builderShown, builderNew, builderLoad } from './quest-builder.js';
 import { startAudit } from './audit.js';
@@ -121,7 +122,7 @@ function startAdmin() {
         builderDataChanged();
     });
     // Players, teams, invitations and entries feed the Teams tab and who's enrolled in each quest
-    const peopleChanged = () => { renderQuestList(); renderTeams(); alertsPeopleChanged(); };
+    const peopleChanged = () => { renderQuestList(); renderTeams(); renderPlayers(); alertsPeopleChanged(); };
     identity.subscribePlayers((all) => { state.players = all; peopleChanged(); });
     identity.subscribeTeams((list) => { state.teams = Object.fromEntries(list.map(({ id, ...team }) => [id, team])); peopleChanged(); });
     identity.subscribeInvites((list) => { state.invites = list; renderTeams(); });
@@ -130,6 +131,7 @@ function startAdmin() {
         state.territories = list;
         builderDataChanged();
         renderTeams();
+        renderPlayers();
     });
     territoryClient.subscribeSettings((settings) => {
         const km = Number(settings && settings.minPerimeterKm);
@@ -146,12 +148,18 @@ function startAdmin() {
             if (quest) { builderLoad(quest); showSection('builder'); }
             return;
         }
-        if (kind === 'team') showTeam(id);
-        else showPlayer(id);
-        showSection('teams');
+        if (kind === 'team') {
+            showTeam(id);
+            showSection('teams');
+        } else {
+            openPlayer(id);
+        }
     });
     showSection(location.hash.slice(1) || 'quests');
 }
+
+// A player opened from another tab (a team member, an alert) shows in the Players tab
+document.addEventListener('admin:open-player', () => showSection('players'));
 
 // --- Tabs ---
 
