@@ -275,6 +275,43 @@ creates the KMS key, the `pii-reveal` account and its permissions, and the audit
 code that runs as `pii-reveal`. Google's own Cloud Audit Logs record both, outside this app.
 Protect Owner accounts with strong two-step verification and keep their number small.
 
+## Player profiles
+
+A player's profile has three tiers (`packages/identity/src/profile-fields.js`):
+
+| Tier | Fields | Who can read it | How it's kept |
+|---|---|---|---|
+| **Public** | About me, pronouns | Anyone signed in | `players/{uid}`, set by `profile.setPublic` (wording checked) |
+| **Account** (needed for the game) | Email, verified, real name, sign-in method | The player, and organisers with a passkey check and a reason (audited) | Encrypted with the KMS key (`identityPrivate`, the audit log) |
+| **Private** (`PRIVATE_FIELDS`) | Date of birth, age, gender identity, address, phone, and future personal fields | The player only, unless they share a field | Encrypted **on the player's device** with their passphrase (`private-vault.js`) |
+
+**Private details:**
+- **Keys:**
+  - A random AES-256-GCM data key encrypts the details.
+  - The data key is wrapped by a key from the passphrase (PBKDF2-SHA256, 600,000 rounds) and by
+    one from a one-time recovery code.
+  - Each player has an ECDH P-256 key pair: the public key in `playerKeys/{uid}`, the private key
+    wrapped by the data key.
+  - The unlocked keys can be remembered on the device (IndexedDB, as non-exportable keys) and are
+    forgotten on sign-out.
+- **Storage:** `privateProfiles/{uid}` holds the wrapped keys, the encrypted details, and which
+  details exist and how each is shared. Only the player can read or write it (database rules).
+- **Who can read them:** neither the server nor organisers can decrypt the details. Organisers'
+  player record shows which details exist and their sharing level, never values.
+- **If both the passphrase and the recovery code are lost,** the details can't be recovered; the
+  player clears them and starts again.
+- **Sharing, per field:**
+  - **Only me.**
+  - **My teammates:** the values are encrypted for each current teammate (ECDH between the two
+    players' keys, bound to both IDs) in `teamShares/{uid}`. Teammates can read them while they're
+    in the same team (rules). Leaving, being removed or the team dissolving deletes them both ways
+    (`teamShareLeft`). New teammates receive them when the owner's app next syncs. Teammates
+    without private details set up have no key yet, and wait.
+  - **All players:** the value goes to `players/{uid}.shared` through `profile.share`, which checks
+    it, and is public. The audit log records which field, never the value.
+- **Adding a private field later:** add it to `PRIVATE_FIELDS`. Storage, sharing, the Profile tab
+  and the organisers' view follow from that list.
+
 ## Reviewing a player
 
 The admin page's **Players** tab (`apps/web/src/admin/players.js`) lists every player with what's
