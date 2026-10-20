@@ -1934,3 +1934,82 @@ pre.trace {
     font-size: 11px;
     white-space: pre-wrap;
 }
+
+/* --- Profile tab and pop-ups (profile-page.js) --- */
+
+#tab-profile h3 {
+    margin: 16px 0 4px;
+    font-size: 15px;
+}
+
+.profile-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 6px 0;
+    border-bottom: 1px solid #f1f5f9;
+    font-size: 14px;
+    overflow-wrap: anywhere;
+}
+
+.profile-row > span:first-child {
+    color: #6b7280;
+    flex: none;
+}
+
+.private-field {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 130px;
+    gap: 8px;
+    align-items: end;
+}
+
+.private-field select {
+    margin-bottom: 10px;
+}
+
+button.info-btn {
+    width: auto;
+    margin: 0 0 0 4px;
+    padding: 0 6px;
+    background: none;
+    color: #2563eb;
+    font-size: 16px;
+    vertical-align: middle;
+}
+
+.vault-recover summary {
+    cursor: pointer;
+    font-size: 13px;
+    color: #2563eb;
+    margin: 6px 0;
+}
+
+dialog.info-dialog {
+    max-width: min(440px, calc(100vw - 32px));
+    border: none;
+    border-radius: 10px;
+    padding: 18px;
+    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.35);
+}
+
+dialog.info-dialog::backdrop {
+    background: rgba(15, 23, 42, 0.5);
+}
+
+dialog.info-dialog ul {
+    padding-left: 1.2em;
+}
+
+.recovery-code {
+    font-family: ui-monospace, Menlo, monospace;
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-align: center;
+    background: #f1f5f9;
+    border-radius: 6px;
+    padding: 10px;
+    user-select: all;
+    overflow-wrap: anywhere;
+}

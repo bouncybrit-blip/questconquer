@@ -76,6 +76,7 @@
             <button data-tab="team">Team <span id="teamBadge" class="badge"></span></button>
             <button data-tab="ranks" class="mobile-only">Ranks</button>
             <button data-tab="quests">Quests <span id="questBadge" class="badge"></span></button>
+            <button data-tab="profile">Profile</button>
             <button data-tab="help">Help</button>
         </nav>
 
@@ -132,6 +133,24 @@
         </section>
 
         <section id="tab-ranks" class="tab"></section>
+
+        <!-- Profile: profile-page.js -->
+        <section id="tab-profile" class="tab">
+            <h3>Public profile</h3>
+            <p class="quest-meta">Anyone signed in to the game can see these.</p>
+            <div id="profilePublic"></div>
+
+            <h3>Account details <button type="button" class="info-btn" id="accountInfoBtn" aria-label="About your account details">ⓘ</button></h3>
+            <p class="quest-meta">Needed for the game to work. Never shown to other players.</p>
+            <div id="profileAccount"></div>
+
+            <h3>Private details</h3>
+            <div id="profilePrivate"></div>
+
+            <h3>Shared with you by teammates</h3>
+            <div id="profileFromTeam"></div>
+            <div id="profileMessage" class="message"></div>
+        </section>
 
         <section id="tab-quests" class="tab">
             <div class="quest-views" id="questViews" role="tablist">
@@ -212,6 +231,32 @@
             <p>Organisers run quests and settings from the admin page. To make someone an organiser, add a document to the <code>admins</code> collection in the Firebase console with their player ID. Yours is <code id="myUid">-</code></p>
         </section>
     </aside>
+
+    <!-- Pop-ups (profile-page.js) -->
+    <dialog id="accountInfoDialog" class="info-dialog">
+        <h3>Your account details</h3>
+        <p>Your email, whether it's verified, your real name and how you sign in come from your sign-in account. The game needs them to work: to keep your account yours, to contact you about it, and to keep the game fair.</p>
+        <ul>
+            <li>They're stored <b>encrypted</b> with the game's key.</li>
+            <li>They're <b>never shown to other players</b>.</li>
+            <li>An organiser can see them only by confirming it's them with their passkey and giving a reason, for example to look into cheating. <b>Every time, it's recorded</b> in the audit log.</li>
+            <li>Your private details below are different: only you can read those.</li>
+        </ul>
+        <button type="button" class="small finish" id="accountInfoCloseBtn">OK</button>
+    </dialog>
+
+    <dialog id="recoveryDialog" class="info-dialog">
+        <h3>Your recovery code</h3>
+        <p>If you forget your passphrase, this code is the only way back into your private details. Nobody else has it, not even the organisers. Write it down or save it in your password manager.</p>
+        <p class="recovery-code" id="recoveryCodeText"></p>
+        <label class="check"><input type="checkbox" id="recoverySaved" /> I've saved my recovery code</label>
+        <button type="button" class="small finish" id="recoveryCloseBtn" disabled>Done</button>
+    </dialog>
+
+    <dialog id="playerCard" class="info-dialog">
+        <div id="playerCardBody"></div>
+        <button type="button" class="small secondary" id="playerCardCloseBtn">Close</button>
+    </dialog>
 
     <script type="module" src="/src/app.js"></script>
 </body>

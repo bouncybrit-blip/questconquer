@@ -1,0 +1,281 @@
+/**
+ * The Profile tab, and the profile card shown when a player's name is tapped.
+ *
+ * - Public profile: about me and pronouns. Anyone signed in sees them (checked by the server).
+ * - Account details the game needs (email, verified, real name, sign-in method): stored encrypted
+ *   with the game's key; an ⓘ box says who can see them and when.
+ * - Private details (identity PRIVATE_FIELDS): encrypted on this device with the player's
+ *   passphrase. Each is kept to themselves, shared with their teammates (encrypted for each
+ *   teammate), or shared with all players (public). Organisers see only which ones exist.
+ */
+
+import { PUBLIC_FIELDS, PRIVATE_FIELDS, SHARE_LEVELS, SHARE_LABELS, ageFrom, displayName } from '@questconquer/identity';
+
+const $ = id => document.getElementById(id);
+
+function escapeHtml(text) {
+    const div = document.createElement('div');
+    div.textContent = text == null ? '' : String(text);
+    return div.innerHTML;
+}
+
+const PROVIDERS = { 'google.com': 'Google', 'apple.com': 'Apple', password: 'Email and password' };
+
+/**
+ * @param {Object} ctx
+ *   identity: the identity client
+ *   userId(), players() { uid: player }, teamOf(uid)
+ */
+export function startProfile(ctx) {
+    const { identity } = ctx;
+    let state = { set: false, unlocked: false, present: [], shares: {} };
+    let fields = {};
+    let shares = {};
+    let fromTeam = {};         // ownerId -> values shared with this player
+    let waitingFor = [];       // teammates who can't receive shares yet
+    let lastTeamSync = '';
+
+    const me = () => ctx.userId();
+    const teammatesOf = uid => {
+        const team = ctx.teamOf(uid);
+        return team ? Object.keys(ctx.players()).filter(id => id !== uid && ctx.teamOf(id) === team) : [];
+    };
+    const name = id => displayName(ctx.players()[id], id);
+    const message = (text, type = '') => { const el = $('profileMessage'); el.textContent = text; el.className = `message ${type}`; };
+    const vaultMessage = (text, type = '') => { const el = $('vaultMessage'); if (el) { el.textContent = text; el.className = `message ${type}`; } };
+
+    // --- Rendering ---
+
+    function renderPublic() {
+        const p = ctx.players()[me()] || {};
+        $('profilePublic').innerHTML = `
+            <div class="profile-row"><span>Nickname</span><b>${escapeHtml(p.name || '(not set: choose one on Play)')}</b></div>
+            ${PUBLIC_FIELDS.map(f => `
+                <label class="field">${escapeHtml(f.label)}
+                    ${f.type === 'textarea'
+                        ? `<textarea id="pub-${f.key}" maxlength="${f.max}" rows="3">${escapeHtml(p[f.key] || '')}</textarea>`
+                        : `<input type="text" id="pub-${f.key}" maxlength="${f.max}" value="${escapeHtml(p[f.key] || '')}" />`}
+                </label>`).join('')}
+            <button type="button" class="small finish" id="savePublicBtn">Save public profile</button>`;
+    }
+
+    function renderAccount() {
+        const user = identity.currentUser();
+        const providers = user ? user.providerData.map(d => PROVIDERS[d.providerId] || d.providerId) : [];
+        const rows = [
+            ['Email', user && user.email],
+            ['Email verified', user ? (user.emailVerified ? 'Yes' : 'No') : null],
+            ['Real name', user && user.displayName],
+            ['Sign-in method', providers.join(', ')]
+        ];
+        $('profileAccount').innerHTML = rows.map(([label, value]) =>
+            `<div class="profile-row"><span>${escapeHtml(label)}</span><span>${escapeHtml(value || '-')} <small class="lock" title="Encrypted with the game's key">🔒</small></span></div>`).join('');
+    }
+
+    function shareSelect(key) {
+        const level = shares[key] || 'private';
+        return `<select id="share-${key}" aria-label="Who can see it">${SHARE_LEVELS.map(l => `<option value="${l}" ${l === level ? 'selected' : ''}>${escapeHtml(SHARE_LABELS[l])}</option>`).join('')}</select>`;
+    }
+
+    function input(f) {
+        const value = fields[f.key] || '';
+        if (f.type === 'textarea') return `<textarea id="priv-${f.key}" maxlength="${f.max}" rows="2">${escapeHtml(value)}</textarea>`;
+        if (f.key === 'age' && ageFrom(fields.dateOfBirth) != null) return `<input type="text" id="priv-age" value="${ageFrom(fields.dateOfBirth)}" disabled title="${escapeHtml(f.hint)}" />`;
+        return `<input type="${f.type === 'number' ? 'number' : f.type}" id="priv-${f.key}" maxlength="${f.max}" value="${escapeHtml(value)}" ${f.type === 'number' ? 'min="0" max="129"' : ''} />`;
+    }
+
+    function renderPrivate() {
+        const box = $('profilePrivate');
+        if (!state.set) {
+            box.innerHTML = `
+                <p class="quest-meta">Set a passphrase to keep private details. They're encrypted on this device: nobody else can read them, not the organisers and not the game's server, unless you choose to share them.</p>
+                <input type="password" id="vaultPass" placeholder="Passphrase (8 or more characters)" autocomplete="new-password" />
+                <input type="password" id="vaultPass2" placeholder="The same passphrase again" autocomplete="new-password" />
+                <button type="button" class="small finish" id="vaultCreateBtn">Set up private details</button>
+                <div id="vaultMessage" class="message"></div>`;
+            return;
+        }
+        if (!state.unlocked) {
+            box.innerHTML = `
+                <p class="quest-meta">Your private details are locked on this device.${state.present.length ? ` You've added ${state.present.length}.` : ''}</p>
+                <input type="password" id="vaultPass" placeholder="Your passphrase" autocomplete="current-password" />
+                <label class="check"><input type="checkbox" id="vaultRemember" checked /> Keep unlocked on this device</label>
+                <button type="button" class="small finish" id="vaultUnlockBtn">Unlock</button>
+                <details class="vault-recover">
+                    <summary>Forgotten your passphrase?</summary>
+                    <input type="text" id="vaultCode" placeholder="Recovery code (XXXXX-XXXXX-…)" autocomplete="off" />
+                    <input type="password" id="vaultNewPass" placeholder="New passphrase" autocomplete="new-password" />
+                    <button type="button" class="small secondary" id="vaultRecoverBtn">Use recovery code</button>
+                </details>
+                <div id="vaultMessage" class="message"></div>`;
+            return;
+        }
+        box.innerHTML = `
+            <p class="quest-meta">Encrypted on this device. Organisers can see which details you've filled in, never what they say. Choose who else can see each one.</p>
+            ${PRIVATE_FIELDS.map(f => `
+                <div class="private-field">
+                    <label class="field">${escapeHtml(f.label)}${input(f)}</label>
+                    ${shareSelect(f.key)}
+                </div>`).join('')}
+            ${waitingFor.length ? `<div class="team-note">Not shared yet with ${waitingFor.map(id => escapeHtml(name(id))).join(', ')}: they need to set up private details first.</div>` : ''}
+            <button type="button" class="small finish" id="vaultSaveBtn">Save private details</button>
+            <button type="button" class="small secondary" id="vaultLockBtn">Lock</button>
+            <div id="vaultMessage" class="message"></div>`;
+    }
+
+    function renderFromTeam() {
+        const box = $('profileFromTeam');
+        const entries = Object.entries(fromTeam).filter(([, values]) => Object.keys(values).length);
+        box.innerHTML = !ctx.teamOf(me())
+            ? '<div class="quest-meta">Join a team to see what teammates share with you.</div>'
+            : !state.unlocked
+                ? '<div class="quest-meta">Unlock your private details to see what teammates share with you.</div>'
+                : entries.length
+                    ? entries.map(([owner, values]) => `<div class="team-note"><b>${escapeHtml(name(owner))}</b>: ${valuesText(values)}</div>`).join('')
+                    : '<div class="quest-meta">Nothing shared with you yet.</div>';
+    }
+
+    const valuesText = values => Object.entries(values)
+        .map(([key, value]) => `${escapeHtml((PRIVATE_FIELDS.find(f => f.key === key) || { label: key }).label)}: ${escapeHtml(value)}`).join(' · ');
+
+    function render() {
+        if (!me()) return;
+        renderPublic();
+        renderAccount();
+        renderPrivate();
+        renderFromTeam();
+    }
+
+    async function refresh() {
+        const uid = me();
+        if (!uid) return;
+        try {
+            state = await identity.privateProfile.status(uid);
+            if (state.unlocked) {
+                ({ fields, shares } = await identity.privateProfile.load(uid));
+                fromTeam = (await identity.privateProfile.fromTeammates(uid, ctx.teamOf(uid))) || {};
+            } else {
+                fields = {};
+                shares = {};
+                fromTeam = {};
+            }
+        } catch (error) {
+            console.error('Failed to load private details:', error);
+        }
+        render();
+    }
+
+    // --- Actions ---
+
+    function readPrivateForm() {
+        const values = {};
+        const levels = {};
+        for (const f of PRIVATE_FIELDS) {
+            const el = $(`priv-${f.key}`);
+            values[f.key] = el && !el.disabled ? el.value : (f.key === 'age' ? '' : fields[f.key]);
+            levels[f.key] = $(`share-${f.key}`).value;
+        }
+        return { values, levels };
+    }
+
+    async function syncTeam() {
+        const uid = me();
+        const result = await identity.privateProfile.syncTeam(uid, { teamId: ctx.teamOf(uid), teammateIds: teammatesOf(uid) });
+        waitingFor = result.waitingFor || [];
+    }
+
+    $('tab-profile').addEventListener('click', async (e) => {
+        const button = e.target.closest('button');
+        if (!button || !button.id) return;
+        const uid = me();
+        button.disabled = true;
+        try {
+            if (button.id === 'savePublicBtn') {
+                const payload = {};
+                for (const f of PUBLIC_FIELDS) payload[f.key] = $(`pub-${f.key}`).value;
+                await identity.setPublicProfile(payload);
+                message('Public profile saved.', 'success');
+            } else if (button.id === 'vaultCreateBtn') {
+                if ($('vaultPass').value !== $('vaultPass2').value) throw new Error('The two passphrases don\'t match');
+                vaultMessage('Setting up…');
+                const { recoveryCode } = await identity.privateProfile.create(uid, $('vaultPass').value);
+                showRecoveryCode(recoveryCode);
+                await refresh();
+            } else if (button.id === 'vaultUnlockBtn') {
+                vaultMessage('Unlocking…');
+                await identity.privateProfile.unlock(uid, $('vaultPass').value, { remember: $('vaultRemember').checked });
+                await syncTeam();
+                await refresh();
+            } else if (button.id === 'vaultRecoverBtn') {
+                vaultMessage('Checking the code…');
+                await identity.privateProfile.recover(uid, $('vaultCode').value, $('vaultNewPass').value);
+                await syncTeam();
+                await refresh();
+                message('Unlocked, with your new passphrase.', 'success');
+            } else if (button.id === 'vaultSaveBtn') {
+                const { values, levels } = readPrivateForm();
+                vaultMessage('Saving…');
+                const result = await identity.privateProfile.save(uid, values, levels, { teamId: ctx.teamOf(uid), teammateIds: teammatesOf(uid) });
+                waitingFor = result.waitingFor || [];
+                await refresh();
+                vaultMessage('Saved.', 'success');
+            } else if (button.id === 'vaultLockBtn') {
+                await identity.privateProfile.lock(uid);
+                await refresh();
+            } else if (button.id === 'accountInfoBtn') {
+                $('accountInfoDialog').showModal();
+            }
+        } catch (error) {
+            const text = error.message === 'That doesn\'t match' ? 'That passphrase (or code) doesn\'t match.' : error.message;
+            if (button.id.startsWith('vault')) vaultMessage(text, 'error');
+            else message(text, 'error');
+        } finally {
+            button.disabled = false;
+        }
+    });
+
+    function showRecoveryCode(code) {
+        $('recoveryCodeText').textContent = code;
+        $('recoverySaved').checked = false;
+        $('recoveryCloseBtn').disabled = true;
+        $('recoveryDialog').showModal();
+    }
+    $('recoverySaved').addEventListener('change', (e) => { $('recoveryCloseBtn').disabled = !e.target.checked; });
+    $('recoveryCloseBtn').addEventListener('click', () => $('recoveryDialog').close());
+    $('recoveryDialog').addEventListener('cancel', e => e.preventDefault());   // only once they've ticked the box
+    $('accountInfoCloseBtn').addEventListener('click', () => $('accountInfoDialog').close());
+
+    // --- Player cards ---
+
+    async function showPlayerCard(uid) {
+        const p = ctx.players()[uid] || {};
+        const team = ctx.teamOf(uid);
+        const mine = me();
+        let teamValues = null;
+        if (uid !== mine && team && team === ctx.teamOf(mine) && state.unlocked) {
+            fromTeam = (await identity.privateProfile.fromTeammates(mine, team)) || fromTeam;
+            teamValues = fromTeam[uid] || null;
+        }
+        const shared = p.shared || {};
+        $('playerCardBody').innerHTML = `
+            <h3>${escapeHtml(name(uid))}${p.pronouns ? ` <small>(${escapeHtml(p.pronouns)})</small>` : ''}</h3>
+            ${p.description ? `<p>${escapeHtml(p.description)}</p>` : '<p class="quest-meta">No description yet.</p>'}
+            ${Object.keys(shared).length ? `<div class="team-note">${valuesText(shared)}</div>` : ''}
+            ${teamValues ? `<div class="team-note"><small>Shared with teammates:</small><br>${valuesText(teamValues)}</div>` : ''}
+            ${uid !== mine && team && team === ctx.teamOf(mine) && !state.unlocked ? '<div class="quest-meta">Unlock your private details (Profile) to see what they share with teammates.</div>' : ''}`;
+        $('playerCard').showModal();
+    }
+    $('playerCardCloseBtn').addEventListener('click', () => $('playerCard').close());
+
+    // The team changed (someone joined or left): re-encrypt what's shared with teammates
+    function teamChanged() {
+        const uid = me();
+        if (!uid || !state.unlocked) return;
+        const signature = `${ctx.teamOf(uid)}:${teammatesOf(uid).sort().join(',')}`;
+        if (signature === lastTeamSync) return;
+        lastTeamSync = signature;
+        syncTeam().then(renderPrivate).catch(error => console.error('Failed to share with teammates:', error));
+    }
+
+    return { refresh, render, showPlayerCard, teamChanged };
+}

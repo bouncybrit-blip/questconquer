@@ -15,8 +15,17 @@ import { captainOf, validateTeamName, displayName } from '@questconquer/identity
 import { createServices } from './services.js';
 import { isNative, watchLocation, openExternal, recorderStatus, recordedReadings, clearRecorder } from './native.js';
 import { SITE_URL } from './firebase-config.js';
+import { startProfile } from './profile-page.js';
 
 const { identity, quests: questClient, territory: territoryClient, audit, strava } = createServices({ offline: true });
+
+// The Profile tab and players' profile cards (profile-page.js)
+const profile = startProfile({
+    identity,
+    userId: () => userId,
+    players: () => players,
+    teamOf: id => teamOf(id)
+});
 
 // Initialize map
 const map = L.map('map').setView([41.0926, -73.9182], 13); // Default to Nyack, NY
@@ -312,6 +321,7 @@ function showTab(name, toggle = false) {
     panel.classList.remove('collapsed');
     document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
     document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.id === `tab-${name}`));
+    if (name === 'profile') profile.refresh();
 }
 
 // --- Login: Google or email/password ---
@@ -472,6 +482,7 @@ function loadData() {
         const me = players[userId];
         if (me && me.name && !userNameInput.value) userNameInput.value = me.name;
         invalidate('map', 'panel');
+        profile.teamChanged();   // re-encrypt what's shared with teammates if the team changed
     });
 
     identity.subscribeTeams((list) => {
@@ -2043,7 +2054,7 @@ function teamView(team) {
 
     const memberRows = members.map(([id, p]) => `
         <div class="team-row ${id === userId ? 'me' : ''}">
-            <span>${isQuesting(p, now) ? '<span class="live-dot" title="Questing now"></span>' : ''}<b>${escapeHtml(playerName(id))}</b>${id === captainId ? ' 👑' : ''}
+            <span>${isQuesting(p, now) ? '<span class="live-dot" title="Questing now"></span>' : ''}<a href="#" data-profile="${escapeHtml(id)}"><b>${escapeHtml(playerName(id))}</b></a>${id === captainId ? ' 👑' : ''}
                 <br><small>${landHeld(id).toFixed(2)} km² held · ${Math.round(p.questPoints || 0)} quest pts · ${p.questsWon || 0}W ${p.questsFailed || 0}F</small></span>
             <span>${amCaptain && id !== userId ? `
                 <button class="small secondary" data-team-action="makeCaptain" data-user="${id}">Make captain</button>
@@ -2154,6 +2165,12 @@ async function teamAction(payload, confirmText) {
 }
 
 teamPage.addEventListener('click', (e) => {
+    const link = e.target.closest('[data-profile]');
+    if (link) {
+        e.preventDefault();
+        profile.showPlayerCard(link.dataset.profile);
+        return;
+    }
     if (e.target.closest('[data-enter]')) {
         // Entering from the Team page works like the Quests tab
         e.preventDefault();

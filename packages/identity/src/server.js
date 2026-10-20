@@ -22,6 +22,13 @@
  *                                         email and real name in the encrypted private profile; clears a
  *                                         nickname that is the real name or breaks the name rules
  *   profile.setNickname { name }         → { name }   checked against the name rules (names.js)
+ *   profile.setPublic { description, pronouns } → { … }   the public profile, checked against the wording rules
+ *   profile.share { field, value }       → { field, shared }   a private detail the player shares with all
+ *                                         players (value null to stop). Details kept private or shared
+ *                                         with teammates never come here: they're encrypted on the
+ *                                         player's device (private-vault.js, privateProfiles and
+ *                                         teamShares). The server only removes a player's teammate shares
+ *                                         when they change team, and tells organisers which details exist
  *   profile.delete { confirm: 'DELETE' } → { deleted }   the player deletes their account (App Store rule
  *                                         5.1.1(v)): needs a sign-in in the last 10 minutes; captains hand
  *                                         over first; organisers have their rights removed first. Other
@@ -74,7 +81,8 @@
  */
 
 import * as webauthnLibrary from '@simplewebauthn/server';
-import { ApiError, defineApi } from '@questconquer/platform';
+import { ApiError, defineApi, checkContent } from '@questconquer/platform';
+import { PUBLIC_FIELDS, privateField } from './profile-fields.js';
 import { captainOf, validateTeamName } from './teams.js';
 import { validateNickname, isQuestionableName } from './names.js';
 
@@ -306,6 +314,21 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
       return;
     }
     await players().doc(userId).set({ teamId: null, teamJoinedAt: null }, { merge: true });
+    await teamShareLeft(userId);
+  }
+
+  // --- Teammate shares: encrypted on the players' devices; the server can only remove them ---
+
+  // A player left their team: what they shared was for that team, and what others shared with them is no longer theirs
+  async function teamShareLeft(userId) {
+    await db.collection('teamShares').doc(userId).delete();
+    const snap = await db.collection('teamShares').where('recipientIds', 'array-contains', userId).get();
+    for (const doc of snap.docs) {
+      const { recipientIds = [], recipients = {} } = doc.data();
+      const rest = { ...recipients };
+      delete rest[userId];
+      await doc.ref.update({ recipientIds: recipientIds.filter(id => id !== userId), recipients: rest });
+    }
   }
 
   async function joinTeam(userId, team) {
@@ -327,6 +350,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
     const pending = await invites().where('teamId', '==', teamId).where('status', '==', 'pending').get();
     for (const doc of pending.docs) batch.update(doc.ref, { status: 'cancelled', respondedAt: Date.now() });
     await batch.commit();
+    for (const m of members) await teamShareLeft(m.id);
     await logTeamEvent('team_dissolve', userId, { dissolvedTeamId: teamId, members: members.length, reason });
   }
 
@@ -408,6 +432,10 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         for (const doc of (await db.collection('passkeys').where('uid', '==', userId).get()).docs) await doc.ref.delete();
         await db.collection('organiserSessions').doc(userId).delete();
         await db.collection('identityPrivate').doc(userId).delete();
+        // Their private details (encrypted on their device) and what they shared with teammates
+        await db.collection('privateProfiles').doc(userId).delete();
+        await db.collection('playerKeys').doc(userId).delete();
+        await teamShareLeft(userId);
         await players().doc(userId).delete();
         await audit.log({ type: 'account_deleted', userId, userName: player.name || null, teamId: player.teamId || null }, context);
         if (authAdmin) await authAdmin.deleteUser(userId);
@@ -434,6 +462,20 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
           suspension: suspension.exists ? suspension.data() : null,
           invites: [...invitesTo.docs, ...invitesFrom.docs].map(doc => ({ id: doc.id, ...doc.data() }))
             .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+        };
+        // The profile: public parts as players see them; private details only as which ones exist
+        const [privateDoc, shareDoc] = await Promise.all([
+          db.collection('privateProfiles').doc(userId).get(),
+          db.collection('teamShares').doc(userId).get()
+        ]);
+        file.profile = {
+          description: (player && player.description) || null,
+          pronouns: (player && player.pronouns) || null,
+          sharedWithPlayers: (player && player.shared) || {},
+          privateDetails: privateDoc.exists
+            ? { present: privateDoc.data().present || [], shares: privateDoc.data().shares || {}, updatedAt: privateDoc.data().updatedAt || null }
+            : null,
+          teammatesSharedWith: shareDoc.exists ? (shareDoc.data().recipientIds || []).length : 0
         };
         // Each engine's part of the record
         for (const [name, load] of fileSources) file[name] = await load(userId);
@@ -483,6 +525,48 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
           canEnrol: millis(adminDoc.data().passkeyEnrolUntil) > Date.now(),
           session: session ? { expiresAt: session.expiresAt } : null
         };
+      },
+
+      'profile.setPublic': async (payload, context) => {
+        const update = {};
+        for (const field of PUBLIC_FIELDS) {
+          if (!(field.key in payload)) continue;
+          const value = String(payload[field.key] == null ? '' : payload[field.key]).trim();
+          if (value.length > field.max) throw new ApiError('invalid-argument', `${field.label}: up to ${field.max} characters`);
+          const check = value ? checkContent(value) : { ok: true };
+          if (!check.ok) throw new ApiError('invalid-argument', `${field.label}: that wording isn't allowed (no swearing, slurs or sexual terms)`);
+          update[field.key] = value || null;
+          if (check.questionable && alerts) {
+            await alerts.raise({ key: `profile:${context.uid}:${field.key}:${value.toLowerCase()}`, type: 'questionable_profile', severity: 'info',
+              title: `Questionable ${field.label.toLowerCase()}`, detail: value.slice(0, 200), subject: { kind: 'player', id: context.uid } });
+          }
+        }
+        if (!Object.keys(update).length) return {};
+        await players().doc(context.uid).set(update, { merge: true });
+        await audit.log({ type: 'profile_change', userId: context.uid, changedFields: Object.keys(update).sort() }, context);
+        return update;
+      },
+
+      'profile.share': async ({ field, value }, context) => {
+        const spec = privateField(field);
+        if (!spec) throw new ApiError('invalid-argument', 'Unknown detail');
+        const text = value == null || String(value).trim() === '' ? null : String(value).trim();
+        if (text) {
+          if (text.length > spec.max) throw new ApiError('invalid-argument', `${spec.label}: too long`);
+          if (spec.type === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(text)) throw new ApiError('invalid-argument', `${spec.label}: use a date`);
+          if (spec.type === 'number' && !/^\d{1,3}$/.test(text)) throw new ApiError('invalid-argument', `${spec.label}: use a number`);
+          if (['text', 'textarea'].includes(spec.type) && !checkContent(text).ok) {
+            throw new ApiError('invalid-argument', `${spec.label}: that wording isn't allowed`);
+          }
+        }
+        const player = await getPlayer(context.uid);
+        const shared = { ...(player.shared || {}) };
+        if (text) shared[field] = text;
+        else delete shared[field];
+        await players().doc(context.uid).set({ shared }, { merge: true });
+        // Only which detail, never its value
+        await audit.log({ type: 'profile_share', userId: context.uid, field, shared: Boolean(text) }, context);
+        return { field, shared: Boolean(text) };
       },
 
       'passkey.list': async (payload, context) => {
@@ -772,6 +856,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         const member = await players().doc(String(data.userId || '')).get();
         if (!member.exists || member.data().teamId !== team.id) throw new ApiError('not-found', 'That player is not in your team');
         await member.ref.set({ teamId: null, teamJoinedAt: null }, { merge: true });
+        await teamShareLeft(member.id);
         await log('team_remove_member', userId, { removedUserId: member.id, removedName: member.data().name || null });
         return { removed: true };
       }),
