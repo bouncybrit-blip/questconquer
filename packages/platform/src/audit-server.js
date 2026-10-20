@@ -3,7 +3,8 @@
  *
  * - Only the server writes audit events. Players' devices report what only they can see (e.g. a
  *   GPX check) through the API, and those are stamped with the caller's account, server time,
- *   IP address and device, and marked as client-reported. Devices may only report CLIENT_TYPES.
+ *   IP address and device, and marked as client-reported. Devices may only report CLIENT_TYPES
+ *   (including recording_trace: the app's step-by-step log of an activity).
  * - Who did it (actor) and where it came from (source) are set by the server code that calls
  *   log(), never taken from the event's data, so data a player supplied can't pose as the server.
  *   Only server events raise alerts.
@@ -34,7 +35,7 @@ const PII_FIELDS = ['email', 'realName', 'ip', 'userAgent', 'device', 'route', '
 const RESERVED = ['id', 'type', 'userId', 'userName', 'teamId', 'timestamp', 'recordedAt', 'source', 'actor', 'pii', 'piiFields',
   'seq', 'prevHash', 'hash', 'sealed', 'sealedAt', 'clientEventId'];
 // What a device may report (anything security-relevant is recorded by the server itself)
-const CLIENT_TYPES = ['activity_start', 'activity_resume', 'activity_cancel', 'gpx_check'];
+const CLIENT_TYPES = ['activity_start', 'activity_resume', 'activity_cancel', 'gpx_check', 'recording_trace'];
 // Set by log() itself, never from the event
 const SERVER_SET = ['actor', 'source', 'recordedAt', 'pii', 'piiFields', 'seq', 'prevHash', 'hash', 'sealed', 'sealedAt'];
 const MAX_REPORT_BYTES = 20000;
