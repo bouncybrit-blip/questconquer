@@ -82,6 +82,28 @@ describe('the audit log', () => {
     expect((await errorOf(w.auditOp('pat', 'client.report', { type: 'Bad Type!' }))).code).toBe('invalid-argument');
   });
 
+  test('the app\'s recording trace is accepted as a device report', async () => {
+    await w.auditOp('pat', 'client.report', { id: 'trace0000001', type: 'recording_trace',
+      details: { sessionId: 's1', outcome: 'finished', recorder: 'native', lines: ['10:00:00 started', '10:30:00 stop pressed'] } });
+    expect(w.events().find(e => e.type === 'recording_trace')).toMatchObject({ source: 'client', userId: 'pat', recorder: 'native', lines: ['10:00:00 started', '10:30:00 stop pressed'] });
+  });
+
+  test('the native recorder\'s diagnostics reach the activity\'s audit event (20 keys at most, as the rules allow)', async () => {
+    const now = Date.now();
+    const diagnostics = {
+      gpsFixes: 1900, gpsDiscardedInaccurate: 3, gpsDiscardedStill: 40, gpsWorstAccuracyM: 22, gpsErrors: 0, gpsLastError: null,
+      backgroundCount: 1, backgroundS: 1800, gpsLowAccuracyUsed: 0, gpsWatchRestarts: 0, wakeLock: 'not needed',
+      recorder: 'native', nativeFixes: 1905, nativeBackgroundFixes: 1850, appBackgrounds: 1, memoryWarnings: 0,
+      maxBacklog: 1850, slowestBatchMs: 420, chunksUploaded: 38, appRestarts: 0
+    };
+    expect(Object.keys(diagnostics).length).toBeLessThanOrEqual(20);
+    w.write('sessions/native1', { userId: 'pat', mode: 'gps', status: 'finished', startedAt: now - 600e3, finishedAt: now, diagnostics });
+    w.write('sessions/native1/chunks/000000', { seq: 0, lat: [51.5, 51.501], lng: [0, 0.001], t: [now - 600e3, now] });
+    await w.territory.processSession('native1');
+    const event = w.events().find(e => e.sessionId === 'native1');
+    expect(event).toMatchObject({ recorder: 'native', nativeFixes: 1905, nativeBackgroundFixes: 1850, maxBacklog: 1850, chunksUploaded: 38, appRestarts: 0 });
+  });
+
   test('devices cannot report security events, so they cannot raise alerts', async () => {
     for (const type of ['pii_reveal', 'admin_granted', 'passkey_added', 'step_up_failed', 'activity_finish']) {
       expect((await errorOf(w.auditOp('pat', 'client.report', { type, details: { targetUserId: 'pat' } }))).code).toBe('invalid-argument');

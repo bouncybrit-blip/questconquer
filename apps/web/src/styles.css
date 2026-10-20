@@ -1926,3 +1926,11 @@ button.player-row.active {
     font-size: 12px;
     color: #6b7280;
 }
+
+/* A device's recording trace (audit log detail) */
+pre.trace {
+    max-height: 320px;
+    overflow: auto;
+    font-size: 11px;
+    white-space: pre-wrap;
+}

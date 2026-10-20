@@ -13,7 +13,7 @@ import { QUEST_METRICS, QUEST_SETTLE_GRACE_MS, QuestRules } from '@questconquer/
 import { RULES, TerritoryLib, ConflictResolver, MIN_LEFTOVER_KM2, GPX, flagHolder, landLeaderboard } from '@questconquer/territory';
 import { captainOf, validateTeamName, displayName } from '@questconquer/identity';
 import { createServices } from './services.js';
-import { isNative, watchLocation, openExternal } from './native.js';
+import { isNative, watchLocation, openExternal, recorderStatus, recordedReadings, clearRecorder } from './native.js';
 import { SITE_URL } from './firebase-config.js';
 
 const { identity, quests: questClient, territory: territoryClient, audit, strava } = createServices({ offline: true });
@@ -51,7 +51,7 @@ let lastAreaPreview = 0;
 let isAdmin = false;               // organisers get the admin link and Click (test) mode
 let session = null;                // Server session the current activity's route is uploaded to
 let gpsStats = null;               // Diagnostics for the audit log: what the GPS and browser did during a live activity
-let stopGpsWatch = null;   // stops the GPS watch (native.js watchLocation)
+let gpsWatch = null;       // the GPS watch (native.js watchLocation): { poll, stop }
 let startTime = null;
 let clockInterval = null;
 let heartbeatInterval = null;
@@ -118,6 +118,41 @@ function storageGet(key) {
 
 function storageSet(key, value) {
     try { localStorage.setItem(key, value); } catch (error) { /* per-device convenience only */ }
+}
+
+function storageRemove(key) {
+    try { localStorage.removeItem(key); } catch (error) { /* per-device convenience only */ }
+}
+
+// --- Recording trace: what the app did during an activity, step by step, for the audit log ---
+// Kept on the device (so it survives the app being closed) and sent when the activity is finished
+// or discarded, as a recording_trace event (admin page → Audit log).
+const TRACE_MAX = 150;
+let traceSessionId = null;
+let traceLines = [];
+
+function startTrace(sessionId) {
+    traceSessionId = sessionId;
+    try {
+        traceLines = JSON.parse(storageGet(`tc.trace.${sessionId}`) || '[]');
+    } catch (error) {
+        traceLines = [];
+    }
+}
+
+function trace(message) {
+    if (!traceSessionId) return;
+    traceLines.push(`${new Date().toISOString().slice(11, 19)} ${message}`);
+    if (traceLines.length > TRACE_MAX) traceLines.splice(0, traceLines.length - TRACE_MAX);
+    storageSet(`tc.trace.${traceSessionId}`, JSON.stringify(traceLines));
+}
+
+function sendTrace(outcome) {
+    if (!traceSessionId) return;
+    logEvent('recording_trace', { sessionId: traceSessionId, outcome, recorder: isNative() ? 'native' : 'browser', lines: traceLines });
+    storageRemove(`tc.trace.${traceSessionId}`);
+    traceSessionId = null;
+    traceLines = [];
 }
 
 function showMessage(message, type) {
@@ -611,6 +646,8 @@ startBtn.addEventListener('click', async () => {
         device: navigator.userAgent.slice(0, 200)
     });
     logEvent('activity_start', { mode, sessionId: session.id });
+    startTrace(session.id);
+    trace(`started: ${mode === 'gps' ? (isNative() ? 'GPS, recorded by the app' : 'GPS, recorded by the browser') : 'click mode'}`);
     beginRecording(startedAt, [], []);
 });
 
@@ -618,7 +655,7 @@ startBtn.addEventListener('click', async () => {
  * Start (or resume) recording: GPS tracking or click drawing, live stats and presence.
  * The session (where the route is uploaded) must already be set.
  */
-function beginRecording(startedAt, points, times) {
+function beginRecording(startedAt, points, times, { resumed = false } = {}) {
     if (isMobile()) closeMenu();
     // Mark this player as questing now, and keep refreshing it while the activity runs
     const now = Date.now();
@@ -634,17 +671,23 @@ function beginRecording(startedAt, points, times) {
     lastAreaPreview = 0;
     gpsStats = { fixes: 0, inaccurate: 0, still: 0, lowAccuracyUsed: 0, errors: 0, lastError: null, worstAccuracyM: 0,
         backgroundCount: 0, backgroundMs: 0, hiddenSince: document.hidden ? Date.now() : null,
-        watchRestarts: 0, lastReadingAt: Date.now(), lastAcceptedAt: Date.now(), wakeLock: null };
+        watchRestarts: 0, lastReadingAt: Date.now(), lastAcceptedAt: Date.now(), wakeLock: null,
+        // The app's native recorder, and how the batches went (see native.js)
+        recorder: isNative() ? 'native' : 'browser', nativeFixes: 0, nativeBackgroundFixes: 0, appBackgrounds: 0,
+        memoryWarnings: 0, nativeErrors: 0, maxBacklog: 0, slowestBatchMs: 0, appRestarts: resumed ? 1 : 0 };
     startTime = startedAt;
     setControlsActive(true);
-    // A resumed route is already on the server, so redraw it without uploading it again
-    points.forEach((point, i) => addPoint(point, false, times[i], false));
-    if (points.length) map.setView(points[points.length - 1], Math.max(map.getZoom(), 15));
+    // A resumed route is already on the server, so redraw it (once) without uploading it again
+    points.forEach((point, i) => addPoint(point, false, times[i], false, false));
+    if (points.length) {
+        renderRoute(false);
+        map.setView(points[points.length - 1], Math.max(map.getZoom(), 15));
+    }
 
     if (mode === 'gps') {
         statusEl.textContent = 'Recording...';
         timeRemainingEl.style.display = 'block';
-        startGpsWatch();
+        startGpsWatch({ resume: resumed });
         requestWakeLock();
         showGpsTip();
     } else {
@@ -669,7 +712,9 @@ cancelBtn.addEventListener('click', () => {
         session.cancel();
         session = null;
     }
-    stopActivity();
+    trace('discarded');
+    sendTrace('discarded');
+    stopActivity().then(() => clearRecorder());
     resetActivity();
 });
 
@@ -683,43 +728,88 @@ map.on('click', (e) => {
 // player when recording was interrupted. The iPhone app records in the background instead
 // (native.js), so none of that is needed there.
 
-function startGpsWatch() {
-    if (stopGpsWatch) stopGpsWatch();
+function startGpsWatch({ resume = false } = {}) {
+    if (gpsWatch) gpsWatch.stop();
     gpsStats.lastReadingAt = Date.now();
-    stopGpsWatch = watchLocation(onGpsReading, (error) => {
-        gpsStats.errors++;
-        gpsStats.lastError = error.message;
-        if (gpsStats.errors === 1) {
-            showMessage(error.code === 1 && isNative()
-                ? 'QuestConquer can\'t use your location: allow it in Settings → QuestConquer → Location.'
-                : 'GPS error: ' + error.message, 'error');
-        }
-    }, { timeoutMs: GPS_TIMEOUT_MS });
+    gpsWatch = watchLocation({
+        onReadings: onGpsReadings,
+        onError: (error) => {
+            gpsStats.errors++;
+            gpsStats.lastError = error.message;
+            trace(`GPS error: ${error.message}`);
+            if (gpsStats.errors === 1) {
+                showMessage(error.code === 1 && isNative()
+                    ? 'QuestConquer can\'t use your location: allow it in Settings → QuestConquer → Location.'
+                    : 'GPS error: ' + error.message, 'error');
+            }
+        },
+        onStats: onRecorderStats,
+        timeoutMs: GPS_TIMEOUT_MS,
+        sessionId: session ? session.id : null,
+        resume,
+        // Readings already on the server (a resumed activity) aren't added again
+        after: routeTimes.length ? routeTimes[routeTimes.length - 1] : 0
+    });
 }
 
-function onGpsReading(position) {
-    const now = Date.now();
+/**
+ * GPS readings, one at a time from a browser or in batches from the app's recorder (a whole
+ * backlog after the screen was locked). Each is checked and added; the route, stats and map are
+ * redrawn once per batch, so a long backlog doesn't freeze the screen.
+ */
+function onGpsReadings(positions) {
+    if (!gpsStats) return;
+    const began = performance.now();
+    let added = 0;
+    for (const position of positions) if (acceptReading(position)) added++;
+    if (added) renderRoute(active);
+    const ms = Math.round(performance.now() - began);
+    gpsStats.maxBacklog = Math.max(gpsStats.maxBacklog, positions.length);
+    gpsStats.slowestBatchMs = Math.max(gpsStats.slowestBatchMs, ms);
+    if (positions.length >= 30) trace(`caught up ${positions.length} readings from the phone (${added} added) in ${ms} ms`);
+}
+
+// Is this reading good enough for the route? Times are the reading's own, so a backlog is judged as it happened
+function acceptReading(position) {
+    const time = position.timestamp || Date.now();
     const point = [position.coords.latitude, position.coords.longitude];
     const accuracy = position.coords.accuracy;
     const last = routePoints[routePoints.length - 1];
     gpsStats.fixes++;
-    gpsStats.lastReadingAt = now;
+    gpsStats.lastReadingAt = Date.now();
     gpsStats.worstAccuracyM = Math.max(gpsStats.worstAccuracyM, accuracy);
 
     // Prefer accurate readings, but take a rougher one rather than leave a long gap
-    const starved = now - gpsStats.lastAcceptedAt > GPS_FALLBACK_AFTER_MS;
+    const starved = time - gpsStats.lastAcceptedAt > GPS_FALLBACK_AFTER_MS;
     if (accuracy > GPS_MAX_ACCURACY_M && !(starved && accuracy <= GPS_FALLBACK_ACCURACY_M)) {
         gpsStats.inaccurate++;
-        return;
+        return false;
     }
     if (last && TerritoryLib.distanceMeters(last, point) < GPS_MIN_STEP_M) {
         gpsStats.still++;
-        gpsStats.lastAcceptedAt = now;   // standing still is not a gap
-        return;
+        gpsStats.lastAcceptedAt = time;   // standing still is not a gap
+        return false;
     }
     if (accuracy > GPS_MAX_ACCURACY_M) gpsStats.lowAccuracyUsed++;
-    gpsStats.lastAcceptedAt = now;
-    addPoint(point, true, position.timestamp);
+    gpsStats.lastAcceptedAt = time;
+    addPoint(point, false, time, true, false);
+    return true;
+}
+
+// The app's native recorder reports its counters with each batch
+function onRecorderStats(stats) {
+    if (!gpsStats) return;
+    const before = { backgrounds: gpsStats.appBackgrounds, memoryWarnings: gpsStats.memoryWarnings, errors: gpsStats.nativeErrors };
+    gpsStats.nativeFixes = stats.fixes || 0;
+    gpsStats.nativeBackgroundFixes = stats.backgroundFixes || 0;
+    gpsStats.appBackgrounds = stats.backgrounds || 0;
+    gpsStats.memoryWarnings = stats.memoryWarnings || 0;
+    gpsStats.nativeErrors = stats.errors || 0;
+    if (gpsStats.appBackgrounds > before.backgrounds) {
+        trace(`app was in the background (${gpsStats.appBackgrounds}×); the phone has ${gpsStats.nativeFixes} readings, ${gpsStats.nativeBackgroundFixes} of them in the background`);
+    }
+    if (gpsStats.memoryWarnings > before.memoryWarnings) trace('iOS warned the app it was low on memory');
+    if (gpsStats.nativeErrors > before.errors) trace(`GPS error on the phone: ${stats.lastError || 'unknown'}`);
 }
 
 // Some phones quietly stop delivering GPS to web pages: restart tracking if readings stop
@@ -769,12 +859,14 @@ document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
         gpsStats.backgroundCount++;
         gpsStats.hiddenSince = Date.now();
+        trace('screen off or app in the background');
         return;
     }
     // Back on the page: the screen wake lock was released while hidden, and GPS may have stalled
     const pausedMs = gpsStats.hiddenSince ? Date.now() - gpsStats.hiddenSince : 0;
     gpsStats.backgroundMs += pausedMs;
     gpsStats.hiddenSince = null;
+    trace(`back on screen after ${Math.round(pausedMs / 1000)} s`);
     if (isNative()) return;   // the app kept recording in the background
     requestWakeLock();
     startGpsWatch();
@@ -797,7 +889,16 @@ function gpsDiagnostics() {
         backgroundS: Math.round(backgroundMs / 1000),
         gpsLowAccuracyUsed: gpsStats.lowAccuracyUsed,
         gpsWatchRestarts: gpsStats.watchRestarts,
-        wakeLock: gpsStats.wakeLock
+        wakeLock: gpsStats.wakeLock,
+        recorder: gpsStats.recorder,
+        nativeFixes: gpsStats.nativeFixes,
+        nativeBackgroundFixes: gpsStats.nativeBackgroundFixes,
+        appBackgrounds: gpsStats.appBackgrounds,
+        memoryWarnings: gpsStats.memoryWarnings,
+        maxBacklog: gpsStats.maxBacklog,
+        slowestBatchMs: gpsStats.slowestBatchMs,
+        chunksUploaded: session ? session.chunksSent : null,
+        appRestarts: gpsStats.appRestarts
     };
 }
 
@@ -819,14 +920,19 @@ function snapClick(latlng) {
     return [latlng.lat, latlng.lng];
 }
 
-function addPoint(point, follow, time = Date.now(), upload = true) {
+function addPoint(point, follow, time = Date.now(), upload = true, render = true) {
     routePoints.push(point);
     routeTimes.push(time);
     if (upload && session) session.add(point, time);
+    if (render) renderRoute(follow);
+}
+
+// Redraw the route, stats and map (once per batch of readings, not per reading)
+function renderRoute(follow) {
     pointCount.textContent = routePoints.length;
     drawRoute();
     updateStats();
-    if (follow) map.setView(point, map.getZoom());
+    if (follow && routePoints.length) map.setView(routePoints[routePoints.length - 1], map.getZoom());
 }
 
 function drawRoute() {
@@ -908,20 +1014,25 @@ function setControlsActive(isActive) {
     bannerStartTime.hidden = !isActive;
 }
 
+/**
+ * Stop recording. Returns once the last GPS readings are in (in the app, the recorder's final
+ * batch), or after 5 seconds at most.
+ */
 function stopActivity() {
     if (active && userId) {
         savePlayer({ activeSince: null, lastActiveAt: Date.now() }).catch(error => console.error('Failed to clear presence:', error));
     }
     clearInterval(heartbeatInterval);
     active = false;
-    if (stopGpsWatch) {
-        stopGpsWatch();
-        stopGpsWatch = null;
-    }
+    const watch = gpsWatch;
+    gpsWatch = null;
     releaseWakeLock();
     clearInterval(clockInterval);
     timeRemainingEl.style.display = 'none';
     mapEl.classList.remove('drawing');
+    if (!watch) return Promise.resolve();
+    const timeout = new Promise(resolve => setTimeout(resolve, 5000));
+    return Promise.race([watch.stop().catch(error => trace(`stopping GPS failed: ${error.message}`)), timeout]);
 }
 
 function resetActivity() {
@@ -941,26 +1052,35 @@ function resetActivity() {
     durationEl.textContent = '00:00:00';
 }
 
-function finishActivity() {
+async function finishActivity() {
     // Guard against a double tap submitting the same activity twice
     if (finishBtn.disabled && !active) return;
     finishBtn.disabled = true;
     cancelBtn.disabled = true;
-    stopActivity();
+    statusEl.textContent = 'Finishing…';
+    trace('stop pressed');
+    await stopActivity();   // the last readings from the phone go into the route first
     const finished = session;
-    session = null;
     if (finished) {
-        finished.finish({ diagnostics: mode === 'gps' ? gpsDiagnostics() : null });
+        const diagnostics = mode === 'gps' ? gpsDiagnostics() : null;
+        trace(`finished: ${routePoints.length} points, ${finished.chunksSent} uploads`);
+        finished.finish({ diagnostics });
         watchSessionResult(finished.id);
     }
+    session = null;
+    sendTrace('finished');
+    clearRecorder();
     resetActivity();
 }
 
 // --- Sessions: the route is uploaded to the server while recording; the server makes the claim ---
 
 // Upload on a timer too, so a slow or stationary activity still reaches the server
+// The diagnostics go with each upload, so the audit log has them even if the app is closed mid-activity
 setInterval(() => {
-    if (session && active) session.flushIfDue();
+    if (!session || !active) return;
+    if (mode === 'gps') session.diagnostics = gpsDiagnostics();
+    session.flushIfDue();
 }, 5000);
 
 // Show the server's verdict when it arrives (also after a reload, for activities still being processed)
@@ -987,7 +1107,14 @@ async function checkUnfinishedSessions() {
             else watchSessionResult(found.id);
         }
         recording.sort((a, b) => b.data.startedAt - a.data.startedAt);
-        if (recording.length && !active) showResumeCard(recording[0]);
+        // In the app: the native recorder may hold a route the server hasn't got (the app was closed
+        // mid-activity). A route for an activity that's no longer recording is forgotten.
+        const device = await recorderStatus();
+        if (device && device.sessionId && !recording.some(r => r.id === device.sessionId)) clearRecorder();
+        if (recording.length && !active) {
+            const onPhone = device && device.sessionId === recording[0].id ? device.total : 0;
+            showResumeCard(recording[0], onPhone);
+        }
     } catch (error) {
         console.error('Failed to check unfinished activities:', error);
     }
@@ -995,12 +1122,12 @@ async function checkUnfinishedSessions() {
 
 const resumeCard = $('resumeCard');
 
-function showResumeCard(doc) {
+function showResumeCard(doc, onPhone = 0) {
     const { data } = doc;
     resumeCard.innerHTML = `
         <h4>⏸ Unfinished activity</h4>
         <p>${data.mode === 'click' ? 'Test-mode route' : 'GPS activity'} started ${escapeHtml(new Date(data.startedAt).toLocaleString())},
-        ${data.pointCount || 0} points saved. Resume recording, finish it now, or discard it.</p>
+        ${data.pointCount || 0} points saved${onPhone ? `, ${onPhone} GPS readings kept on this phone` : ''}. Resume recording, finish it now, or discard it.</p>
         <button data-resume="resume" class="start">Resume</button>
         <button data-resume="finish" class="finish">Finish now</button>
         <button data-resume="discard" class="small secondary">Discard</button>`;
@@ -1021,12 +1148,28 @@ resumeCard.addEventListener('click', async (e) => {
     hideResumeCard();
     try {
         const data = await territoryClient.loadSession(sessionId);
+        startTrace(sessionId);
+        trace(`app reopened: unfinished activity, ${data.pointCount || 0} points on the server; chose ${action}`);
         if (action === 'discard') {
             await territoryClient.cancelSession(sessionId);
             logEvent('activity_cancel', { mode: data.mode, sessionId, discardedAfterReload: true });
+            sendTrace('discarded');
+            clearRecorder();
             showMessage('Activity discarded', '');
         } else if (action === 'finish') {
-            await territoryClient.finishSession(sessionId, { finishedAt: data.lastActivityAt || Date.now() });
+            // In the app, readings the phone recorded after the last upload go in first
+            const resumed = await territoryClient.resumeSession(sessionId);
+            const last = resumed.times.length ? resumed.times[resumed.times.length - 1] : 0;
+            const extra = await recordedReadings(sessionId, last);
+            if (extra.length) {
+                extra.forEach(p => resumed.recorder.add([p.coords.latitude, p.coords.longitude], p.timestamp));
+                trace(`added ${extra.length} readings kept on the phone`);
+                await resumed.recorder.finish({ finishedAt: extra[extra.length - 1].timestamp });
+            } else {
+                await territoryClient.finishSession(sessionId, { finishedAt: data.lastActivityAt || Date.now() });
+            }
+            sendTrace('finished after reopening');
+            clearRecorder();
             watchSessionResult(sessionId);
         } else {
             // Rebuild the route from the chunks already uploaded, then carry on recording
@@ -1036,7 +1179,8 @@ resumeCard.addEventListener('click', async (e) => {
             modeInputs.forEach(input => input.checked = input.value === mode);
             session = resumed.recorder;
             logEvent('activity_resume', { mode, sessionId, points: points.length });
-            beginRecording(data.startedAt, points, times);
+            // The app's recorder carries on with what it kept; its readings after the last upload are added
+            beginRecording(data.startedAt, points, times, { resumed: true });
         }
     } catch (error) {
         showMessage('Could not update the activity: ' + error.message, 'error');

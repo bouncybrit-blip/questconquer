@@ -22,7 +22,10 @@ const MIN_LEFTOVER_KM2 = 0.001;   // A claim with less than this left after cutt
 const DIAGNOSTIC_FIELDS = {
   gpsFixes: 'number', gpsDiscardedInaccurate: 'number', gpsDiscardedStill: 'number', gpsWorstAccuracyM: 'number',
   gpsErrors: 'number', gpsLastError: 'text', backgroundCount: 'number', backgroundS: 'number',
-  gpsLowAccuracyUsed: 'number', gpsWatchRestarts: 'number', wakeLock: 'text'
+  gpsLowAccuracyUsed: 'number', gpsWatchRestarts: 'number', wakeLock: 'text',
+  // The app's native recorder (apps/web/src/native.js) and how its batches went
+  recorder: 'text', nativeFixes: 'number', nativeBackgroundFixes: 'number', appBackgrounds: 'number',
+  memoryWarnings: 'number', maxBacklog: 'number', slowestBatchMs: 'number', chunksUploaded: 'number', appRestarts: 'number'
 };
 
 class ClaimEngine {
