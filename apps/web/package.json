@@ -12,7 +12,6 @@
     "ios:assets": "capacitor-assets generate --ios --iconBackgroundColor '#1e3a8a' --splashBackgroundColor '#1e3a8a'"
   },
   "dependencies": {
-    "@capacitor-community/background-geolocation": "1.2.26",
     "@capacitor-firebase/authentication": "8.5.2",
     "@capacitor/app": "8.1.2",
     "@capacitor/browser": "8.0.5",

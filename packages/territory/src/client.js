@@ -68,6 +68,8 @@ function createTerritoryClient({ db }) {
     const rec = {
       id: ref.id,
       pointCount,
+      chunksSent: seq,
+      diagnostics: null,   // the app's latest GPS diagnostics, sent with each upload
       add(point, time) {
         buffer.lat.push(point[0]);
         buffer.lng.push(point[1]);
@@ -82,16 +84,18 @@ function createTerritoryClient({ db }) {
       flush() {
         const now = Date.now();
         lastFlush = now;
+        const extra = rec.diagnostics ? { diagnostics: rec.diagnostics } : {};
         if (buffer.lat.length === 0) {
           // Nothing new (e.g. standing still): just show the server the app is still recording
-          ref.update({ lastActivityAt: now }).catch(error => console.error('Failed to update session:', error));
+          ref.update({ lastActivityAt: now, ...extra }).catch(error => console.error('Failed to update session:', error));
           return;
         }
         ref.collection('chunks').doc(String(seq).padStart(6, '0')).set({ seq, ...buffer })
           .catch(error => console.error('Failed to upload route chunk:', error));
-        ref.update({ lastActivityAt: now, pointCount: rec.pointCount })
+        ref.update({ lastActivityAt: now, pointCount: rec.pointCount, ...extra })
           .catch(error => console.error('Failed to update session:', error));
         seq++;
+        rec.chunksSent = seq;
         buffer = { lat: [], lng: [], t: [] };
       },
       finish(fields = {}) {

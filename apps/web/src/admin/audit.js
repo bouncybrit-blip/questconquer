@@ -69,7 +69,8 @@ const EVENT_LABELS = {
     nickname_cleared: 'Nickname cleared',
     strava_connected: 'Connected Strava',
     strava_disconnected: 'Disconnected Strava',
-    strava_import: 'Imported from Strava'
+    strava_import: 'Imported from Strava',
+    recording_trace: 'Recording trace (device)'
 };
 
 const STEP_UP_PURPOSES = {
@@ -317,6 +318,8 @@ function summaryText(e) {
             return `${escapeHtml(e.teamName || '')}<div class="reason">${escapeHtml(e.reason || '')}</div>`;
         case 'nickname_refused':
             return escapeHtml(e.attempted || '');
+        case 'recording_trace':
+            return `${escapeHtml(e.outcome || '')} · ${(e.lines || []).length} steps · ${escapeHtml(e.recorder || '')}`;
         case 'strava_import':
             return `${escapeHtml(e.sportType || '')} · ${e.points || 0} points`;
         case 'gpx_check': {
@@ -418,6 +421,13 @@ function renderDetail(e) {
             ${field('Screen kept awake', e.wakeLock || null)}
             ${field('GPS restarts', e.gpsWatchRestarts || null)}
             ${field('Rough readings used', e.gpsLowAccuracyUsed ? `${e.gpsLowAccuracyUsed} (accuracy 50-100 m, to avoid gaps)` : null)}
+            ${field('Recorded by', e.recorder ? (e.recorder === 'native' ? 'the app (native recorder)' : 'the browser') : null)}
+            ${field('Phone readings', e.nativeFixes != null && e.recorder === 'native' ? `${e.nativeFixes} recorded by the app, ${e.nativeBackgroundFixes || 0} while in the background; app in the background ${e.appBackgrounds || 0} time${e.appBackgrounds === 1 ? '' : 's'}` : null)}
+            ${field('Catching up', e.maxBacklog ? `largest batch ${e.maxBacklog} readings, slowest ${e.slowestBatchMs} ms` : null)}
+            ${field('Uploads', e.chunksUploaded != null ? `${e.chunksUploaded} route uploads` : null)}
+            ${field('App reopened', e.appRestarts ? 'yes: resumed after the app was closed or reloaded' : null)}
+            ${field('Memory warnings', e.memoryWarnings || null)}
+            ${field('Steps', e.type === 'recording_trace' && e.lines ? `<pre class="trace">${escapeHtml(e.lines.join('\n'))}</pre>` : null)}
             ${field('Claim', e.result === 'claimed' ? `${escapeHtml(e.kind)} · ${escapeHtml(e.claimType)} · ${e.claimArea.toFixed(2)} km² (territory now ${e.territoryArea.toFixed(2)} km²)` : null)}
             ${field('Credited to', e.ownerId && e.ownerId !== e.userId ? escapeHtml(playerName(e.ownerId)) : null)}
             ${field('Won for team', e.result === 'claimed' ? escapeHtml(teamName(e.creditTeamId)) : null)}
