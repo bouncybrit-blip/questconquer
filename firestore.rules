@@ -22,7 +22,10 @@ service cloud.firestore {
     // Personal data (email, real name, sign-in details) is never here: it's encrypted in identityPrivate,
     // which, like passkeys, webauthnChallenges, stepUpGrants, organiserSessions, suspensions, auditChain,
     // stravaLinks (encrypted Strava tokens) and stravaStates, only the server can reach (no rule = no access).
-    function serverTotals() { return ['name', 'nameChangedAt', 'teamId', 'teamJoinedAt', 'questPoints', 'questsWon', 'questsCompleted', 'questsFailed', 'lastSeenAt']; }
+    // The public profile (description, pronouns, details shared with all players) is set by the server too,
+    // which checks its wording
+    function serverTotals() { return ['name', 'nameChangedAt', 'teamId', 'teamJoinedAt', 'questPoints', 'questsWon', 'questsCompleted', 'questsFailed', 'lastSeenAt',
+      'description', 'pronouns', 'shared']; }
     match /players/{uid} {
       allow read: if signedIn();
       allow create: if member() && request.auth.uid == uid
@@ -30,6 +33,34 @@ service cloud.firestore {
       allow update: if member() && request.auth.uid == uid
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny(serverTotals());
     }
+    // Private details: encrypted on the player's device with their passphrase (identity private-vault.js).
+    // Only the player can read or write them; the server only deletes them (account deletion).
+    match /privateProfiles/{uid} {
+      allow read: if member() && request.auth.uid == uid;
+      allow write: if member() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['vault', 'fields', 'present', 'shares', 'updatedAt'])
+        && request.resource.data.present is list && request.resource.data.present.size() <= 30
+        && request.resource.data.shares is map;
+    }
+    // Each player's public key, so teammates can encrypt shares for them
+    match /playerKeys/{uid} {
+      allow read: if signedIn();
+      allow write: if member() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['publicKey', 'updatedAt']);
+    }
+    // What a player shares with their teammates: encrypted separately for each teammate. Readable by
+    // the owner, and by the teammates it's for while they're still in the same team.
+    function myTeam() { return get(/databases/$(database)/documents/players/$(request.auth.uid)).data.teamId; }
+    match /teamShares/{uid} {
+      allow read: if member() && (request.auth.uid == uid
+        || (request.auth.uid in resource.data.recipientIds && resource.data.teamId == myTeam()));
+      allow write: if member() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['teamId', 'recipientIds', 'recipients', 'updatedAt'])
+        && request.resource.data.teamId == myTeam()
+        && request.resource.data.recipientIds is list && request.resource.data.recipientIds.size() <= 50;
+      allow delete: if member() && request.auth.uid == uid;
+    }
+
     // Claims are processed on the server (functions/), which bypasses these rules.
     // Players can read the results but can't write territories, scores or records themselves.
     match /territories/{id} {

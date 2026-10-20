@@ -10,6 +10,9 @@
  *   identity.checkIn()                                → { nicknameNeeded }  call after every sign-in: the server keeps
  *                                                       the account's email and real name, encrypted, and never as the nickname
  *   identity.setNickname(name)                        → { name }   checked by the server against the name rules
+ *   identity.setPublicProfile({ description, pronouns })   the public profile (checked by the server)
+ *   identity.privateProfile.…                         private details, encrypted on this device with the
+ *                                                       player's passphrase (private-profile-client.js)
  *   identity.deleteAccount()                          → { deleted }   deletes the player's account and signs out
  *   identity.profile.load(userId) / .save(userId, fields)   presence ({ activeSince, activeMode, lastActiveAt })
  *   identity.isAdmin(userId)
@@ -37,6 +40,7 @@
 import { startRegistration, startAuthentication } from '@simplewebauthn/browser';
 import { captainOf, validateTeamName, displayName } from './teams.js';
 import { validateNickname } from './names.js';
+import { createPrivateProfileClient } from './private-profile-client.js';
 
 /**
  * @param {Object} deps
@@ -52,6 +56,8 @@ function createIdentityClient({ firebase, db, auth, api, nativeSignIn = null }) 
     snapshot.forEach(doc => docs.push({ id: doc.id, ...doc.data() }));
     onDocs(docs);
   }, error => console.error(`Failed to load ${label}:`, error));
+
+  const privateProfile = createPrivateProfileClient({ db, api });
 
   // Anonymous players (from before logins) are linked instead of replaced, keeping their user ID
   const anonymousUser = () => (auth.currentUser && auth.currentUser.isAnonymous ? auth.currentUser : null);
@@ -132,6 +138,8 @@ function createIdentityClient({ firebase, db, auth, api, nativeSignIn = null }) 
     signIn,
     checkIn: () => api('profile.checkIn'),
     setNickname: name => api('profile.setNickname', { name }),
+    setPublicProfile: fields => api('profile.setPublic', fields),
+    privateProfile,
     async deleteAccount() {
       const result = await api('profile.delete', { confirm: 'DELETE' });
       await auth.signOut().catch(() => {});   // the account is already gone on the server
@@ -164,7 +172,11 @@ function createIdentityClient({ firebase, db, auth, api, nativeSignIn = null }) 
         return api('passkey.remove', { id, grantId });
       }
     },
-    signOut: () => auth.signOut(),
+    // Signing out forgets the private details key remembered on this device
+    async signOut() {
+      if (auth.currentUser) await privateProfile.lock(auth.currentUser.uid).catch(() => {});
+      return auth.signOut();
+    },
     currentUser: () => auth.currentUser,
 
     // Calls signedIn(user) for a signed-in player, signedOut(anonymousUser|null) otherwise

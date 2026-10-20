@@ -10,6 +10,7 @@
 
 import { services, state, $, escapeHtml, playerLabel, teamLabel, isQuestingNow, showFormMessage } from './context.js';
 import { describeEvent } from './audit.js';
+import { PRIVATE_FIELDS, SHARE_LABELS } from '@questconquer/identity';
 
 let selected = null;      // the player shown
 let file = null;          // their record, once opened
@@ -107,7 +108,7 @@ function renderDetail() {
             </form>`;
         return;
     }
-    detail.innerHTML = header + [account(), personal(), quests(), land(), trail(), alertsAbout(), actions()].join('');
+    detail.innerHTML = header + [account(), profileSection(), personal(), quests(), land(), trail(), alertsAbout(), actions()].join('');
 }
 
 function account() {
@@ -129,6 +130,31 @@ function account() {
                 <span>Strava</span><span>${file.strava ? (file.strava.connected ? `Connected ${escapeHtml(day(file.strava.connectedAt))}` : 'Not connected') : 'Not available here'}</span>
                 <span>Invitations</span><span>${file.invites.length ? file.invites.map(i => `${i.toUserId === selected ? 'to join' : 'sent for'} ${escapeHtml(i.teamName || 'a team')} <small>(${escapeHtml(i.status)}, ${escapeHtml(day(i.createdAt))})</small>`).join('<br>') : 'None'}</span>
             </div>
+        </div>`;
+}
+
+// The player's profile: public parts as players see them; private details only as which exist
+function profileSection() {
+    const p = file.profile;
+    if (!p) return '';
+    const label = key => (PRIVATE_FIELDS.find(f => f.key === key) || { label: key }).label;
+    const details = p.privateDetails;
+    const shared = Object.entries(p.sharedWithPlayers || {});
+    return `
+        <div class="admin-card">
+            <h3>Profile</h3>
+            <div class="record-grid">
+                <span>About</span><span>${escapeHtml(p.description || '-')}</span>
+                <span>Pronouns</span><span>${escapeHtml(p.pronouns || '-')}</span>
+                <span>Shared with all players</span><span>${shared.length ? shared.map(([k, v]) => `${escapeHtml(label(k))}: ${escapeHtml(v)}`).join('<br>') : 'Nothing'}</span>
+                <span>Private details</span><span>${details
+                    ? (details.present.length
+                        ? details.present.map(k => `${escapeHtml(label(k))} <small>(${escapeHtml(SHARE_LABELS[details.shares[k]] || SHARE_LABELS.private)})</small>`).join('<br>')
+                        : 'Set up, none added')
+                    : 'Not set up'}</span>
+                <span>Shared with teammates</span><span>${p.teammatesSharedWith ? `${p.teammatesSharedWith} teammate${p.teammatesSharedWith === 1 ? '' : 's'}` : 'No one'}</span>
+            </div>
+            <p class="quest-meta">Private details are encrypted on the player's device with their passphrase. Nobody else can read them, including organisers and the game's server, unless the player shares them.</p>
         </div>`;
 }
 
