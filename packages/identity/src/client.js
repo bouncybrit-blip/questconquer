@@ -4,11 +4,16 @@
  *   const identity = createIdentityClient({ firebase, db, auth, api });
  *
  *   identity.onSignIn(user => …, signedOut => …)       signed-in (non-anonymous) player, or the sign-in screen
- *   identity.signIn.google() / .email(email, password) / .createAccount(email, password) / .resetPassword(email)
+ *   identity.signIn.google() / .apple() / .email(email, password) / .createAccount(email, password) / .resetPassword(email)
+ *   identity.signIn.appleAvailable                    Sign in with Apple: in the iPhone app (nativeSignIn) only
  *   identity.signOut()
  *   identity.checkIn()                                → { nicknameNeeded }  call after every sign-in: the server keeps
  *                                                       the account's email and real name, encrypted, and never as the nickname
  *   identity.setNickname(name)                        → { name }   checked by the server against the name rules
+ *   identity.setPublicProfile({ description, pronouns })   the public profile (checked by the server)
+ *   identity.privateProfile.…                         private details, encrypted on this device with the
+ *                                                       player's passphrase (private-profile-client.js)
+ *   identity.deleteAccount()                          → { deleted }   deletes the player's account and signs out
  *   identity.profile.load(userId) / .save(userId, fields)   presence ({ activeSince, activeMode, lastActiveAt })
  *   identity.isAdmin(userId)
  *   identity.subscribePlayers(cb)  cb({ userId: player })     live
@@ -19,7 +24,16 @@
  *
  *   identity.passkeys.list() / .add(label) / .remove(id)   organisers' passkeys (add and remove ask for a passkey
  *                                                       when one exists)
- *   identity.stepUp(purpose)                          → grantId   asks for the organiser's passkey; purpose 'pii' or 'passkey'
+ *   identity.stepUp(purpose, target?)                 → grantId   asks for the organiser's passkey; purpose 'pii' or 'passkey',
+ *                                                       or 'review' / 'account' for one player (target: their ID)
+ *   identity.withPasskey(purpose, target, grantId => call)   runs call with a passkey grant, reusing one from the
+ *                                                       last 5 minutes, and asks again once if the server says it ran out
+ *   identity.players.review(playerId, reason)         → { file }   a player's whole record (organisers; passkey for that player)
+ *   identity.players.suspend(playerId, reason, message) / .unsuspend(playerId, reason)   (organisers; passkey for
+ *                                                       that player; message is what the player is told)
+ *   identity.players.appealReply(playerId, response)  (organisers) reply to an appeal without unlocking
+ *   identity.account.status()                         → { suspended, since, message, appeals, appealsLeft }
+ *   identity.account.appeal(text)                     a suspended player appeals
  *   identity.organiser.status()                       → { admin, hasPasskey, canEnrol, session: { expiresAt } | null }
  *   identity.organiser.start()                        → { expiresAt }   asks for the passkey: organiser tools work for 30 minutes
  *
@@ -30,25 +44,48 @@
 import { startRegistration, startAuthentication } from '@simplewebauthn/browser';
 import { captainOf, validateTeamName, displayName } from './teams.js';
 import { validateNickname } from './names.js';
+import { createPrivateProfileClient } from './private-profile-client.js';
 
 /**
  * @param {Object} deps
  *   firebase: the Firebase compat namespace (for auth providers)
  *   db, auth: Firestore and Auth (compat)
  *   api: (op, payload) => Promise, for identity v1 (from createApiClient(...)('identity', 1))
+ *   nativeSignIn: in an app, { google, apple: async () => Firebase credential } from the phone's own
+ *                 sign-in screens (Google refuses sign-in inside an app's web view); null in a browser
  */
-function createIdentityClient({ firebase, db, auth, api }) {
+function createIdentityClient({ firebase, db, auth, api, nativeSignIn = null }) {
   const live = (query, onDocs, label) => query.onSnapshot((snapshot) => {
     const docs = [];
     snapshot.forEach(doc => docs.push({ id: doc.id, ...doc.data() }));
     onDocs(docs);
   }, error => console.error(`Failed to load ${label}:`, error));
 
+  const privateProfile = createPrivateProfileClient({ db, api });
+
   // Anonymous players (from before logins) are linked instead of replaced, keeping their user ID
   const anonymousUser = () => (auth.currentUser && auth.currentUser.isAnonymous ? auth.currentUser : null);
 
+  // Sign in with a credential from the phone; an anonymous player is linked, as with the popup
+  async function withCredential(credential) {
+    const anonymous = anonymousUser();
+    if (!anonymous) return auth.signInWithCredential(credential);
+    try {
+      return await anonymous.linkWithCredential(credential);
+    } catch (error) {
+      if (error.code !== 'auth/credential-already-in-use' || !error.credential) throw error;
+      return auth.signInWithCredential(error.credential);
+    }
+  }
+
   const signIn = {
+    appleAvailable: Boolean(nativeSignIn),
+    async apple() {
+      if (!nativeSignIn) throw new Error('Sign in with Apple is available in the iPhone app');
+      return withCredential(await nativeSignIn.apple());
+    },
     async google() {
+      if (nativeSignIn) return withCredential(await nativeSignIn.google());
       const provider = new firebase.auth.GoogleAuthProvider();
       const anonymous = anonymousUser();
       if (!anonymous) return auth.signInWithPopup(provider);
@@ -70,22 +107,61 @@ function createIdentityClient({ firebase, db, auth, api }) {
   };
 
   // A passkey check now: the server sends a challenge, the device signs it, the server returns a short grant
-  async function stepUp(purpose) {
-    return (await passkeyCheck(purpose)).grantId;
+  async function stepUp(purpose, target) {
+    return (await passkeyCheck(purpose, target)).grantId;
   }
 
-  async function passkeyCheck(purpose) {
-    const { challengeId, options } = await api('stepUp.options', { purpose });
+  async function passkeyCheck(purpose, target) {
+    const { challengeId, options } = await api('stepUp.options', { purpose, target });
     const response = await startAuthentication({ optionsJSON: options });
     return api('stepUp.verify', { challengeId, response, purpose });
+  }
+
+  // A passkey check is reused for its 5 minutes (per purpose and player); if the server says it has
+  // run out, ask again once
+  const grants = new Map();
+  async function withGrant(purpose, target, call) {
+    const key = `${purpose}:${target || ''}`;
+    const fresh = async () => {
+      const { grantId, expiresAt } = await passkeyCheck(purpose, target);
+      grants.set(key, { grantId, expiresAt });
+      return grantId;
+    };
+    const cached = grants.get(key);
+    const grantId = cached && cached.expiresAt - Date.now() > 15000 ? cached.grantId : await fresh();
+    try {
+      return await call(grantId);
+    } catch (error) {
+      if (!(error.details && error.details.reason === 'step-up-required')) throw error;
+      grants.delete(key);
+      return call(await fresh());
+    }
   }
 
   return {
     signIn,
     checkIn: () => api('profile.checkIn'),
     setNickname: name => api('profile.setNickname', { name }),
+    setPublicProfile: fields => api('profile.setPublic', fields),
+    account: {
+      status: () => api('account.status'),
+      appeal: text => api('account.appeal', { text })
+    },
+    privateProfile,
+    async deleteAccount() {
+      const result = await api('profile.delete', { confirm: 'DELETE' });
+      await auth.signOut().catch(() => {});   // the account is already gone on the server
+      return result;
+    },
     validateNickname,
     stepUp,
+    withPasskey: withGrant,
+    players: {
+      review: (playerId, reason) => withGrant('review', playerId, grantId => api('player.review', { playerId, grantId, reason })),
+      suspend: (playerId, reason, message) => withGrant('account', playerId, grantId => api('player.suspend', { playerId, grantId, reason, message })),
+      appealReply: (playerId, response) => api('player.appealReply', { playerId, response }),
+      unsuspend: (playerId, reason) => withGrant('account', playerId, grantId => api('player.unsuspend', { playerId, grantId, reason }))
+    },
     organiser: {
       status: () => api('organiser.status'),
       start: async () => ({ expiresAt: (await passkeyCheck('organiser')).expiresAt })
@@ -105,7 +181,11 @@ function createIdentityClient({ firebase, db, auth, api }) {
         return api('passkey.remove', { id, grantId });
       }
     },
-    signOut: () => auth.signOut(),
+    // Signing out forgets the private details key remembered on this device
+    async signOut() {
+      if (auth.currentUser) await privateProfile.lock(auth.currentUser.uid).catch(() => {});
+      return auth.signOut();
+    },
     currentUser: () => auth.currentUser,
 
     // Calls signedIn(user) for a signed-in player, signedOut(anonymousUser|null) otherwise

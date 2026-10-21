@@ -56,7 +56,28 @@ const EVENT_LABELS = {
     step_up: 'Confirmed with passkey',
     step_up_failed: '⚠ Passkey check failed',
     pii_reveal: '⚠ Viewed personal data',
-    audit_view: 'Read the audit log'
+    audit_view: 'Read the audit log',
+    player_review: 'Opened a player\'s record',
+    player_suspended: '⚠ Suspended a player',
+    player_unsuspended: '⚠ Unlocked a player',
+    account_deleted: 'Deleted their account',
+    passkey_enrolment_opened: '⚠ Passkey enrolment opened',
+    admin_changed: 'Organiser record changed',
+    alert_update: 'Updated an alert',
+    team_admin_dissolve: 'Dissolved a team (organiser)',
+    nickname_refused: 'Nickname refused',
+    nickname_cleared: 'Nickname cleared',
+    strava_connected: 'Connected Strava',
+    strava_disconnected: 'Disconnected Strava',
+    strava_import: 'Imported from Strava',
+    recording_trace: 'Recording trace (device)',
+    appeal_submitted: '⚠ Appealed a suspension',
+    appeal_rejected: 'Replied to an appeal'
+};
+
+const STEP_UP_PURPOSES = {
+    pii: 'to view personal data', passkey: 'to manage passkeys', organiser: 'to open the organiser tools',
+    review: 'to open a player\'s record', account: 'to suspend or unlock a player'
 };
 
 const MODE_LABELS = { gps: 'GPS', click: 'Click (test)', gpx: 'GPX upload' };
@@ -288,7 +309,25 @@ function summaryText(e) {
             return escapeHtml(e.label || '');
         case 'step_up':
         case 'step_up_failed':
-            return escapeHtml(e.purpose === 'pii' ? 'to view personal data' : 'to manage passkeys');
+            return `${escapeHtml(STEP_UP_PURPOSES[e.purpose] || e.purpose || '')}${e.targetUserId ? `: ${escapeHtml(playerName(e.targetUserId))}` : ''}`;
+        case 'player_review':
+        case 'player_suspended':
+        case 'player_unsuspended':
+            return `${escapeHtml(e.targetName || playerName(e.targetUserId))}<div class="reason">${escapeHtml(e.reason || '')}</div>`;
+        case 'alert_update':
+            return `${escapeHtml(e.alertType || '')} → ${escapeHtml(e.status || '')}${e.note ? `<div class="reason">${escapeHtml(e.note)}</div>` : ''}`;
+        case 'team_admin_dissolve':
+            return `${escapeHtml(e.teamName || '')}<div class="reason">${escapeHtml(e.reason || '')}</div>`;
+        case 'nickname_refused':
+            return escapeHtml(e.attempted || '');
+        case 'appeal_submitted':
+            return `appeal ${e.appealNumber || 1}<div class="reason">${escapeHtml((e.appealText || '').slice(0, 300))}</div>`;
+        case 'appeal_rejected':
+            return `${escapeHtml(playerName(e.targetUserId))}<div class="reason">${escapeHtml(e.response || '')}</div>`;
+        case 'recording_trace':
+            return `${escapeHtml(e.outcome || '')} · ${(e.lines || []).length} steps · ${escapeHtml(e.recorder || '')}`;
+        case 'strava_import':
+            return `${escapeHtml(e.sportType || '')} · ${e.points || 0} points`;
         case 'gpx_check': {
             const issues = [...(e.rulesIssues || []), ...(e.blockers || [])];
             const facts = `${escapeHtml(e.gpxName || e.fileName || '')}${e.distanceKm != null ? ` · ${e.distanceKm.toFixed(2)} km` : ''}`;
@@ -388,6 +427,13 @@ function renderDetail(e) {
             ${field('Screen kept awake', e.wakeLock || null)}
             ${field('GPS restarts', e.gpsWatchRestarts || null)}
             ${field('Rough readings used', e.gpsLowAccuracyUsed ? `${e.gpsLowAccuracyUsed} (accuracy 50-100 m, to avoid gaps)` : null)}
+            ${field('Recorded by', e.recorder ? (e.recorder === 'native' ? 'the app (native recorder)' : 'the browser') : null)}
+            ${field('Phone readings', e.nativeFixes != null && e.recorder === 'native' ? `${e.nativeFixes} recorded by the app, ${e.nativeBackgroundFixes || 0} while in the background; app in the background ${e.appBackgrounds || 0} time${e.appBackgrounds === 1 ? '' : 's'}` : null)}
+            ${field('Catching up', e.maxBacklog ? `largest batch ${e.maxBacklog} readings, slowest ${e.slowestBatchMs} ms` : null)}
+            ${field('Uploads', e.chunksUploaded != null ? `${e.chunksUploaded} route uploads` : null)}
+            ${field('App reopened', e.appRestarts ? 'yes: resumed after the app was closed or reloaded' : null)}
+            ${field('Memory warnings', e.memoryWarnings || null)}
+            ${field('Steps', e.type === 'recording_trace' && e.lines ? `<pre class="trace">${escapeHtml(e.lines.join('\n'))}</pre>` : null)}
             ${field('Claim', e.result === 'claimed' ? `${escapeHtml(e.kind)} · ${escapeHtml(e.claimType)} · ${e.claimArea.toFixed(2)} km² (territory now ${e.territoryArea.toFixed(2)} km²)` : null)}
             ${field('Credited to', e.ownerId && e.ownerId !== e.userId ? escapeHtml(playerName(e.ownerId)) : null)}
             ${field('Won for team', e.result === 'claimed' ? escapeHtml(teamName(e.creditTeamId)) : null)}
@@ -511,4 +557,9 @@ async function drawRoute(e, coords) {
     }
 }
 
-export { startAudit };
+// For the Players tab: an event's label and its one-line summary (HTML, already escaped)
+function describeEvent(e) {
+    return { label: EVENT_LABELS[e.type] || e.type, summary: summaryText(e) };
+}
+
+export { startAudit, describeEvent };

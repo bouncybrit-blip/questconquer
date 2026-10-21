@@ -22,8 +22,12 @@ const FIREBASE_PROJECTS = {
 
 const QA_HOSTS = ['territory-conquest-a668b.web.app', 'territory-conquest-a668b.firebaseapp.com'];
 
-// On your own computer, add ?env=qa to the address to look at QA (careful: it's testers' data)
+// On your own computer, add ?env=qa to the address to look at QA (careful: it's testers' data).
+// The iPhone app's address is always localhost, so its build says which project it uses
+// (VITE_FIREBASE_ENV, set by npm run build:app).
 export const FIREBASE_ENV = (() => {
+  const built = import.meta.env.VITE_FIREBASE_ENV;
+  if (FIREBASE_PROJECTS[built]) return built;
   const local = ['localhost', '127.0.0.1'].includes(location.hostname);
   const requested = new URLSearchParams(location.search).get('env');
   if (local && FIREBASE_PROJECTS[requested]) return requested;
@@ -31,6 +35,9 @@ export const FIREBASE_ENV = (() => {
 })();
 
 export const firebaseConfig = FIREBASE_PROJECTS[FIREBASE_ENV];
+
+// The project's website (the iPhone app opens it for things only the website does, e.g. the admin page)
+export const SITE_URL = `https://${firebaseConfig.projectId}.web.app`;
 
 // Every environment is a test version for now: say which one
 export function showEnvironmentBadge() {

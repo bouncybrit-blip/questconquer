@@ -6,26 +6,10 @@ import { createGameServer } from '../functions/src/server.js';
 import { createLocalVault } from '@questconquer/platform/server';
 import { verifyChain } from '@questconquer/platform';
 import { createFakeFirestore } from './support/fake-firestore.js';
+import { fakeWebauthn, ORIGIN } from './support/fake-webauthn.js';
 
 const quiet = { info() {}, warn() {}, error() {} };
-const ORIGIN = 'https://questconquer-dev.web.app';
 const AUTH_TIME = Date.now() - 60e3;   // when the test accounts signed in
-
-// Stands in for @simplewebauthn/server: a "device response" says which challenge it signed
-let nonce = 0;
-const fakeWebauthn = {
-  origins: [ORIGIN],
-  generateRegistrationOptions: async opts => ({ challenge: `reg-${++nonce}`, rp: { id: opts.rpID }, excludeCredentials: opts.excludeCredentials }),
-  verifyRegistrationResponse: async ({ response, expectedChallenge }) => ({
-    verified: response.challenge === expectedChallenge,
-    registrationInfo: { credential: { id: response.id, publicKey: new Uint8Array([1, 2, 3]), counter: 0, transports: ['internal'] }, credentialDeviceType: 'singleDevice', credentialBackedUp: false }
-  }),
-  generateAuthenticationOptions: async opts => ({ challenge: `auth-${++nonce}`, allowCredentials: opts.allowCredentials }),
-  verifyAuthenticationResponse: async ({ response, expectedChallenge, credential }) => {
-    if (response.forged) throw new Error('Signature verification failed');
-    return { verified: response.challenge === expectedChallenge && response.id === credential.id, authenticationInfo: { newCounter: credential.counter + 1 } };
-  }
-};
 
 function world() {
   const fake = createFakeFirestore();
@@ -96,6 +80,28 @@ describe('the audit log', () => {
     expect(reports[0].fileName).toBeUndefined();
     expect(reports[0].piiFields).toContain('fileName');
     expect((await errorOf(w.auditOp('pat', 'client.report', { type: 'Bad Type!' }))).code).toBe('invalid-argument');
+  });
+
+  test('the app\'s recording trace is accepted as a device report', async () => {
+    await w.auditOp('pat', 'client.report', { id: 'trace0000001', type: 'recording_trace',
+      details: { sessionId: 's1', outcome: 'finished', recorder: 'native', lines: ['10:00:00 started', '10:30:00 stop pressed'] } });
+    expect(w.events().find(e => e.type === 'recording_trace')).toMatchObject({ source: 'client', userId: 'pat', recorder: 'native', lines: ['10:00:00 started', '10:30:00 stop pressed'] });
+  });
+
+  test('the native recorder\'s diagnostics reach the activity\'s audit event (20 keys at most, as the rules allow)', async () => {
+    const now = Date.now();
+    const diagnostics = {
+      gpsFixes: 1900, gpsDiscardedInaccurate: 3, gpsDiscardedStill: 40, gpsWorstAccuracyM: 22, gpsErrors: 0, gpsLastError: null,
+      backgroundCount: 1, backgroundS: 1800, gpsLowAccuracyUsed: 0, gpsWatchRestarts: 0, wakeLock: 'not needed',
+      recorder: 'native', nativeFixes: 1905, nativeBackgroundFixes: 1850, appBackgrounds: 1, memoryWarnings: 0,
+      maxBacklog: 1850, slowestBatchMs: 420, chunksUploaded: 38, appRestarts: 0
+    };
+    expect(Object.keys(diagnostics).length).toBeLessThanOrEqual(20);
+    w.write('sessions/native1', { userId: 'pat', mode: 'gps', status: 'finished', startedAt: now - 600e3, finishedAt: now, diagnostics });
+    w.write('sessions/native1/chunks/000000', { seq: 0, lat: [51.5, 51.501], lng: [0, 0.001], t: [now - 600e3, now] });
+    await w.territory.processSession('native1');
+    const event = w.events().find(e => e.sessionId === 'native1');
+    expect(event).toMatchObject({ recorder: 'native', nativeFixes: 1905, nativeBackgroundFixes: 1850, maxBacklog: 1850, chunksUploaded: 38, appRestarts: 0 });
   });
 
   test('devices cannot report security events, so they cannot raise alerts', async () => {

@@ -38,6 +38,11 @@ export function isQuestingNow(player, now = Date.now()) {
 
 export const $ = id => document.getElementById(id);
 
+// Open a player in the Players tab (from a team, an alert, …); players.js and admin.js listen
+export function openPlayer(userId) {
+    document.dispatchEvent(new CustomEvent('admin:open-player', { detail: userId }));
+}
+
 export function escapeHtml(text) {
     const div = document.createElement('div');
     div.textContent = text == null ? '' : String(text);

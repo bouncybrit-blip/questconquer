@@ -6,19 +6,29 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "build:app": "VITE_FIREBASE_ENV=${APP_ENV:-qa} vite build --outDir dist-app",
+    "ios:sync": "npm run build:app && cap sync ios",
+    "ios:assets": "capacitor-assets generate --ios --iconBackgroundColor '#1e3a8a' --splashBackgroundColor '#1e3a8a'"
   },
   "dependencies": {
+    "@capacitor-firebase/authentication": "8.5.2",
+    "@capacitor/app": "8.1.2",
+    "@capacitor/browser": "8.0.5",
+    "@capacitor/core": "8.5.2",
+    "@capacitor/ios": "8.5.2",
     "@questconquer/identity": "*",
     "@questconquer/platform": "*",
     "@questconquer/quest-engine": "*",
     "@questconquer/territory": "*",
     "@simplewebauthn/browser": "^13.3.0",
     "@turf/turf": "6.5.0",
-    "firebase": "10.14.1",
+    "firebase": "12.19.0",
     "leaflet": "1.9.4"
   },
   "devDependencies": {
+    "@capacitor/assets": "3.0.5",
+    "@capacitor/cli": "8.5.2",
     "vite": "^5.4.0"
   }
 }

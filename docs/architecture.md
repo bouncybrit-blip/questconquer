@@ -275,6 +275,116 @@ creates the KMS key, the `pii-reveal` account and its permissions, and the audit
 code that runs as `pii-reveal`. Google's own Cloud Audit Logs record both, outside this app.
 Protect Owner accounts with strong two-step verification and keep their number small.
 
+## Player profiles
+
+A player's profile has three tiers (`packages/identity/src/profile-fields.js`):
+
+| Tier | Fields | Who can read it | How it's kept |
+|---|---|---|---|
+| **Public** | About me, pronouns | Anyone signed in | `players/{uid}`, set by `profile.setPublic` (wording checked) |
+| **Account** (needed for the game) | Email, verified, real name, sign-in method | The player, and organisers with a passkey check and a reason (audited) | Encrypted with the KMS key (`identityPrivate`, the audit log) |
+| **Private** (`PRIVATE_FIELDS`) | Date of birth, age, gender identity, address, phone, and future personal fields | The player only, unless they share a field | Encrypted **on the player's device** with their passphrase (`private-vault.js`) |
+
+**Private details:**
+- **Keys:**
+  - A random AES-256-GCM data key encrypts the details.
+  - The data key is wrapped by a key from the passphrase (PBKDF2-SHA256, 600,000 rounds) and by
+    one from a one-time recovery code.
+  - Each player has an ECDH P-256 key pair: the public key in `playerKeys/{uid}`, the private key
+    wrapped by the data key.
+  - The unlocked keys can be remembered on the device (IndexedDB, as non-exportable keys) and are
+    forgotten on sign-out.
+- **Storage:** `privateProfiles/{uid}` holds the wrapped keys, the encrypted details, and which
+  details exist and how each is shared. Only the player can read or write it (database rules).
+- **Who can read them:** neither the server nor organisers can decrypt the details. Organisers'
+  player record shows which details exist and their sharing level, never values.
+- **If both the passphrase and the recovery code are lost,** the details can't be recovered; the
+  player clears them and starts again.
+- **Sharing, per field:**
+  - **Only me.**
+  - **My teammates:** the values are encrypted for each current teammate (ECDH between the two
+    players' keys, bound to both IDs) in `teamShares/{uid}`. Teammates can read them while they're
+    in the same team (rules). Leaving, being removed or the team dissolving deletes them both ways
+    (`teamShareLeft`). New teammates receive them when the owner's app next syncs. Teammates
+    without private details set up have no key yet, and wait.
+  - **All players:** the value goes to `players/{uid}.shared` through `profile.share`, which checks
+    it, and is public. The audit log records which field, never the value.
+- **Adding a private field later:** add it to `PRIVATE_FIELDS`. Storage, sharing, the Profile tab
+  and the organisers' view follow from that list.
+
+## Reviewing a player
+
+The admin page's **Players** tab (`apps/web/src/admin/players.js`) lists every player with what's
+public about them. An organiser can open a player's full record.
+
+**Opening a record** needs:
+- a reason;
+- a passkey check for **that player**. `stepUp` purpose `review`, with the player as `target`. A
+  grant for one player doesn't open anyone else's.
+
+`identity_v1` `player.review` builds the record:
+- **Identity:** the account (sign-up, last sign-in, sign-in methods, suspension, never the email),
+  the team and invitations.
+- **Each engine's part,** through `identity.onPlayerFile` hooks wired in `functions/src/server.js`:
+
+  | Source | Section |
+  |---|---|
+  | quest engine | Entries, with their **payment** record, lasting results and points |
+  | territory | Land, activities and sessions (no routes) |
+  | Strava | Whether the player is connected |
+  | audit service | The player's audit trail: what they did and what was done to them (`targetUserId`), newest 200 |
+  | alerts | Alerts about them |
+
+Opening a record is audited (`player_review`, with the reason) and raises an info alert for the
+reviewer, once a day.
+
+**From the record:**
+- **Personal data** (email, real name, IP addresses, devices, routes) stays encrypted. Revealing it
+  goes through `pii_v1`, with its own passkey check, as in the audit log.
+- **Suspend or unlock:** `player.suspend` / `player.unsuspend` need a passkey check for that player
+  (purpose `account`) and a reason. Organisers can't be suspended: remove their rights in the console
+  first.
+  - **What the player sees:** suspending also needs a message for the player. The reason stays with
+    organisers and the audit log.
+  - **Appeals:** after signing in, a suspended player sees only the suspension screen, with the
+    message, their appeals and the replies, and an appeal box (`account.status`, `account.appeal`,
+    the only operations open to them). They can appeal up to 3 times per suspension, one at a time.
+    Each appeal raises a warning alert.
+  - **Answering an appeal:** organisers reply without unlocking (`player.appealReply`), or uphold
+    the appeal by unlocking.
+
+  A suspended player:
+  - **Is signed out everywhere:** their sessions are revoked. They can sign in again, but only to
+    see the suspension and appeal.
+  - **Can't call any API:** every API is wrapped with `guardApi(api, identity.assertActive)`.
+  - **Can't write to the database:** the rules' `member()` checks `suspensions/{uid}`.
+  - **Can't claim land:** `processSession` rejects their activities.
+
+  Both actions are audited at high severity and raise a warning alert.
+
+**Payments:** paid entry isn't built yet. When it is, each entry's `payment` record (provider,
+amount, currency, status, refunds) appears in the Quests and payments section with no change to the
+page.
+
+## Deleting an account
+
+Players delete their own account from Help → Delete your account (`identity_v1` `profile.delete`).
+Apple requires this in the iPhone app.
+- **Checks:** it needs "DELETE" typed and a sign-in in the last 10 minutes. Captains hand over
+  first, and organisers have their rights removed first.
+- **How the engines take part:** each engine removes its part through `identity.onAccountDelete`
+  hooks, wired in `functions/src/server.js`:
+  - **Territory:** sessions and routes go. Land goes back on the map, and the team's land score
+    drops by it, with a ledger entry. Nicknames are cleared from activity and ledger history.
+  - **Quest engine:** active entries are withdrawn and lasting results deleted. Points and outcomes
+    stay, by ID only.
+  - **Strava:** access is revoked and the tokens deleted.
+- **Identity itself:** invitations are cancelled. Passkeys, the organiser session, the encrypted
+  private profile and the public player record are deleted. The deletion is audited, and the
+  Firebase sign-in account goes last.
+- **Audit events:** existing events stay, with their personal data encrypted. They're part of the
+  tamper-evident chain.
+
 ## Reusing an engine in another project
 
 1. **Copy the package.** For example `packages/identity` and `packages/platform`. Later they can be

@@ -104,7 +104,8 @@ qa                        → QA (invited testers)
   preview link may need its address added under Authentication → Settings → Authorized domains in
   the dev project.
 - Shared native-app groundwork (the Capacitor project, background GPS, native sign-in, map tiles)
-  lands on `develop` first so both app branches build on it.
+  lands on `develop` first so both app branches build on it. The iPhone app's guide:
+  [docs/ios-app.md](docs/ios-app.md).
 
 ## Deploying
 

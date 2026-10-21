@@ -28,7 +28,7 @@ const STUCK_PROCESSING_MS = 15 * 60 * 1000; // Processing for 15 minutes means t
 /**
  * @param {Object} deps
  *   db: Firestore (admin), FieldValue
- *   identity: { getPlayer(userId), getPlayers(), addTotals(tx, totals) }
+ *   identity: { getPlayer(userId), getPlayers(), addTotals(tx, totals), isSuspended(userId) }
  *   quests: { allQuests(), recordEvents(tx, events) } or null to run without quests
  *   audit: { log(event) }
  *   logger: { info, warn, error } (optional)
@@ -78,6 +78,14 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
       return snap.data();
     });
     if (!session) return;
+
+    // A suspended player's activities don't claim land
+    if (identity.isSuspended && await identity.isSuspended(session.userId)) {
+      const result = { result: 'rejected', reason: 'This account is suspended' };
+      await sessionRef.update({ status: 'done', result, processedAt: Date.now() });
+      await audit.log({ type: 'activity_finish', sessionId, userId: session.userId, mode: session.mode, ...result });
+      return;
+    }
 
     try {
       const { points, times } = await loadRoute(sessionRef);
@@ -219,6 +227,75 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
     }
   }
 
+  // --- A player's record, for the organisers' review (routes stay out: they're in the audit log, encrypted) ---
+
+  async function playerFile(userId) {
+    const [territorySnap, sessionSnap, activitySnap] = await Promise.all([
+      db.collection('territories').where('userId', '==', userId).get(),
+      db.collection('sessions').where('userId', '==', userId).get(),
+      db.collection('activities').where('userId', '==', userId).get()
+    ]);
+    const territories = territorySnap.docs.map((doc) => {
+      const t = doc.data();
+      return { id: doc.id, area: t.area || 0, teamId: t.teamId || null, mode: t.mode || null, claimedAt: t.startTime || null };
+    });
+    const sessions = sessionSnap.docs.map((doc) => {
+      const s = doc.data();
+      return {
+        id: doc.id, mode: s.mode || null, status: s.status, startedAt: s.startedAt || null, finishedAt: s.finishedAt || null,
+        points: s.pointCount || 0, source: s.importSource || (s.mode === 'gpx' ? 'gpx' : s.mode) || null,
+        result: s.result ? s.result.result || null : null, reason: s.result ? s.result.reason || null : null,
+        autoFinished: Boolean(s.autoFinished)
+      };
+    }).sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0));
+    const activities = activitySnap.docs.map(doc => doc.data());
+    return {
+      land: { territories: territories.length, areaKm2: territories.reduce((sum, t) => sum + t.area, 0), list: territories },
+      activities: {
+        count: activities.length,
+        counted: activities.filter(a => a.counted).length,
+        distanceKm: activities.filter(a => a.counted).reduce((sum, a) => sum + (a.distanceKm || 0), 0)
+      },
+      sessions: sessions.slice(0, 50),
+      sessionCount: sessions.length
+    };
+  }
+
+  // --- A deleted account ---
+
+  /**
+   * Remove a player's routes and land when they delete their account. Their land goes back on the
+   * map (their team's land score drops by it, with a ledger entry); activity and ledger history
+   * stay, without their nickname, because other players' results depend on it.
+   */
+  async function forgetPlayer(userId) {
+    const sessions = await db.collection('sessions').where('userId', '==', userId).get();
+    for (const doc of sessions.docs) {
+      const chunks = await doc.ref.collection('chunks').get();
+      for (const chunk of chunks.docs) await chunk.ref.delete();
+      await doc.ref.delete();
+    }
+
+    const territories = await db.collection('territories').where('userId', '==', userId).get();
+    const now = Date.now();
+    for (const doc of territories.docs) {
+      const { teamId = null, area = 0 } = doc.data();
+      await db.runTransaction(async (tx) => {
+        tx.delete(doc.ref);
+        if (teamId && area) {
+          tx.set(db.collection('ledger').doc(), { teamId, userId: null, delta: -area, reason: 'account_deleted', territoryId: doc.id, timestamp: now });
+          identity.addTotals(tx, { teams: { [teamId]: { score: -area } } });
+        }
+      });
+    }
+
+    for (const name of ['activities', 'ledger']) {
+      const snap = await db.collection(name).where('userId', '==', userId).get();
+      for (const doc of snap.docs) await doc.ref.update({ userName: null });
+    }
+    return { sessions: sessions.size, territories: territories.size };
+  }
+
   // --- What quests read from this game ---
 
   const questRecordSources = {
@@ -229,7 +306,7 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
     territories: async () => (await db.collection('territories').get()).docs.map(readTerritory).filter(Boolean)
   };
 
-  return { onSessionWritten, processSession, finishStaleSessions, gameSettings, questRecordSources };
+  return { onSessionWritten, processSession, finishStaleSessions, gameSettings, questRecordSources, forgetPlayer, playerFile };
 }
 
 export { createTerritoryService };

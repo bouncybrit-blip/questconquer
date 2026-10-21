@@ -22,6 +22,18 @@
  *                                         email and real name in the encrypted private profile; clears a
  *                                         nickname that is the real name or breaks the name rules
  *   profile.setNickname { name }         → { name }   checked against the name rules (names.js)
+ *   profile.setPublic { description, pronouns } → { … }   the public profile, checked against the wording rules
+ *   profile.share { field, value }       → { field, shared }   a private detail the player shares with all
+ *                                         players (value null to stop). Details kept private or shared
+ *                                         with teammates never come here: they're encrypted on the
+ *                                         player's device (private-vault.js, privateProfiles and
+ *                                         teamShares). The server only removes a player's teammate shares
+ *                                         when they change team, and tells organisers which details exist
+ *   profile.delete { confirm: 'DELETE' } → { deleted }   the player deletes their account (App Store rule
+ *                                         5.1.1(v)): needs a sign-in in the last 10 minutes; captains hand
+ *                                         over first; organisers have their rights removed first. Other
+ *                                         engines remove their part through onAccountDelete hooks; the
+ *                                         sign-in account itself goes last
  *
  * Passkeys and step-up (organisers): a passkey is a second proof, on the organiser's device, that
  * it's really them, so a stolen password or session alone can't use organiser tools.
@@ -38,22 +50,48 @@
  *                                          sign-in in the last 10 minutes; more need a step-up grant
  *   passkey.register { challengeId, response, label } → { id }
  *   passkey.remove { id, grantId }       → { removed }
- *   stepUp.options { purpose }           → { challengeId, options }
+ *   stepUp.options { purpose, target? }  → { challengeId, options }   purposes 'pii', 'passkey', 'organiser',
+ *                                          and, for one player (target: their ID), 'review' and 'account'
  *   stepUp.verify { challengeId, response, purpose } → { grantId, expiresAt }   a grant for 5 minutes
  *                                          ('organiser': a session for 30 minutes)
  *
+ * Reviewing a player (organisers with a live session; every call audited, with its reason):
+ *   player.review { playerId, grantId, reason } → { file }   needs a passkey check for that player
+ *                                          ('review'). The file: account (sign-up, last sign-in, sign-in
+ *                                          methods, suspension), team, invitations, and each engine's part
+ *                                          (onPlayerFile: quests and payments, land and activities, Strava,
+ *                                          the player's audit trail, alerts). Personal data stays encrypted:
+ *                                          pii_v1 reveals it, with its own passkey check
+ *   player.suspend { playerId, grantId, reason, message } → { suspended }   a passkey check for that player
+ *   player.unsuspend { playerId, grantId, reason } → { suspended: false }   ('account'). reason is the
+ *                                          organisers' own (audit log); message is what the player is told.
+ *                                          A suspended player is signed out everywhere (sessions revoked) and,
+ *                                          signing in again, sees only the suspension: every other API refuses
+ *                                          them (assertActive, used as each API's guard), the database rules
+ *                                          refuse their writes, and their activities don't claim land.
+ *                                          Organisers can't be suspended (remove their rights first)
+ *   player.appealReply { playerId, response } → { status }   reply to a pending appeal without unlocking
+ *                                          (unlocking is player.unsuspend); the player sees the reply
+ *
+ * A suspended player (these are the only operations open to them):
+ *   account.status {}                    → { suspended, since?, message?, appeals?, appealsLeft? }
+ *   account.appeal { text }              → { status: 'pending' }   up to MAX_APPEALS per suspension, one at a
+ *                                          time; organisers get an alert
+ *
  * Other engines use the service directly (same server): getPlayer, getPlayers, teamOf, membersOf,
- * isAdmin, requireOrganiser, checkGrant, privateEnvelope, addTotals (running totals such as quest points or a team's
+ * isAdmin, requireOrganiser, checkGrant, privateEnvelope, addTotals, onAccountDelete(async uid => …),
+ * onPlayerFile(name, async uid => section), isSuspended(uid), assertActive(context) (running totals such as quest points or a team's
  * land score, inside their transaction).
  *
  * Storage: players/{userId} (public: nickname, presence, teamId, totals), identityPrivate/{userId}
  * (encrypted: email, real name, sign-in details), teams, invites, admins (set in the console),
- * passkeys, webauthnChallenges, stepUpGrants, organiserSessions. The last four and identityPrivate are
- * server-only.
+ * passkeys, webauthnChallenges, stepUpGrants, organiserSessions, suspensions. The last five and
+ * identityPrivate are server-only.
  */
 
 import * as webauthnLibrary from '@simplewebauthn/server';
-import { ApiError, defineApi } from '@questconquer/platform';
+import { ApiError, defineApi, checkContent } from '@questconquer/platform';
+import { PUBLIC_FIELDS, privateField } from './profile-fields.js';
 import { captainOf, validateTeamName } from './teams.js';
 import { validateNickname, isQuestionableName } from './names.js';
 
@@ -61,7 +99,14 @@ const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const GRANT_TTL_MS = 5 * 60 * 1000;
 const RECENT_SIGN_IN_MS = 10 * 60 * 1000;
 const ORGANISER_SESSION_MS = 30 * 60 * 1000;
-const STEP_UP_PURPOSES = ['pii', 'passkey', 'organiser'];
+const STEP_UP_PURPOSES = ['pii', 'passkey', 'organiser', 'review', 'account'];
+// Passkey checks for these are for one player only (the target)
+const TARGETED_PURPOSES = ['review', 'account'];
+const REASON_MIN = 8;
+const MAX_APPEALS = 3;
+const APPEAL_MAX = 2000;
+// What a suspended player can still do: see why, and appeal
+const OPEN_WHEN_SUSPENDED = ['account.status', 'account.appeal'];
 
 // A time from Firestore (a Timestamp, or milliseconds) as milliseconds
 const millis = value => (value && typeof value.toMillis === 'function' ? value.toMillis() : Number(value) || 0);
@@ -73,8 +118,11 @@ const millis = value => (value && typeof value.toMillis === 'function' ? value.t
  *   vault: { seal(value, aad) } for the private profile
  *   alerts: { raise(alert) } for organisers (optional)
  *   webauthn: { origins: [allowed page origins], rpName } (+ library functions, replaceable in tests)
+ *   authAdmin: { deleteUser(uid) } Firebase Auth (admin), for account deletion (optional)
  */
-function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, alerts = null }) {
+function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, alerts = null, authAdmin = null }) {
+  const deleteHooks = [];
+  const fileSources = [];   // [name, async uid => section] for player.review
   const players = () => db.collection('players');
   const teams = () => db.collection('teams');
   const invites = () => db.collection('invites');
@@ -172,9 +220,9 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
     return snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
   }
 
-  async function saveChallenge(userId, purpose, challenge, rpID) {
+  async function saveChallenge(userId, purpose, challenge, rpID, target = null) {
     const ref = db.collection('webauthnChallenges').doc();
-    await ref.set({ uid: userId, purpose, challenge, rpID, expiresAt: Date.now() + CHALLENGE_TTL_MS, used: false });
+    await ref.set({ uid: userId, purpose, target, challenge, rpID, expiresAt: Date.now() + CHALLENGE_TTL_MS, used: false });
     return ref.id;
   }
 
@@ -193,14 +241,60 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
   }
 
   /**
-   * Is this a live step-up grant for this user and purpose?
+   * Is this a live step-up grant for this user and purpose (and, for one-player purposes, this player)?
    */
-  async function checkGrant(grantId, userId, purpose) {
+  async function checkGrant(grantId, userId, purpose, target = undefined) {
     if (typeof grantId !== 'string' || !grantId) return false;
     const doc = await db.collection('stepUpGrants').doc(grantId).get();
     if (!doc.exists) return false;
     const grant = doc.data();
+    if (target !== undefined && grant.target !== target) return false;
     return grant.uid === userId && grant.purpose === purpose && grant.expiresAt > Date.now();
+  }
+
+  // --- Suspensions ---
+
+  async function isSuspended(userId) {
+    if (!userId) return false;
+    return (await db.collection('suspensions').doc(userId).get()).exists;
+  }
+
+  // Every API's guard (functions/src/server.js): a suspended player can't do anything
+  async function assertActive(context = {}, op = null) {
+    if (OPEN_WHEN_SUSPENDED.includes(op)) return;
+    if (context.uid && await isSuspended(context.uid)) {
+      throw new ApiError('permission-denied', 'This account is suspended. Contact the organisers.', { reason: 'suspended' });
+    }
+  }
+
+  // The reason given for a review or an account change, and the player-specific passkey check
+  async function requirePlayerAction(context, purpose, { playerId, grantId, reason }) {
+    await requireOrganiser(context);
+    if (typeof playerId !== 'string' || !playerId) throw new ApiError('invalid-argument', 'Which player?');
+    const why = String(reason || '').trim();
+    if (why.length < REASON_MIN) throw new ApiError('invalid-argument', 'Say why (at least a few words)');
+    if (!(await checkGrant(grantId, context.uid, purpose, playerId))) {
+      throw new ApiError('permission-denied', 'Confirm with your passkey first', { reason: 'step-up-required' });
+    }
+    return why.slice(0, 500);
+  }
+
+  // Sign-up and sign-in times and sign-in methods; never the email (that's personal data, revealed by pii_v1)
+  async function accountOf(userId) {
+    if (!authAdmin || !authAdmin.getUser) return null;
+    try {
+      const user = await authAdmin.getUser(userId);
+      return {
+        createdAt: user.metadata && user.metadata.creationTime ? Date.parse(user.metadata.creationTime) : null,
+        lastSignInAt: user.metadata && user.metadata.lastSignInTime ? Date.parse(user.metadata.lastSignInTime) : null,
+        providers: (user.providerData || []).map(p => p.providerId),
+        emailVerified: Boolean(user.emailVerified),
+        disabled: Boolean(user.disabled)
+      };
+    } catch (error) {
+      if (error.code === 'auth/user-not-found') return { deleted: true };
+      throw error;
+    }
   }
 
   // --- Teams ---
@@ -234,6 +328,21 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
       return;
     }
     await players().doc(userId).set({ teamId: null, teamJoinedAt: null }, { merge: true });
+    await teamShareLeft(userId);
+  }
+
+  // --- Teammate shares: encrypted on the players' devices; the server can only remove them ---
+
+  // A player left their team: what they shared was for that team, and what others shared with them is no longer theirs
+  async function teamShareLeft(userId) {
+    await db.collection('teamShares').doc(userId).delete();
+    const snap = await db.collection('teamShares').where('recipientIds', 'array-contains', userId).get();
+    for (const doc of snap.docs) {
+      const { recipientIds = [], recipients = {} } = doc.data();
+      const rest = { ...recipients };
+      delete rest[userId];
+      await doc.ref.update({ recipientIds: recipientIds.filter(id => id !== userId), recipients: rest });
+    }
   }
 
   async function joinTeam(userId, team) {
@@ -255,6 +364,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
     const pending = await invites().where('teamId', '==', teamId).where('status', '==', 'pending').get();
     for (const doc of pending.docs) batch.update(doc.ref, { status: 'cancelled', respondedAt: Date.now() });
     await batch.commit();
+    for (const m of members) await teamShareLeft(m.id);
     await logTeamEvent('team_dissolve', userId, { dissolvedTeamId: teamId, members: members.length, reason });
   }
 
@@ -317,6 +427,155 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         return { name: value };
       },
 
+      'profile.delete': async ({ confirm }, context) => {
+        const userId = context.uid;
+        if (confirm !== 'DELETE') throw new ApiError('invalid-argument', 'Type DELETE to confirm');
+        if (await isAdmin(userId)) {
+          throw new ApiError('failed-precondition', 'Organisers can\'t delete their account here: ask a project owner to remove your organiser rights first', { reason: 'organiser' });
+        }
+        if (!context.token || !context.token.authTime || Date.now() - context.token.authTime > RECENT_SIGN_IN_MS) {
+          throw new ApiError('failed-precondition', 'For your safety, sign out and in again, then delete your account within 10 minutes', { reason: 'recent-sign-in-required' });
+        }
+        const player = await getPlayer(userId);
+        await leaveCurrentTeam(userId, player);   // a captain with teammates must hand over first
+        // Each engine removes its part (routes, land, quest results, Strava link)
+        for (const hook of deleteHooks) await hook(userId);
+        const pending = await invites().where('toUserId', '==', userId).where('status', '==', 'pending').get();
+        const sent = await invites().where('fromUserId', '==', userId).where('status', '==', 'pending').get();
+        for (const doc of [...pending.docs, ...sent.docs]) await doc.ref.update({ status: 'cancelled', respondedAt: Date.now() });
+        for (const doc of (await db.collection('passkeys').where('uid', '==', userId).get()).docs) await doc.ref.delete();
+        await db.collection('organiserSessions').doc(userId).delete();
+        await db.collection('identityPrivate').doc(userId).delete();
+        // Their private details (encrypted on their device) and what they shared with teammates
+        await db.collection('privateProfiles').doc(userId).delete();
+        await db.collection('playerKeys').doc(userId).delete();
+        await teamShareLeft(userId);
+        await players().doc(userId).delete();
+        await audit.log({ type: 'account_deleted', userId, userName: player.name || null, teamId: player.teamId || null }, context);
+        if (authAdmin) await authAdmin.deleteUser(userId);
+        return { deleted: true };
+      },
+
+      'player.review': async (payload, context) => {
+        const why = await requirePlayerAction(context, 'review', payload);
+        const userId = payload.playerId;
+        const playerDoc = await players().doc(userId).get();
+        const player = playerDoc.exists ? { id: userId, ...playerDoc.data() } : null;
+        const teamDoc = player && player.teamId ? await teams().doc(player.teamId).get() : null;
+        const suspension = await db.collection('suspensions').doc(userId).get();
+        const [invitesTo, invitesFrom] = await Promise.all([
+          invites().where('toUserId', '==', userId).get(),
+          invites().where('fromUserId', '==', userId).get()
+        ]);
+        const file = {
+          playerId: userId,
+          player,
+          team: teamDoc && teamDoc.exists ? { id: teamDoc.id, name: teamDoc.data().name || null, captain: captainOf(teamDoc.data()) === userId } : null,
+          account: await accountOf(userId),
+          organiser: await isAdmin(userId),
+          suspension: suspension.exists ? suspension.data() : null,
+          invites: [...invitesTo.docs, ...invitesFrom.docs].map(doc => ({ id: doc.id, ...doc.data() }))
+            .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+        };
+        // The profile: public parts as players see them; private details only as which ones exist
+        const [privateDoc, shareDoc] = await Promise.all([
+          db.collection('privateProfiles').doc(userId).get(),
+          db.collection('teamShares').doc(userId).get()
+        ]);
+        file.profile = {
+          description: (player && player.description) || null,
+          pronouns: (player && player.pronouns) || null,
+          sharedWithPlayers: (player && player.shared) || {},
+          privateDetails: privateDoc.exists
+            ? { present: privateDoc.data().present || [], shares: privateDoc.data().shares || {}, updatedAt: privateDoc.data().updatedAt || null }
+            : null,
+          teammatesSharedWith: shareDoc.exists ? (shareDoc.data().recipientIds || []).length : 0
+        };
+        // Each engine's part of the record
+        for (const [name, load] of fileSources) file[name] = await load(userId);
+        await audit.log({ type: 'player_review', userId: context.uid, targetUserId: userId, targetName: (player && player.name) || null, reason: why, grantId: payload.grantId }, context);
+        return { file };
+      },
+
+      'player.suspend': async (payload, context) => {
+        const why = await requirePlayerAction(context, 'account', payload);
+        const userId = payload.playerId;
+        if (userId === context.uid) throw new ApiError('invalid-argument', 'You can\'t suspend your own account');
+        if (await isAdmin(userId)) throw new ApiError('failed-precondition', 'Organisers can\'t be suspended: remove their organiser rights first (Firebase console)', { reason: 'organiser' });
+        const message = String(payload.message || '').trim();
+        if (message.length < REASON_MIN) throw new ApiError('invalid-argument', 'Write the message the player will see (at least a few words)');
+        const ref = db.collection('suspensions').doc(userId);
+        if ((await ref.get()).exists) return { suspended: true };
+        const player = await getPlayer(userId);
+        await ref.set({ since: Date.now(), by: context.uid, reason: why, message: message.slice(0, 500), appeals: [] });
+        // Signed out everywhere; signing in again, they see the suspension and can appeal
+        if (authAdmin && authAdmin.revokeRefreshTokens) await authAdmin.revokeRefreshTokens(userId);
+        await audit.log({ type: 'player_suspended', userId: context.uid, targetUserId: userId, targetName: player.name || null, reason: why,
+          message: message.slice(0, 500), severity: 'high' }, context);
+        return { suspended: true };
+      },
+
+      'player.unsuspend': async (payload, context) => {
+        const why = await requirePlayerAction(context, 'account', payload);
+        const userId = payload.playerId;
+        const ref = db.collection('suspensions').doc(userId);
+        const existing = await ref.get();
+        if (!existing.exists) return { suspended: false };
+        const suspendedSince = existing.data().since || null;
+        const pendingAppeal = (existing.data().appeals || []).some(a => a.status === 'pending');
+        const player = await getPlayer(userId);
+        await ref.delete();
+        if (authAdmin && authAdmin.updateUser) await authAdmin.updateUser(userId, { disabled: false });
+        await audit.log({ type: 'player_unsuspended', userId: context.uid, targetUserId: userId, targetName: player.name || null, reason: why,
+          suspendedSince, appealAccepted: pendingAppeal, severity: 'high' }, context);
+        return { suspended: false };
+      },
+
+      'player.appealReply': async ({ playerId, response }, context) => {
+        await requireOrganiser(context);
+        const text = String(response || '').trim();
+        if (text.length < REASON_MIN) throw new ApiError('invalid-argument', 'Write a reply the player will see (at least a few words)');
+        const ref = db.collection('suspensions').doc(String(playerId || ''));
+        const doc = await ref.get();
+        const appeals = doc.exists ? [...(doc.data().appeals || [])] : [];
+        const last = appeals[appeals.length - 1];
+        if (!last || last.status !== 'pending') throw new ApiError('failed-precondition', 'There\'s no appeal waiting for a reply');
+        appeals[appeals.length - 1] = { ...last, status: 'rejected', response: text.slice(0, 1000), respondedAt: Date.now(), respondedBy: context.uid };
+        await ref.update({ appeals });
+        await audit.log({ type: 'appeal_rejected', userId: context.uid, targetUserId: playerId, response: text.slice(0, 1000), severity: 'high' }, context);
+        return { status: 'rejected' };
+      },
+
+      'account.status': async (payload, context) => {
+        const doc = await db.collection('suspensions').doc(context.uid).get();
+        if (!doc.exists) return { suspended: false };
+        const { since, message, appeals = [] } = doc.data();
+        return {
+          suspended: true,
+          since: since || null,
+          message: message || 'Your account has been suspended by the organisers.',
+          // What the player wrote and the replies, never the organisers' internal reason or who they are
+          appeals: appeals.map(a => ({ text: a.text, submittedAt: a.submittedAt, status: a.status, response: a.response || null, respondedAt: a.respondedAt || null })),
+          appealsLeft: Math.max(0, MAX_APPEALS - appeals.length)
+        };
+      },
+
+      'account.appeal': async ({ text }, context) => {
+        const appealText = String(text || '').trim();
+        if (appealText.length < 10) throw new ApiError('invalid-argument', 'Say why the suspension should be lifted (at least a sentence)');
+        if (appealText.length > APPEAL_MAX) throw new ApiError('invalid-argument', `Appeals can be up to ${APPEAL_MAX} characters`);
+        const ref = db.collection('suspensions').doc(context.uid);
+        const doc = await ref.get();
+        if (!doc.exists) throw new ApiError('failed-precondition', 'Your account isn\'t suspended');
+        const appeals = doc.data().appeals || [];
+        if (appeals.some(a => a.status === 'pending')) throw new ApiError('failed-precondition', 'Your appeal is waiting for a reply');
+        if (appeals.length >= MAX_APPEALS) throw new ApiError('failed-precondition', 'You\'ve used all your appeals for this suspension');
+        await ref.update({ appeals: [...appeals, { text: appealText, submittedAt: Date.now(), status: 'pending' }] });
+        const player = await getPlayer(context.uid);
+        await audit.log({ type: 'appeal_submitted', userId: context.uid, userName: player.name || null, appealText, appealNumber: appeals.length + 1 }, context);
+        return { status: 'pending' };
+      },
+
       'organiser.status': async (payload, context) => {
         const adminDoc = await db.collection('admins').doc(context.uid).get();
         if (!adminDoc.exists) return { admin: false, hasPasskey: false, canEnrol: false, session: null };
@@ -327,6 +586,48 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
           canEnrol: millis(adminDoc.data().passkeyEnrolUntil) > Date.now(),
           session: session ? { expiresAt: session.expiresAt } : null
         };
+      },
+
+      'profile.setPublic': async (payload, context) => {
+        const update = {};
+        for (const field of PUBLIC_FIELDS) {
+          if (!(field.key in payload)) continue;
+          const value = String(payload[field.key] == null ? '' : payload[field.key]).trim();
+          if (value.length > field.max) throw new ApiError('invalid-argument', `${field.label}: up to ${field.max} characters`);
+          const check = value ? checkContent(value) : { ok: true };
+          if (!check.ok) throw new ApiError('invalid-argument', `${field.label}: that wording isn't allowed (no swearing, slurs or sexual terms)`);
+          update[field.key] = value || null;
+          if (check.questionable && alerts) {
+            await alerts.raise({ key: `profile:${context.uid}:${field.key}:${value.toLowerCase()}`, type: 'questionable_profile', severity: 'info',
+              title: `Questionable ${field.label.toLowerCase()}`, detail: value.slice(0, 200), subject: { kind: 'player', id: context.uid } });
+          }
+        }
+        if (!Object.keys(update).length) return {};
+        await players().doc(context.uid).set(update, { merge: true });
+        await audit.log({ type: 'profile_change', userId: context.uid, changedFields: Object.keys(update).sort() }, context);
+        return update;
+      },
+
+      'profile.share': async ({ field, value }, context) => {
+        const spec = privateField(field);
+        if (!spec) throw new ApiError('invalid-argument', 'Unknown detail');
+        const text = value == null || String(value).trim() === '' ? null : String(value).trim();
+        if (text) {
+          if (text.length > spec.max) throw new ApiError('invalid-argument', `${spec.label}: too long`);
+          if (spec.type === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(text)) throw new ApiError('invalid-argument', `${spec.label}: use a date`);
+          if (spec.type === 'number' && !/^\d{1,3}$/.test(text)) throw new ApiError('invalid-argument', `${spec.label}: use a number`);
+          if (['text', 'textarea'].includes(spec.type) && !checkContent(text).ok) {
+            throw new ApiError('invalid-argument', `${spec.label}: that wording isn't allowed`);
+          }
+        }
+        const player = await getPlayer(context.uid);
+        const shared = { ...(player.shared || {}) };
+        if (text) shared[field] = text;
+        else delete shared[field];
+        await players().doc(context.uid).set({ shared }, { merge: true });
+        // Only which detail, never its value
+        await audit.log({ type: 'profile_share', userId: context.uid, field, shared: Boolean(text) }, context);
+        return { field, shared: Boolean(text) };
       },
 
       'passkey.list': async (payload, context) => {
@@ -421,9 +722,12 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         return { removed: true };
       },
 
-      'stepUp.options': async ({ purpose }, context) => {
+      'stepUp.options': async (payload, context) => {
+        const { purpose } = payload;
         await requireAdminUser(context);
         if (!STEP_UP_PURPOSES.includes(purpose)) throw new ApiError('invalid-argument', 'Unknown purpose');
+        const target = TARGETED_PURPOSES.includes(purpose) ? String(payload.target || '') : null;
+        if (TARGETED_PURPOSES.includes(purpose) && !target) throw new ApiError('invalid-argument', 'Which player is this for?');
         const { rpID } = relyingParty(context);
         const keys = (await passkeysOf(context.uid)).filter(k => !k.rpID || k.rpID === rpID);
         if (!keys.length) throw new ApiError('failed-precondition', 'Add a passkey first (Settings → Your passkeys)', { reason: 'no-passkey' });
@@ -432,7 +736,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
           allowCredentials: keys.map(k => ({ id: k.id, transports: k.transports || [] })),
           userVerification: 'required'
         });
-        const challengeId = await saveChallenge(context.uid, `stepUp:${purpose}`, options.challenge, rpID);
+        const challengeId = await saveChallenge(context.uid, `stepUp:${purpose}`, options.challenge, rpID, target);
         return { challengeId, options };
       },
 
@@ -470,14 +774,14 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         await keyRef.update({ counter: result.authenticationInfo.newCounter, lastUsedAt: Date.now() });
         const grant = db.collection('stepUpGrants').doc();
         const expiresAt = Date.now() + (purpose === 'organiser' ? ORGANISER_SESSION_MS : GRANT_TTL_MS);
-        await grant.set({ uid: context.uid, purpose, passkeyId: key.id, createdAt: Date.now(), expiresAt });
+        await grant.set({ uid: context.uid, purpose, target: challenge.target || null, passkeyId: key.id, createdAt: Date.now(), expiresAt });
         if (purpose === 'organiser') {
           // Tied to this sign-in: the database rules check the same sign-in time on quest and settings edits
           await db.collection('organiserSessions').doc(context.uid).set({
             expiresAt, authTime: (context.token && context.token.authTime) || null, passkeyId: key.id, grantId: grant.id, startedAt: Date.now()
           });
         }
-        await audit.log({ type: 'step_up', userId: context.uid, purpose, passkeyId: key.id, grantId: grant.id }, context);
+        await audit.log({ type: 'step_up', userId: context.uid, purpose, targetUserId: challenge.target || null, passkeyId: key.id, grantId: grant.id }, context);
         return { grantId: grant.id, expiresAt };
       },
 
@@ -613,6 +917,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         const member = await players().doc(String(data.userId || '')).get();
         if (!member.exists || member.data().teamId !== team.id) throw new ApiError('not-found', 'That player is not in your team');
         await member.ref.set({ teamId: null, teamJoinedAt: null }, { merge: true });
+        await teamShareLeft(member.id);
         await log('team_remove_member', userId, { removedUserId: member.id, removedName: member.data().name || null });
         return { removed: true };
       }),
@@ -645,7 +950,13 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
     }
   });
 
-  return { api, getPlayer, getPlayers, teamOf, membersOf, addTotals, isAdmin, requireOrganiser, checkGrant, privateEnvelope };
+  return {
+    api, getPlayer, getPlayers, teamOf, membersOf, addTotals, isAdmin, requireOrganiser, checkGrant, privateEnvelope,
+    onAccountDelete(hook) { deleteHooks.push(hook); },
+    onPlayerFile(name, load) { fileSources.push([name, load]); },
+    isSuspended,
+    assertActive
+  };
 }
 
 export { createIdentityService };

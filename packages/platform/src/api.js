@@ -58,6 +58,22 @@ function defineApi({ name, version, operations, public: publicOps = [] }) {
   };
 }
 
+/**
+ * The same API with a check before every operation, e.g. that the caller's account isn't suspended.
+ * The check gets the operation's context and name, and throws an ApiError to refuse.
+ * @param {Object} api - from defineApi
+ * @param {Function} guard - async (context, op) => void
+ */
+function guardApi(api, guard) {
+  return {
+    ...api,
+    async handle(op, payload, context = {}) {
+      await guard(context, op);
+      return api.handle(op, payload, context);
+    }
+  };
+}
+
 // The deployed function name for an API version, e.g. identity_v1
 function functionName(api) {
   return `${api.name}_v${api.version}`;
@@ -68,4 +84,4 @@ function clean(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
-export { ApiError, API_ERROR_CODES, defineApi, functionName, clean };
+export { ApiError, API_ERROR_CODES, defineApi, guardApi, functionName, clean };
