@@ -136,6 +136,19 @@ describe('territory: activities become claims', () => {
     expect(w.get('sessions/s3').result.result).toBe('claimed');
   });
 
+  test('an iPhone app recording isn\'t given up on while the phone may be locked, only after the 8-hour limit', async () => {
+    // 2 hours in, nothing uploaded for 90 minutes (phone locked in a pocket): still recording
+    w.write('sessions/locked', { userId: 'alice', status: 'recording', mode: 'gps', recorder: 'native', startedAt: now - 2 * H, lastActivityAt: now - 1.5 * H, pointCount: 120 });
+    // The same from a browser is abandoned
+    w.write('sessions/browser', { userId: 'alice', status: 'recording', mode: 'gps', recorder: 'browser', startedAt: now - 2 * H, lastActivityAt: now - 1.5 * H, pointCount: 0 });
+    // An app recording silent past the time limit (9+ hours after starting) is finished with what reached the server
+    w.write('sessions/forgotten', { userId: 'alice', status: 'recording', mode: 'gps', recorder: 'native', startedAt: now - 10 * H, lastActivityAt: now - 9 * H, pointCount: 0 });
+    await w.territory.finishStaleSessions();
+    expect(w.get('sessions/locked').status).toBe('recording');
+    expect(w.get('sessions/browser').status).toBe('cancelled');
+    expect(w.get('sessions/forgotten').status).toBe('cancelled');
+  });
+
   test('a corrupted route ends as an error with a reason, not stuck in processing', async () => {
     w.write('sessions/s6', { userId: 'alice', status: 'finished', mode: 'gps', startedAt: now - H, finishedAt: now, pointCount: 2 });
     w.write('sessions/s6/chunks/000000', { seq: 0, lat: [41.1], lng: null, t: [now] });

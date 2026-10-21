@@ -21,7 +21,10 @@ import { ClaimEngine, NO_QUEST_HOOKS } from './claim-engine.js';
 import { territoryQuestHooks } from './quest-plugin.js';
 
 const DEFAULT_MIN_PERIMETER_KM = RULES.MIN_PERIMETER_KM;
-const STALE_SESSION_MS = 60 * 60 * 1000;    // No data from the device for an hour: finish the activity with what was received
+const STALE_SESSION_MS = 60 * 60 * 1000;    // No data from the device for an hour: finish the activity with what was received…
+// …except the iPhone app's: it records natively while the phone is locked, and may upload nothing until it's
+// unlocked, so it's only given up on once the activity's time limit (8 hours) has passed, plus an hour
+const NATIVE_GRACE_MS = (RULES.TIME_LIMIT_HOURS + 1) * 60 * 60 * 1000;
 const UNPROCESSED_MS = 5 * 60 * 1000;       // Finished but not picked up after 5 minutes: process it now
 const STUCK_PROCESSING_MS = 15 * 60 * 1000; // Processing for 15 minutes means the run died: retry it
 
@@ -197,6 +200,7 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
 
     for (const doc of stale.docs) {
       const data = doc.data();
+      if (data.recorder === 'native' && Date.now() - (data.startedAt || 0) < NATIVE_GRACE_MS) continue;
       if ((data.pointCount || 0) < 2) {
         await doc.ref.update({ status: 'cancelled', cancelledReason: 'No route received', processedAt: Date.now() });
         continue;
