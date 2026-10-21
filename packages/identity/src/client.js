@@ -29,7 +29,11 @@
  *   identity.withPasskey(purpose, target, grantId => call)   runs call with a passkey grant, reusing one from the
  *                                                       last 5 minutes, and asks again once if the server says it ran out
  *   identity.players.review(playerId, reason)         → { file }   a player's whole record (organisers; passkey for that player)
- *   identity.players.suspend(playerId, reason) / .unsuspend(playerId, reason)   (organisers; passkey for that player)
+ *   identity.players.suspend(playerId, reason, message) / .unsuspend(playerId, reason)   (organisers; passkey for
+ *                                                       that player; message is what the player is told)
+ *   identity.players.appealReply(playerId, response)  (organisers) reply to an appeal without unlocking
+ *   identity.account.status()                         → { suspended, since, message, appeals, appealsLeft }
+ *   identity.account.appeal(text)                     a suspended player appeals
  *   identity.organiser.status()                       → { admin, hasPasskey, canEnrol, session: { expiresAt } | null }
  *   identity.organiser.start()                        → { expiresAt }   asks for the passkey: organiser tools work for 30 minutes
  *
@@ -139,6 +143,10 @@ function createIdentityClient({ firebase, db, auth, api, nativeSignIn = null }) 
     checkIn: () => api('profile.checkIn'),
     setNickname: name => api('profile.setNickname', { name }),
     setPublicProfile: fields => api('profile.setPublic', fields),
+    account: {
+      status: () => api('account.status'),
+      appeal: text => api('account.appeal', { text })
+    },
     privateProfile,
     async deleteAccount() {
       const result = await api('profile.delete', { confirm: 'DELETE' });
@@ -150,7 +158,8 @@ function createIdentityClient({ firebase, db, auth, api, nativeSignIn = null }) 
     withPasskey: withGrant,
     players: {
       review: (playerId, reason) => withGrant('review', playerId, grantId => api('player.review', { playerId, grantId, reason })),
-      suspend: (playerId, reason) => withGrant('account', playerId, grantId => api('player.suspend', { playerId, grantId, reason })),
+      suspend: (playerId, reason, message) => withGrant('account', playerId, grantId => api('player.suspend', { playerId, grantId, reason, message })),
+      appealReply: (playerId, response) => api('player.appealReply', { playerId, response }),
       unsuspend: (playerId, reason) => withGrant('account', playerId, grantId => api('player.unsuspend', { playerId, grantId, reason }))
     },
     organiser: {

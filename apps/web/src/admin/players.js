@@ -115,7 +115,9 @@ function account() {
     const a = file.account;
     const s = file.suspension;
     const status = s
-        ? `<span class="alert-severity critical">Suspended</span> since ${escapeHtml(time(s.since))} by ${escapeHtml(playerLabel(s.by))}<div class="reason">${escapeHtml(s.reason || '')}</div>`
+        ? `<span class="alert-severity critical">Suspended</span> since ${escapeHtml(time(s.since))} by ${escapeHtml(playerLabel(s.by))}
+           <div class="reason">Reason (organisers only): ${escapeHtml(s.reason || '')}</div>
+           <div class="quest-meta">Told the player: ${escapeHtml(s.message || '(nothing: suspended before messages existed)')}</div>`
         : (a && a.deleted ? '<span class="alert-severity warning">Account deleted</span>' : '<span class="alert-severity info">Active</span>');
     return `
         <div class="admin-card">
@@ -257,19 +259,43 @@ function alertsAbout() {
         </div>`;
 }
 
+// A suspended player's appeals, and a reply to the one waiting (unlocking is the account action below)
+function appeals() {
+    const list = (file.suspension && file.suspension.appeals) || [];
+    const pending = list.length && list[list.length - 1].status === 'pending';
+    return `
+        <div class="admin-card">
+            <h3>Appeals ${pending ? '<span class="alert-severity warning">Waiting for a reply</span>' : ''}</h3>
+            ${list.length ? list.map((a, i) => `
+                <div class="team-note">
+                    <div class="quest-meta">Appeal ${i + 1} · ${escapeHtml(time(a.submittedAt))} · ${escapeHtml(a.status)}</div>
+                    <div class="appeal-text">${escapeHtml(a.text)}</div>
+                    ${a.response ? `<div class="appeal-reply"><b>Reply by ${escapeHtml(playerLabel(a.respondedBy))}</b>, ${escapeHtml(time(a.respondedAt))}: ${escapeHtml(a.response)}</div>` : ''}
+                </div>`).join('') : '<div class="quest-meta">No appeals yet.</div>'}
+            ${pending ? `
+                <form id="appealReplyForm">
+                    <label class="field">Reply without unlocking (the player sees it) <textarea id="appealReplyText" maxlength="1000" rows="3"></textarea></label>
+                    <button type="submit" class="small secondary">Send reply</button>
+                    <div id="appealReplyMessage" class="message"></div>
+                </form>
+                <p class="quest-meta">To uphold the appeal, unlock the account below.</p>` : ''}
+        </div>`;
+}
+
 function actions() {
     if (file.organiser) {
         return '<div class="admin-card"><h3>Account actions</h3><p class="quest-meta">Organisers can\'t be suspended here: remove their organiser rights in the Firebase console first.</p></div>';
     }
     if (file.account && file.account.deleted) return '';
     const suspended = Boolean(file.suspension);
-    return `
+    return `${suspended ? appeals() : ''}
         <form id="accountActionForm" class="admin-card">
             <h3>Account actions</h3>
             <p class="quest-meta">${suspended
                 ? 'Unlocking lets them sign in and play again.'
-                : 'Suspending signs them out everywhere and stops them signing in, playing or claiming land until they\'re unlocked. They aren\'t told why.'} Needs your passkey; recorded with your reason.</p>
-            <label class="field">Reason <input type="text" id="accountActionReason" maxlength="300" placeholder="${suspended ? 'e.g. Appeal accepted' : 'e.g. Repeated GPS spoofing'}" /></label>
+                : 'Suspending signs them out everywhere. When they sign in again they see only your message and can appeal; they can\'t play or claim land until they\'re unlocked.'} Needs your passkey; recorded with your reason.</p>
+            <label class="field">Reason (organisers only) <input type="text" id="accountActionReason" maxlength="300" placeholder="${suspended ? 'e.g. Appeal accepted' : 'e.g. Repeated GPS spoofing on 3 runs'}" /></label>
+            ${suspended ? '' : '<label class="field">Message to the player (they see this) <textarea id="accountActionMessageText" maxlength="500" rows="3" placeholder="e.g. Your recent runs show GPS jumps that look like a spoofing app. You can appeal below."></textarea></label>'}
             <button type="submit" class="small ${suspended ? 'finish' : 'cancel'}" data-account-action="${suspended ? 'unsuspend' : 'suspend'}">${suspended ? 'Unlock account (passkey)' : 'Suspend account (passkey)'}</button>
             <div id="accountActionMessage" class="message"></div>
         </form>`;
@@ -310,16 +336,33 @@ $('playerDetail').addEventListener('submit', async (e) => {
         return;
     }
 
+    if (form.id === 'appealReplyForm') {
+        const text = $('appealReplyText').value.trim();
+        if (text.length < REASON_MIN) return showFormMessage($('appealReplyMessage'), 'Write a reply (at least a few words).', 'error');
+        button.disabled = true;
+        try {
+            await services.identity.players.appealReply(selected, text);
+            await openRecord(reason);
+        } catch (error) {
+            showFormMessage($('appealReplyMessage'), passkeyError(error), 'error');
+            button.disabled = false;
+        }
+        return;
+    }
+
     if (form.id === 'accountActionForm') {
         const action = button.dataset.accountAction;
         const why = $('accountActionReason').value.trim();
         if (why.length < REASON_MIN) return showFormMessage($('accountActionMessage'), 'Say why (at least a few words).', 'error');
         const name = playerLabel(selected);
+        const toPlayer = action === 'suspend' ? $('accountActionMessageText').value.trim() : null;
+        if (action === 'suspend' && toPlayer.length < REASON_MIN) return showFormMessage($('accountActionMessage'), 'Write the message the player will see.', 'error');
         if (action === 'suspend' && !confirm(`Suspend ${name}? They'll be signed out and can't play until unlocked.`)) return;
         button.disabled = true;
         showFormMessage($('accountActionMessage'), 'Confirm with your passkey…', '');
         try {
-            await services.identity.players[action](selected, why);
+            if (action === 'suspend') await services.identity.players.suspend(selected, why, toPlayer);
+            else await services.identity.players.unsuspend(selected, why);
             await openRecord(reason);   // reload the record (its passkey check lasts 5 minutes)
         } catch (error) {
             showFormMessage($('accountActionMessage'), passkeyError(error), 'error');

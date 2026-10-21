@@ -34,6 +34,7 @@ const FROM_AUDIT = {
   step_up_failed: e => ({ severity: 'warning', title: 'Failed passkey check', subject: { kind: 'player', id: e.userId }, key: `stepup:${e.userId}:${day()}` }),
   player_review: e => ({ severity: 'info', title: 'Player record opened', detail: e.reason || null, subject: { kind: 'player', id: e.userId }, key: `review:${e.userId}:${day()}` }),
   player_suspended: e => ({ severity: 'warning', title: 'Player suspended', detail: e.reason || null, subject: { kind: 'player', id: e.targetUserId }, key: `suspend:${e.targetUserId}:${Date.now()}` }),
+  appeal_submitted: e => ({ severity: 'warning', title: 'Suspension appeal', detail: (e.appealText || '').slice(0, 200), subject: { kind: 'player', id: e.userId }, key: `appeal:${e.userId}:${e.appealNumber || 1}` }),
   player_unsuspended: e => ({ severity: 'warning', title: 'Player unlocked', detail: e.reason || null, subject: { kind: 'player', id: e.targetUserId }, key: `unsuspend:${e.targetUserId}:${Date.now()}` }),
   pii_reveal: e => ({ severity: 'info', title: 'Personal data viewed', detail: e.reason || null, subject: { kind: 'player', id: e.userId }, key: `pii:${e.userId}:${day()}` }),
   nickname_refused: e => ({ severity: 'info', title: 'Refused nickname attempt', detail: e.attempted || null, subject: { kind: 'player', id: e.userId }, key: `refused:${e.userId}:${day()}` })

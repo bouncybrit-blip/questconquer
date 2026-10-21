@@ -339,9 +339,16 @@ identity.onSignIn(enterGame, (anonymous) => {
     authPanel.classList.add('open');
 });
 
-function enterGame(user) {
-    userId = user.uid;
+async function enterGame(user) {
     authPanel.classList.remove('open');
+    // A suspended account sees why and can appeal; nothing else loads
+    const account = await identity.account.status().catch(() => null);
+    if (account && account.suspended) {
+        showSuspended(account);
+        return;
+    }
+    $('suspendedPanel').classList.remove('open');
+    userId = user.uid;
     $('accountName').textContent = user.email || user.displayName || 'player';
     $('myUid').textContent = user.uid;
     console.log('Signed in with user ID:', userId);
@@ -362,6 +369,49 @@ function enterGame(user) {
         checkUnfinishedSessions();
     }
 }
+
+// --- A suspended account: the organisers' message, the appeals so far, and an appeal box ---
+
+const APPEAL_STATUS = { pending: 'Waiting for a reply', rejected: 'Not upheld', accepted: 'Upheld' };
+
+function showSuspended(account) {
+    $('suspendedSince').textContent = account.since ? `Since ${new Date(account.since).toLocaleString()}` : '';
+    $('suspendedMessage').textContent = account.message;
+    $('appealHistory').innerHTML = account.appeals.map((a, i) => `
+        <div class="appeal-entry">
+            <div class="quest-meta">Appeal ${i + 1} · ${escapeHtml(new Date(a.submittedAt).toLocaleString())} · ${escapeHtml(APPEAL_STATUS[a.status] || a.status)}</div>
+            <div class="appeal-text">${escapeHtml(a.text)}</div>
+            ${a.response ? `<div class="appeal-reply"><b>The organisers replied:</b> ${escapeHtml(a.response)}</div>` : ''}
+        </div>`).join('');
+    const pending = account.appeals.some(a => a.status === 'pending');
+    $('appealForm').hidden = pending || account.appealsLeft === 0;
+    setMessage($('appealMessage'), pending
+        ? 'Your appeal has been sent. You\'ll see the reply here when you next sign in.'
+        : account.appealsLeft === 0 ? 'You\'ve used all your appeals for this suspension.'
+            : `You can appeal ${account.appealsLeft} more time${account.appealsLeft === 1 ? '' : 's'}.`, '');
+    $('suspendedPanel').classList.add('open');
+}
+
+$('appealForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const button = e.target.querySelector('button');
+    button.disabled = true;
+    try {
+        await identity.account.appeal($('appealText').value);
+        $('appealText').value = '';
+        showSuspended(await identity.account.status());
+    } catch (error) {
+        setMessage($('appealMessage'), error.message, 'error');
+    } finally {
+        button.disabled = false;
+    }
+});
+
+$('suspendedSignOut').addEventListener('click', async (e) => {
+    e.preventDefault();
+    await identity.signOut();
+    location.reload();
+});
 
 function showAuthMessage(message, type) {
     authMessage.textContent = message;

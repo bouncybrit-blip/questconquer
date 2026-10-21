@@ -62,12 +62,21 @@
  *                                          (onPlayerFile: quests and payments, land and activities, Strava,
  *                                          the player's audit trail, alerts). Personal data stays encrypted:
  *                                          pii_v1 reveals it, with its own passkey check
- *   player.suspend { playerId, grantId, reason }   → { suspended }   a passkey check for that player
- *   player.unsuspend { playerId, grantId, reason } → { suspended: false }   ('account'). A suspended player
- *                                          can't sign in (Firebase Auth disabled, sessions revoked), every
- *                                          API refuses them (assertActive, used as each API's guard), the
- *                                          database rules refuse their writes, and their activities don't
- *                                          claim land. Organisers can't be suspended (remove their rights first)
+ *   player.suspend { playerId, grantId, reason, message } → { suspended }   a passkey check for that player
+ *   player.unsuspend { playerId, grantId, reason } → { suspended: false }   ('account'). reason is the
+ *                                          organisers' own (audit log); message is what the player is told.
+ *                                          A suspended player is signed out everywhere (sessions revoked) and,
+ *                                          signing in again, sees only the suspension: every other API refuses
+ *                                          them (assertActive, used as each API's guard), the database rules
+ *                                          refuse their writes, and their activities don't claim land.
+ *                                          Organisers can't be suspended (remove their rights first)
+ *   player.appealReply { playerId, response } → { status }   reply to a pending appeal without unlocking
+ *                                          (unlocking is player.unsuspend); the player sees the reply
+ *
+ * A suspended player (these are the only operations open to them):
+ *   account.status {}                    → { suspended, since?, message?, appeals?, appealsLeft? }
+ *   account.appeal { text }              → { status: 'pending' }   up to MAX_APPEALS per suspension, one at a
+ *                                          time; organisers get an alert
  *
  * Other engines use the service directly (same server): getPlayer, getPlayers, teamOf, membersOf,
  * isAdmin, requireOrganiser, checkGrant, privateEnvelope, addTotals, onAccountDelete(async uid => …),
@@ -94,6 +103,10 @@ const STEP_UP_PURPOSES = ['pii', 'passkey', 'organiser', 'review', 'account'];
 // Passkey checks for these are for one player only (the target)
 const TARGETED_PURPOSES = ['review', 'account'];
 const REASON_MIN = 8;
+const MAX_APPEALS = 3;
+const APPEAL_MAX = 2000;
+// What a suspended player can still do: see why, and appeal
+const OPEN_WHEN_SUSPENDED = ['account.status', 'account.appeal'];
 
 // A time from Firestore (a Timestamp, or milliseconds) as milliseconds
 const millis = value => (value && typeof value.toMillis === 'function' ? value.toMillis() : Number(value) || 0);
@@ -247,7 +260,8 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
   }
 
   // Every API's guard (functions/src/server.js): a suspended player can't do anything
-  async function assertActive(context = {}) {
+  async function assertActive(context = {}, op = null) {
+    if (OPEN_WHEN_SUSPENDED.includes(op)) return;
     if (context.uid && await isSuspended(context.uid)) {
       throw new ApiError('permission-denied', 'This account is suspended. Contact the organisers.', { reason: 'suspended' });
     }
@@ -488,15 +502,16 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         const userId = payload.playerId;
         if (userId === context.uid) throw new ApiError('invalid-argument', 'You can\'t suspend your own account');
         if (await isAdmin(userId)) throw new ApiError('failed-precondition', 'Organisers can\'t be suspended: remove their organiser rights first (Firebase console)', { reason: 'organiser' });
+        const message = String(payload.message || '').trim();
+        if (message.length < REASON_MIN) throw new ApiError('invalid-argument', 'Write the message the player will see (at least a few words)');
         const ref = db.collection('suspensions').doc(userId);
         if ((await ref.get()).exists) return { suspended: true };
         const player = await getPlayer(userId);
-        await ref.set({ since: Date.now(), by: context.uid, reason: why });
-        if (authAdmin && authAdmin.updateUser) {
-          await authAdmin.updateUser(userId, { disabled: true });
-          await authAdmin.revokeRefreshTokens(userId);
-        }
-        await audit.log({ type: 'player_suspended', userId: context.uid, targetUserId: userId, targetName: player.name || null, reason: why, severity: 'high' }, context);
+        await ref.set({ since: Date.now(), by: context.uid, reason: why, message: message.slice(0, 500), appeals: [] });
+        // Signed out everywhere; signing in again, they see the suspension and can appeal
+        if (authAdmin && authAdmin.revokeRefreshTokens) await authAdmin.revokeRefreshTokens(userId);
+        await audit.log({ type: 'player_suspended', userId: context.uid, targetUserId: userId, targetName: player.name || null, reason: why,
+          message: message.slice(0, 500), severity: 'high' }, context);
         return { suspended: true };
       },
 
@@ -507,12 +522,58 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         const existing = await ref.get();
         if (!existing.exists) return { suspended: false };
         const suspendedSince = existing.data().since || null;
+        const pendingAppeal = (existing.data().appeals || []).some(a => a.status === 'pending');
         const player = await getPlayer(userId);
         await ref.delete();
         if (authAdmin && authAdmin.updateUser) await authAdmin.updateUser(userId, { disabled: false });
         await audit.log({ type: 'player_unsuspended', userId: context.uid, targetUserId: userId, targetName: player.name || null, reason: why,
-          suspendedSince, severity: 'high' }, context);
+          suspendedSince, appealAccepted: pendingAppeal, severity: 'high' }, context);
         return { suspended: false };
+      },
+
+      'player.appealReply': async ({ playerId, response }, context) => {
+        await requireOrganiser(context);
+        const text = String(response || '').trim();
+        if (text.length < REASON_MIN) throw new ApiError('invalid-argument', 'Write a reply the player will see (at least a few words)');
+        const ref = db.collection('suspensions').doc(String(playerId || ''));
+        const doc = await ref.get();
+        const appeals = doc.exists ? [...(doc.data().appeals || [])] : [];
+        const last = appeals[appeals.length - 1];
+        if (!last || last.status !== 'pending') throw new ApiError('failed-precondition', 'There\'s no appeal waiting for a reply');
+        appeals[appeals.length - 1] = { ...last, status: 'rejected', response: text.slice(0, 1000), respondedAt: Date.now(), respondedBy: context.uid };
+        await ref.update({ appeals });
+        await audit.log({ type: 'appeal_rejected', userId: context.uid, targetUserId: playerId, response: text.slice(0, 1000), severity: 'high' }, context);
+        return { status: 'rejected' };
+      },
+
+      'account.status': async (payload, context) => {
+        const doc = await db.collection('suspensions').doc(context.uid).get();
+        if (!doc.exists) return { suspended: false };
+        const { since, message, appeals = [] } = doc.data();
+        return {
+          suspended: true,
+          since: since || null,
+          message: message || 'Your account has been suspended by the organisers.',
+          // What the player wrote and the replies, never the organisers' internal reason or who they are
+          appeals: appeals.map(a => ({ text: a.text, submittedAt: a.submittedAt, status: a.status, response: a.response || null, respondedAt: a.respondedAt || null })),
+          appealsLeft: Math.max(0, MAX_APPEALS - appeals.length)
+        };
+      },
+
+      'account.appeal': async ({ text }, context) => {
+        const appealText = String(text || '').trim();
+        if (appealText.length < 10) throw new ApiError('invalid-argument', 'Say why the suspension should be lifted (at least a sentence)');
+        if (appealText.length > APPEAL_MAX) throw new ApiError('invalid-argument', `Appeals can be up to ${APPEAL_MAX} characters`);
+        const ref = db.collection('suspensions').doc(context.uid);
+        const doc = await ref.get();
+        if (!doc.exists) throw new ApiError('failed-precondition', 'Your account isn\'t suspended');
+        const appeals = doc.data().appeals || [];
+        if (appeals.some(a => a.status === 'pending')) throw new ApiError('failed-precondition', 'Your appeal is waiting for a reply');
+        if (appeals.length >= MAX_APPEALS) throw new ApiError('failed-precondition', 'You\'ve used all your appeals for this suspension');
+        await ref.update({ appeals: [...appeals, { text: appealText, submittedAt: Date.now(), status: 'pending' }] });
+        const player = await getPlayer(context.uid);
+        await audit.log({ type: 'appeal_submitted', userId: context.uid, userName: player.name || null, appealText, appealNumber: appeals.length + 1 }, context);
+        return { status: 'pending' };
       },
 
       'organiser.status': async (payload, context) => {
