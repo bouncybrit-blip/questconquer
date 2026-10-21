@@ -70,7 +70,9 @@ const EVENT_LABELS = {
     strava_connected: 'Connected Strava',
     strava_disconnected: 'Disconnected Strava',
     strava_import: 'Imported from Strava',
-    recording_trace: 'Recording trace (device)'
+    recording_trace: 'Recording trace (device)',
+    appeal_submitted: '⚠ Appealed a suspension',
+    appeal_rejected: 'Replied to an appeal'
 };
 
 const STEP_UP_PURPOSES = {
@@ -318,6 +320,10 @@ function summaryText(e) {
             return `${escapeHtml(e.teamName || '')}<div class="reason">${escapeHtml(e.reason || '')}</div>`;
         case 'nickname_refused':
             return escapeHtml(e.attempted || '');
+        case 'appeal_submitted':
+            return `appeal ${e.appealNumber || 1}<div class="reason">${escapeHtml((e.appealText || '').slice(0, 300))}</div>`;
+        case 'appeal_rejected':
+            return `${escapeHtml(playerName(e.targetUserId))}<div class="reason">${escapeHtml(e.response || '')}</div>`;
         case 'recording_trace':
             return `${escapeHtml(e.outcome || '')} · ${(e.lines || []).length} steps · ${escapeHtml(e.recorder || '')}`;
         case 'strava_import':

@@ -132,12 +132,16 @@ describe('suspending and unlocking a player', () => {
     expect(w.docs('suspensions')).toHaveLength(0);
   });
 
-  test('a suspended player can\'t sign in, use any API, or claim land; it\'s audited and raises an alert', async () => {
+  test('a suspended player is signed out and can\'t use any API or claim land; it\'s audited and raises an alert', async () => {
     const grantId = await w.passkey('olive', 'account', 'pat');
-    expect(await w.identityOp('olive', 'player.suspend', { playerId: 'pat', grantId, reason: 'Repeated GPS spoofing' })).toEqual({ suspended: true });
-    expect(w.get('suspensions/pat')).toMatchObject({ by: 'olive', reason: 'Repeated GPS spoofing' });
-    expect(w.auth.disabled.pat).toBe(true);
+    // The player must be told something
+    expect((await errorOf(w.identityOp('olive', 'player.suspend', { playerId: 'pat', grantId, reason: 'Repeated GPS spoofing' }))).code).toBe('invalid-argument');
+    expect(await w.identityOp('olive', 'player.suspend', { playerId: 'pat', grantId, reason: 'Repeated GPS spoofing',
+      message: 'Your runs show GPS jumps that look like a spoofing app.' })).toEqual({ suspended: true });
+    expect(w.get('suspensions/pat')).toMatchObject({ by: 'olive', reason: 'Repeated GPS spoofing', message: 'Your runs show GPS jumps that look like a spoofing app.', appeals: [] });
+    // Signed out everywhere, but still able to sign in and see why
     expect(w.auth.revoked).toEqual(['pat']);
+    expect(w.auth.disabled.pat).toBeUndefined();
 
     const refused = await errorOf(w.identityOp('pat', 'team.create', { name: 'Sneaky' }));
     expect(refused.details).toEqual({ reason: 'suspended' });
@@ -155,15 +159,42 @@ describe('suspending and unlocking a player', () => {
     const review = await w.passkey('olive', 'review', 'pat');
     const { file } = await w.identityOp('olive', 'player.review', { playerId: 'pat', grantId: review, reason: REASON });
     expect(file.suspension).toMatchObject({ by: 'olive', reason: 'Repeated GPS spoofing' });
-    expect(file.account.disabled).toBe(true);
+    expect(file.account.disabled).toBe(false);
+  });
+
+  test('signing in, a suspended player sees the message (not the organisers\' reason) and can appeal', async () => {
+    const status = await w.identityOp('pat', 'account.status');
+    expect(status).toMatchObject({ suspended: true, message: 'Your runs show GPS jumps that look like a spoofing app.', appeals: [], appealsLeft: 3 });
+    expect(JSON.stringify(status)).not.toMatch(/Repeated GPS spoofing|olive/);
+    expect(await w.identityOp('kim', 'account.status')).toEqual({ suspended: false });
+
+    expect((await errorOf(w.identityOp('pat', 'account.appeal', { text: 'no' }))).code).toBe('invalid-argument');
+    expect(await w.identityOp('pat', 'account.appeal', { text: 'My phone lost signal in the tunnel, it was not a spoofing app.' })).toEqual({ status: 'pending' });
+    // One at a time
+    expect((await errorOf(w.identityOp('pat', 'account.appeal', { text: 'Please look again at my run.' }))).code).toBe('failed-precondition');
+    expect(w.events().find(e => e.type === 'appeal_submitted')).toMatchObject({ userId: 'pat', appealNumber: 1, appealText: 'My phone lost signal in the tunnel, it was not a spoofing app.' });
+    expect(w.docs('alerts').find(a => a.type === 'appeal_submitted')).toMatchObject({ severity: 'warning', title: 'Suspension appeal', subject: { kind: 'player', id: 'pat' } });
+  });
+
+  test('organisers can reply without unlocking; the player sees the reply and can appeal again, up to 3 times', async () => {
+    expect((await errorOf(w.identityOp('kim', 'player.appealReply', { playerId: 'pat', response: 'Nope, not you.' }))).code).toBe('permission-denied');
+    expect(await w.identityOp('olive', 'player.appealReply', { playerId: 'pat', response: 'Three runs had the same jumps, not just the tunnel.' })).toEqual({ status: 'rejected' });
+    expect((await errorOf(w.identityOp('olive', 'player.appealReply', { playerId: 'pat', response: 'Another reply here.' }))).code).toBe('failed-precondition');
+    const status = await w.identityOp('pat', 'account.status');
+    expect(status.appeals[0]).toMatchObject({ status: 'rejected', response: 'Three runs had the same jumps, not just the tunnel.' });
+    expect(status.appealsLeft).toBe(2);
+    await w.identityOp('pat', 'account.appeal', { text: 'Second appeal: I can send my Strava data too.' });
+    await w.identityOp('olive', 'player.appealReply', { playerId: 'pat', response: 'Thanks, still not convinced.' });
+    await w.identityOp('pat', 'account.appeal', { text: 'Third appeal: please check my watch data.' });
+    expect((await w.identityOp('pat', 'account.status')).appealsLeft).toBe(0);
   });
 
   test('unlocking restores sign-in and the APIs, and is audited', async () => {
     const grantId = await w.passkey('olive', 'account', 'pat');
     expect(await w.identityOp('olive', 'player.unsuspend', { playerId: 'pat', grantId, reason: 'Appeal accepted' })).toEqual({ suspended: false });
     expect(w.get('suspensions/pat')).toBeUndefined();
-    expect(w.auth.disabled.pat).toBe(false);
+    expect((await w.identityOp('pat', 'account.status')).suspended).toBe(false);
     expect(await w.identityOp('pat', 'team.create', { name: 'Back Again' })).toHaveProperty('teamId');
-    expect(w.events().find(e => e.type === 'player_unsuspended')).toMatchObject({ userId: 'olive', targetUserId: 'pat', reason: 'Appeal accepted' });
+    expect(w.events().find(e => e.type === 'player_unsuspended')).toMatchObject({ userId: 'olive', targetUserId: 'pat', reason: 'Appeal accepted', appealAccepted: true });
   });
 });

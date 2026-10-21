@@ -343,8 +343,19 @@ reviewer, once a day.
   goes through `pii_v1`, with its own passkey check, as in the audit log.
 - **Suspend or unlock:** `player.suspend` / `player.unsuspend` need a passkey check for that player
   (purpose `account`) and a reason. Organisers can't be suspended: remove their rights in the console
-  first. A suspended player:
-  - **Can't sign in:** Firebase Auth is disabled, and their sessions are revoked.
+  first.
+  - **What the player sees:** suspending also needs a message for the player. The reason stays with
+    organisers and the audit log.
+  - **Appeals:** after signing in, a suspended player sees only the suspension screen, with the
+    message, their appeals and the replies, and an appeal box (`account.status`, `account.appeal`,
+    the only operations open to them). They can appeal up to 3 times per suspension, one at a time.
+    Each appeal raises a warning alert.
+  - **Answering an appeal:** organisers reply without unlocking (`player.appealReply`), or uphold
+    the appeal by unlocking.
+
+  A suspended player:
+  - **Is signed out everywhere:** their sessions are revoked. They can sign in again, but only to
+    see the suspension and appeal.
   - **Can't call any API:** every API is wrapped with `guardApi(api, identity.assertActive)`.
   - **Can't write to the database:** the rules' `member()` checks `suspensions/{uid}`.
   - **Can't claim land:** `processSession` rejects their activities.

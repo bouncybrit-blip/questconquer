@@ -57,8 +57,8 @@ export function createGameServer({ db, FieldValue, logger = console, vault, buck
   identity.onPlayerFile('trail', uid => audit.eventsFor(uid));
   identity.onPlayerFile('alerts', uid => alerts.aboutPlayer(uid));
 
-  // A suspended player: every API refuses them before any operation runs
-  const active = context => identity.assertActive(context);
+  // A suspended player: every API refuses them before any operation runs, except seeing why and appealing
+  const active = (context, op) => identity.assertActive(context, op);
   for (const service of [identity, quests, audit, alerts, stravaService]) {
     if (service) service.api = guardApi(service.api, active);
   }

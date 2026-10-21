@@ -2013,3 +2013,42 @@ dialog.info-dialog ul {
     user-select: all;
     overflow-wrap: anywhere;
 }
+
+/* --- A suspended account (app.js showSuspended) --- */
+
+#suspendedPanel {
+    z-index: 2100;   /* above the sign-in screen */
+}
+
+.suspended-card {
+    max-width: 440px;
+    max-height: calc(100vh - 32px);
+    overflow: auto;
+}
+
+.suspended-message {
+    background: #fef2f2;
+    border-left: 4px solid #ef4444;
+    padding: 10px 12px;
+    margin: 10px 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.appeal-entry {
+    border-top: 1px solid #e5e7eb;
+    padding: 8px 0;
+    overflow-wrap: anywhere;
+}
+
+.appeal-reply {
+    margin-top: 6px;
+    background: #f1f5f9;
+    border-radius: 6px;
+    padding: 6px 8px;
+}
+
+.appeal-text {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}

@@ -54,6 +54,23 @@
 
     <div id="toast" class="toast"></div>
 
+    <!-- A suspended account: why, and an appeal (app.js) -->
+    <div id="suspendedPanel" class="auth-overlay">
+        <div class="auth-card suspended-card">
+            <h2>Your account is suspended</h2>
+            <p class="quest-meta" id="suspendedSince"></p>
+            <div class="suspended-message" id="suspendedMessage"></div>
+            <div id="appealHistory"></div>
+            <form id="appealForm">
+                <label class="field" for="appealText">Appeal: tell the organisers why the suspension should be lifted</label>
+                <textarea id="appealText" maxlength="2000" rows="5"></textarea>
+                <button type="submit" class="finish">Send appeal</button>
+            </form>
+            <div id="appealMessage" class="message"></div>
+            <a href="#" id="suspendedSignOut" class="auth-link">Sign out</a>
+        </div>
+    </div>
+
     <div id="authPanel" class="auth-overlay">
         <form class="auth-card" id="authForm">
             <h2>Sign in to play</h2>
