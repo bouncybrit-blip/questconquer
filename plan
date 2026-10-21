@@ -18,6 +18,7 @@ Boundary Definition: Your touching territories (within 10m) won for the same tea
 Time Limit: Activity must be completed within 8 hours of start; longer activities are void
 Recording Gaps: If recording pauses (e.g. the phone paused the web page), the gap is joined with a straight line from the last point before it to the first point after it, rather than losing the loop. The speed limit still applies across the gap
 GPX Uploads: Activities recorded with another app or device (Strava, Garmin…) can be uploaded as GPX. Any file can be checked against the rules; it can be claimed once, within 48 hours of finishing, and only if it has timestamps (so the speed and time limits apply). Claims are made at upload time; distance counts for quests by the activity's finish time
+Strava Import (dev only for now): players connect Strava (read-only) and claim recent activities with the same rules as GPX uploads; the server fetches the route from Strava. Motor-assisted activity types (e-bikes) can't claim land
 Territory Claims:
 Isolated Claims: No connection requirement - create territory anywhere
 Resistance Movements: A loop entirely inside an opponent's territory claims an enclave, taken from the surrounding owner
@@ -45,14 +46,22 @@ Individual Score: Your current holdings
 Team Score: Running ledger - teams gain the land members win for them and lose it when it is taken, regardless of current membership
 No Decay/Maintenance: Territory persists until taken by opponent
 Players:
-Accounts: Sign in with Google or email/password (no anonymous play)
+Accounts: Sign in with Google or email/password; Sign in with Apple in the iPhone app (no anonymous play; players from before logins are linked)
+Nicknames: required, public, checked against name rules (no swearing, slurs or sexual names; cheeky-but-allowed names are flagged to organisers); a real name is never used as a nickname
+Profile: public (about me, pronouns); account details the game needs (email, real name, sign-in method) kept encrypted, revealed to organisers only with a passkey check and a stated reason, always audited; private details (date of birth, age, gender identity, address, phone…) encrypted on the player's device with their passphrase, readable by nobody else unless the player shares them with teammates or all players
+Account deletion: players can delete their account (their land goes back on the map; anonymous score history stays)
+Suspension: organisers can suspend a player (with a passkey check); the player sees the organisers' message and can appeal (up to 3 times per suspension)
 Game Structure:
 Open-Ended: Continuous gameplay, no end date
-Quests/Events: Organisers publish time-limited quests with live standings and winners:
-  - Most territory gained by a team / by a player (gains minus losses during the quest)
-  - Most distance by a single player / by a team (every valid activity counts, land or not)
-  - Capture the flag: organiser places flags; a flag is held by whoever's territory contains it (credited to the team the land was won for); longest total hold time wins
-  Each quest chooses whether test-mode (click) activities count. Players are notified of new quests in the app
+Quests/Events: Organisers build time-limited quests in the quest builder, with live standings, winners and points:
+  - What's measured: distance, number of activities, GPS markers reached, land gained (gains minus losses), land held, flag captures, flag hold time
+  - For players or for teams; open to everyone or entry required (a team quest needs a team)
+  - Goal: leaderboard (highest total wins), target (everyone who reaches it completes), or race (first to the target wins)
+  - Rules per quest: which activity types count (GPS, GPX, test-mode click), a maximum speed, a minimum activity distance, marker order; flags, markers and a quest area on the map; kilometres or miles
+  - Rewards: points for places and for completing; outcomes won / completed / failed on the scoreboard; each player keeps a lasting result (even if the quest is later deleted)
+  - Capture the flag: a flag is held by whoever's territory contains it (credited to the team the land was won for); longest total hold time wins
+  - Entry fees can be set but payments are switched off (not built)
+  Players see new quests in the app (badge on the Quests tab; no push notifications yet)
 What this enables:
 Sprint races to claim virgin territory
 Guerrilla tactics (resistance movements)
@@ -61,10 +70,16 @@ Accessibility across fitness levels (walking vs cycling yield same territorial v
 Events that keep the map moving (capture the flag, distance challenges, team land grabs)
 
 
-V0.1 
-Firebase
-All browser / javascript based
-Firebase
+V0.1 PLATFORM (as built)
+- Website (Firebase Hosting) and an iPhone app (the same web app in Capacitor, with native sign-in
+  and a native background GPS recorder), built on Codemagic, tested through TestFlight
+- Server: Firebase Cloud Functions, organised as reusable engines with APIs (identity, quest
+  engine, territory game, platform: audit log, alerts, PII vault); Cloud Firestore; Cloud KMS
+- Environments: dev (questconquer-dev, develop branch) and QA (territory-conquest-a668b, qa
+  branch, invited testers). No production yet
+- Organiser tools (admin page): quests and quest builder, settings, teams, players (record review,
+  suspension, appeals), alerts, tamper-evident audit log; every tool needs a passkey check
+- Details: docs/architecture.md, docs/quest-engine.md, docs/ios-app.md, docs/security-assessment.md
 
 
 
@@ -92,41 +107,89 @@ Elements the proof of concept must demonstrate:
 ================================================================
 OPEN QUESTIONS
 ================================================================
+Rules
 - Expansion between two different teammates' boundaries: who gets credit?
   (currently the teammate where the route started)
 - Can a player with no land expand a teammate's boundary? (currently no)
 - Which timestamp decides "last timestamp wins": start or finish of the
-  activity? (currently submission time)
+  activity? (currently the order the server processes them, i.e. roughly when
+  they were submitted)
 - Leftover fragments of a clipped territory: minimum size? (currently any size
   is kept)
 - What happens when an activity runs past 8 hours: discard or submit the
   first 8 hours? (currently discarded)
 - Speed limit by activity type? 15 mph blocks cars but also blocks normal road
   cycling (often 15-20 mph, faster downhill) and downhill skiing/skating. Options:
-  per-activity limits chosen at Start, or a higher cap for cycling
-- GPX uploads: is 48 hours the right claim window? Should uploads count for
-  quests exactly like live GPS (they are easier to fake)?
-- Quest rewards: badges, titles, map decorations?
+  per-activity limits chosen at Start, or a higher cap for cycling. (Quests can
+  already set their own maximum speed; Strava imports know the sport type.)
+- GPX and Strava: is 48 hours the right claim window? Should uploads count for
+  quests exactly like live GPS (they are easier to fake)? (Each quest can
+  already choose which activity types count.)
 - Capture the flag variants: hold at the end vs total hold time (currently
   total hold time)
+
+Quests and rewards
+- Quest rewards beyond points and won/completed/failed: badges, titles, map
+  decorations?
+- Paid entry and prizes: in the iPhone app Apple requires in-app purchase for
+  paid digital entry; a contest with prizes needs legal advice. Build it, and how?
+
+Players and privacy
+- Should a suspended player be able to delete their account? (currently no:
+  they can only appeal)
+- How long is the audit log kept? (the privacy policy promises a retention
+  period; none is set, and its locked copy's retention isn't locked yet)
+- Who fills in the privacy policy's contact details, and does it need legal review?
+
+Strava
+- Strava's API terms restrict showing one athlete's data to others, and
+  territories from Strava runs are public. Keep Strava, or rely on GPX uploads?
+- Ask for "activity:read" instead of "read_all", so privacy zones (often around
+  home) are respected?
+- QA (testers) needs its own Strava app or the callback domain moved; new Strava
+  apps allow one athlete until Strava reviews them
+
+iPhone app and launch
+- Map tile provider for the app (OpenStreetMap's own server doesn't allow app use)
+- Android app: when?
 
 
 ================================================================
 PROOF-OF-CONCEPT LIMITS (to fix before a real launch)
 ================================================================
-- Claims (route rules, territory, scores, ledger, flags, activity records) now run
-  on the server; browsers can only upload their own route and read results.
-  Still in the browser: team membership and team creation, quest standings
-  (computed from server-written records), presence ("questing now"), and the
-  GPS readings themselves (only the phone has GPS; timestamps come from the
-  device, so a spoofed GPS or clock could still fake a route)
-- Every client downloads all territories, ledger entries and activities;
-  fine for tens of players, not thousands
-- Phones need HTTPS for GPS: host on Firebase Hosting (or similar) and add the
-  domain to Firebase Authentication's authorized domains
-- No push notifications for new quests (only shown when the app is open)
-- GPS in a web page stops when the phone pauses the page (screen off, another
-  app open). The app keeps the screen awake while recording, but only a native
-  app (e.g. the web app wrapped with Capacitor, with background location) can
-  record reliably in a pocket. Until then, GPX upload from Strava/Garmin is the
-  dependable route for long activities
+Trust and cheating
+- The server makes every claim, but it trusts what the device says about GPS:
+  the readings, their timestamps and the activity mode. A spoofed GPS, a
+  fabricated GPX file or a changed clock can still fake a route, and an old
+  route can be replayed (docs/security-assessment.md F3)
+- No App Check, rate limits or email verification: anyone can make accounts
+  and script the APIs (F10)
+
+Scale
+- Every client downloads all territories, ledger entries and activities, and
+  each claim reads every territory; fine for tens of players, not thousands
+- Quest scoring re-reads every activity since each quest started, every 5 minutes
+
+Recording
+- The iPhone app records GPS natively in the background (new; the build that
+  does this still needs its first check on Codemagic and a real run)
+- With the phone locked, the iPhone app may upload nothing until it's unlocked.
+  The server waits for app recordings until the 8-hour limit has passed (browser
+  recordings: 1 hour of silence), so long locked runs aren't cut short; but
+  "questing now" stops showing for a player whose phone is locked
+- No Android app yet: on Android the website pauses GPS when the screen is off
+  or another app is open; GPX upload is the dependable route there
+- No push notifications (new quests only show when the app is open)
+
+Organisers and data
+- Organisers are made in the Firebase console, and need a project owner to open
+  passkey enrolment for their first passkey
+- Private details can't be recovered if a player loses both their passphrase
+  and recovery code. Teammates who haven't set up private details can't receive
+  teammate shares
+- Open items from the security assessment: device-set activity fields (F3),
+  organiser alerts only inside the app (F4), quest standings fields editable by
+  organisers without an audit event (F5), audit retention not locked (F6), no
+  Content-Security-Policy and the admin page shares the game's address (F7),
+  Strava ownership checks (F8), look-alike letters in names (F9), plus the
+  lower ones (docs/security-assessment.md)
