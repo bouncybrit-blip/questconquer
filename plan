@@ -51,6 +51,14 @@ Nicknames: required, public, checked against name rules (no swearing, slurs or s
 Profile: public (about me, pronouns); account details the game needs (email, real name, sign-in method) kept encrypted, revealed to organisers only with a passkey check and a stated reason, always audited; private details (date of birth, age, gender identity, address, phone…) encrypted on the player's device with their passphrase, readable by nobody else unless the player shares them with teammates or all players
 Account deletion: players can delete their account (their land goes back on the map; anonymous score history stays)
 Suspension: organisers can suspend a player (with a passkey check); the player sees the organisers' message and can appeal (up to 3 times per suspension)
+Account Verification (planned): a player must verify their account before their play affects anyone else (claiming land, joining or creating a team, entering quests). Google and Apple sign-ins count as verified; email-and-password accounts verify by the emailed link. Until then they can look around and record, but nothing claims or counts. Organisers can mark a testing account as verified without the email (passkey check, a reason, audited, alert, shown on the player's record, can be removed)
+Owned Devices (planned): each phone or browser a player uses is registered to them as a device, so activity can be traced to the device that recorded it:
+  - A device gets its own key when first used (kept on the device, can't be copied off it); every activity it records is signed with that key, and the server records which device recorded what
+  - The iPhone app also proves it's the genuine app on a real iPhone (Apple App Attest; Play Integrity on Android later), which also stops scripted fake clients (Firebase App Check)
+  - A player sees and names their devices on their Profile and can remove one; a new device raises a notice to the player
+  - Organisers see a player's devices on their record, and every account that has used a device; one device used by several accounts, or a player with unusually many devices, raises an alert
+  - Organisers can block a device (passkey check, reason, audited): nothing recorded on it claims land, whichever account uses it
+  - Device details (model, browser) are personal data: stored encrypted, revealed only like the other account details
 Game Structure:
 Open-Ended: Continuous gameplay, no end date
 Quests/Events: Organisers build time-limited quests in the quest builder, with live standings, winners and points:
@@ -135,6 +143,17 @@ Quests and rewards
   paid digital entry; a contest with prizes needs legal advice. Build it, and how?
 
 Players and privacy
+- Devices: how many devices may a player have (e.g. 3)? Must every activity
+  come from a registered device, or only claims and quest results?
+- Devices: may one device be used by more than one account (a shared family
+  phone), or is that blocked rather than just flagged?
+- Devices: should a blocked device also block sign-in, or only stop it claiming?
+- Verification: what can an unverified player do (look around and record, but
+  not claim or join teams?), and is there a deadline after which an unverified
+  account is removed?
+- Verification: beyond email, is a phone number (SMS) check wanted later, e.g.
+  for prize quests? And age checks for prizes, given private details are only
+  readable by the player?
 - Should a suspended player be able to delete their account? (currently no:
   they can only appeal)
 - How long is the audit log kept? (the privacy policy promises a retention
@@ -163,7 +182,11 @@ Trust and cheating
   fabricated GPX file or a changed clock can still fake a route, and an old
   route can be replayed (docs/security-assessment.md F3)
 - No App Check, rate limits or email verification: anyone can make accounts
-  and script the APIs (F10)
+  and script the APIs (F10). Planned: account verification and owned devices
+  (see Players), which also cover App Check for the iPhone app
+- Activities aren't tied to a device: one phone can feed several accounts, and
+  a banned player can return on a new account from the same phone (planned:
+  owned devices)
 
 Scale
 - Every client downloads all territories, ledger entries and activities, and
