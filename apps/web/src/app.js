@@ -704,7 +704,9 @@ startBtn.addEventListener('click', async () => {
     const startedAt = Date.now();
     session = territoryClient.startSession({
         userId, userName: userNameInput.value.trim(), teamId: teamOf(userId), mode, startedAt,
-        device: navigator.userAgent.slice(0, 200)
+        device: navigator.userAgent.slice(0, 200),
+        // The iPhone app may upload nothing while the phone is locked: the server waits longer for it
+        recorder: isNative() ? 'native' : 'browser'
     });
     logEvent('activity_start', { mode, sessionId: session.id });
     startTrace(session.id);

@@ -173,10 +173,10 @@ Scale
 Recording
 - The iPhone app records GPS natively in the background (new; the build that
   does this still needs its first check on Codemagic and a real run)
-- An activity whose device sends nothing for an hour is finished automatically
-  by the server. With the phone locked the app may not upload until it's
-  unlocked, so runs over an hour with the phone locked the whole time can be cut
-  short
+- With the phone locked, the iPhone app may upload nothing until it's unlocked.
+  The server waits for app recordings until the 8-hour limit has passed (browser
+  recordings: 1 hour of silence), so long locked runs aren't cut short; but
+  "questing now" stops showing for a player whose phone is locked
 - No Android app yet: on Android the website pauses GPS when the screen is off
   or another app is open; GPX upload is the dependable route there
 - No push notifications (new quests only show when the app is open)
