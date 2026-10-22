@@ -24,6 +24,10 @@ import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
 const RouteRecorder = registerPlugin('RouteRecorder');
 
 export const isNative = () => Capacitor.isNativePlatform();
+// 'ios', 'android' or 'web'
+export const platform = () => Capacitor.getPlatform();
+// How this device registers (identity device.register)
+export const devicePlatform = () => (platform() === 'android' ? 'android-app' : platform() === 'ios' ? 'ios-app' : 'browser');
 
 export async function openExternal(url) {
   if (isNative()) return Browser.open({ url });
@@ -42,10 +46,11 @@ export function nativeSignIn(firebase) {
       const { credential } = await FirebaseAuthentication.signInWithGoogle({ skipNativeAuth: true });
       return firebase.auth.GoogleAuthProvider.credential(credential.idToken, credential.accessToken);
     },
-    async apple() {
+    // Sign in with Apple: the iPhone app only (Apple requires it there; Android doesn't need it)
+    apple: platform() === 'ios' ? async () => {
       const { credential } = await FirebaseAuthentication.signInWithApple({ skipNativeAuth: true });
       return new firebase.auth.OAuthProvider('apple.com').credential({ idToken: credential.idToken, rawNonce: credential.nonce });
-    }
+    } : null
   };
 }
 
@@ -160,6 +165,26 @@ export async function recordedReadings(sessionId, after = 0) {
 // The activity is finished or discarded: forget its recorded route
 export function clearRecorder() {
   if (isNative()) return RouteRecorder.clear().catch(() => {});
+}
+
+/**
+ * Android: is the phone allowed to stop the app in the background to save battery? Samsung and some
+ * other makers do, which can cut a recording short. Null elsewhere.
+ * @returns {Promise<Object|null>} { batteryOptimized, manufacturer }
+ */
+export async function batteryStatus() {
+  if (platform() !== 'android') return null;
+  try {
+    const { batteryOptimized, manufacturer } = await RouteRecorder.status();
+    return { batteryOptimized, manufacturer };
+  } catch (error) {
+    return null;
+  }
+}
+
+// Android: ask to let the app run in the background
+export function openBatterySettings() {
+  if (platform() === 'android') return RouteRecorder.openBatterySettings().catch(() => {});
 }
 
 // Location is off for the app in Settings: take the player there

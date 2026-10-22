@@ -169,7 +169,6 @@ Strava
 
 iPhone app and launch
 - Map tile provider for the app (OpenStreetMap's own server doesn't allow app use)
-- Android app: when?
 
 
 ================================================================
@@ -198,8 +197,9 @@ Recording
   The server waits for app recordings until the 8-hour limit has passed (browser
   recordings: 1 hour of silence), so long locked runs aren't cut short; but
   "questing now" stops showing for a player whose phone is locked
-- No Android app yet: on Android the website pauses GPS when the screen is off
-  or another app is open; GPX upload is the dependable route there
+- The Android app records with the screen off through a foreground service (new;
+  tested on an emulator, testers on Samsung phones next). Samsung and some other
+  phones stop background apps to save battery: the app asks to be left running
 - No push notifications (new quests only show when the app is open)
 
 Organisers and data

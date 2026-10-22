@@ -13,7 +13,7 @@ import { QUEST_METRICS, QUEST_SETTLE_GRACE_MS, QuestRules } from '@questconquer/
 import { RULES, TerritoryLib, ConflictResolver, MIN_LEFTOVER_KM2, GPX, flagHolder, landLeaderboard, routeText } from '@questconquer/territory';
 import { captainOf, validateTeamName, displayName } from '@questconquer/identity';
 import { createServices } from './services.js';
-import { isNative, watchLocation, openExternal, recorderStatus, recordedReadings, clearRecorder } from './native.js';
+import { isNative, watchLocation, openExternal, recorderStatus, recordedReadings, clearRecorder, devicePlatform, batteryStatus, openBatterySettings } from './native.js';
 import { SITE_URL } from './firebase-config.js';
 import { startProfile } from './profile-page.js';
 
@@ -352,7 +352,7 @@ async function enterGame(user) {
     $('suspendedPanel').classList.remove('open');
     userId = user.uid;
     // This device signs every activity it records, so disputes can check which device it was
-    identity.device.register(isNative() ? 'ios-app' : 'browser')
+    identity.device.register(devicePlatform())
         .then((id) => { deviceId = id; })
         .catch(error => console.warn('Device not registered: activities will be unsigned', error));
     $('accountName').textContent = user.email || user.displayName || 'player';
@@ -707,6 +707,7 @@ startBtn.addEventListener('click', async () => {
     clearGpx();
     hideResumeCard();
     showMessage('', '');
+    if (mode === 'gps') await offerBatteryException();
     const startedAt = Date.now();
     session = territoryClient.startSession({
         userId, userName: userNameInput.value.trim(), teamId: teamOf(userId), mode, startedAt,
@@ -721,6 +722,19 @@ startBtn.addEventListener('click', async () => {
     trace(`started: ${mode === 'gps' ? (isNative() ? 'GPS, recorded by the app' : 'GPS, recorded by the browser') : 'click mode'}`);
     beginRecording(startedAt, [], []);
 });
+
+// Android: Samsung (and some other) phones stop background apps to save battery, which can cut a
+// recording short. The first time, explain and offer to let QuestConquer run in the background.
+async function offerBatteryException() {
+    if (storageGet('tc.batteryAsked')) return;
+    const battery = await batteryStatus();
+    if (!battery || !battery.batteryOptimized) return;
+    storageSet('tc.batteryAsked', '1');
+    const brand = /samsung/i.test(battery.manufacturer || '') ? 'Samsung phones' : 'Some phones';
+    if (confirm(`${brand} stop apps in the background to save battery, which can cut your recording short when the screen is off.\n\nLet QuestConquer keep running in the background while you record? (You can change this later in Settings → Apps → QuestConquer → Battery.)`)) {
+        await openBatterySettings();
+    }
+}
 
 /**
  * Start (or resume) recording: GPS tracking or click drawing, live stats and presence.
@@ -810,7 +824,7 @@ function startGpsWatch({ resume = false } = {}) {
             trace(`GPS error: ${error.message}`);
             if (gpsStats.errors === 1) {
                 showMessage(error.code === 1 && isNative()
-                    ? 'QuestConquer can\'t use your location: allow it in Settings → QuestConquer → Location.'
+                    ? 'QuestConquer can\'t use your location: allow it for QuestConquer in your phone\'s Settings.'
                     : 'GPS error: ' + error.message, 'error');
             }
         },

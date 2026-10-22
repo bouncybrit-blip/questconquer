@@ -9,10 +9,14 @@
     "preview": "vite preview",
     "build:app": "VITE_FIREBASE_ENV=${APP_ENV:-qa} vite build --outDir dist-app",
     "ios:sync": "npm run build:app && cap sync ios",
-    "ios:assets": "capacitor-assets generate --ios --iconBackgroundColor '#1e3a8a' --splashBackgroundColor '#1e3a8a'"
+    "ios:assets": "capacitor-assets generate --ios --iconBackgroundColor '#1e3a8a' --splashBackgroundColor '#1e3a8a'",
+    "android:sync": "npm run build:app && cap sync android",
+    "android:apk": "npm run android:sync && cd android && ./gradlew assembleRelease",
+    "android:assets": "capacitor-assets generate --android --iconBackgroundColor '#1e3a8a' --iconBackgroundColorDark '#1e3a8a' --splashBackgroundColor '#1e3a8a' --splashBackgroundColorDark '#1e3a8a'"
   },
   "dependencies": {
     "@capacitor-firebase/authentication": "8.5.2",
+    "@capacitor/android": "8.5.3",
     "@capacitor/app": "8.1.2",
     "@capacitor/browser": "8.0.5",
     "@capacitor/core": "8.5.2",
