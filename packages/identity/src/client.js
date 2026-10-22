@@ -32,6 +32,9 @@
  *   identity.players.suspend(playerId, reason, message) / .unsuspend(playerId, reason)   (organisers; passkey for
  *                                                       that player; message is what the player is told)
  *   identity.players.appealReply(playerId, response)  (organisers) reply to an appeal without unlocking
+ *   identity.device.register(platform)                → deviceId (or null without storage)   on every sign-in
+ *   identity.device.sign(text)                        → signature from this device's key (or null)
+ *   identity.device.list() / .rename(deviceId, name) / .retire(deviceId)   the player's devices
  *   identity.account.status()                         → { suspended, since, message, appeals, appealsLeft }
  *   identity.account.appeal(text)                     a suspended player appeals
  *   identity.organiser.status()                       → { admin, hasPasskey, canEnrol, session: { expiresAt } | null }
@@ -45,6 +48,7 @@ import { startRegistration, startAuthentication } from '@simplewebauthn/browser'
 import { captainOf, validateTeamName, displayName } from './teams.js';
 import { validateNickname } from './names.js';
 import { createPrivateProfileClient } from './private-profile-client.js';
+import { deviceKey } from './device-key.js';
 
 /**
  * @param {Object} deps
@@ -143,6 +147,28 @@ function createIdentityClient({ firebase, db, auth, api, nativeSignIn = null }) 
     checkIn: () => api('profile.checkIn'),
     setNickname: name => api('profile.setNickname', { name }),
     setPublicProfile: fields => api('profile.setPublic', fields),
+    // This device's signing key (device-key.js): every activity is signed with it
+    device: {
+      async register(platform) {
+        const key = await deviceKey().catch(() => null);
+        if (!key || !auth.currentUser) return null;
+        const signedAt = Date.now();
+        const proof = await key.sign(`register:${auth.currentUser.uid}:${key.deviceId}:${signedAt}`);
+        await api('device.register', { publicKey: key.publicJwk, platform, proof, signedAt });
+        return key.deviceId;
+      },
+      async sign(text) {
+        const key = await deviceKey().catch(() => null);
+        return key ? key.sign(text) : null;
+      },
+      async currentId() {
+        const key = await deviceKey().catch(() => null);
+        return key ? key.deviceId : null;
+      },
+      list: async () => (await api('device.list')).devices,
+      rename: (deviceId, name) => api('device.rename', { deviceId, name }),
+      retire: deviceId => api('device.retire', { deviceId })
+    },
     account: {
       status: () => api('account.status'),
       appeal: text => api('account.appeal', { text })

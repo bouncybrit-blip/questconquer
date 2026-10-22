@@ -19,6 +19,7 @@ import { clean } from '@questconquer/platform';
 import { RULES, TerritoryLib } from './territory-lib.js';
 import { ClaimEngine, NO_QUEST_HOOKS } from './claim-engine.js';
 import { territoryQuestHooks } from './quest-plugin.js';
+import { routeText } from './route-signature.js';
 
 const DEFAULT_MIN_PERIMETER_KM = RULES.MIN_PERIMETER_KM;
 const STALE_SESSION_MS = 60 * 60 * 1000;    // No data from the device for an hour: finish the activity with what was received…
@@ -93,6 +94,14 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
     try {
       const { points, times } = await loadRoute(sessionRef);
       await applySettings();
+      // Which device recorded it, and does its signature match the route as stored?
+      const signature = session.importSource === 'strava' ? 'strava'
+        : identity.verifyActivitySignature
+          ? await identity.verifyActivitySignature({
+            deviceId: session.deviceId, userId: session.userId, signature: session.signature,
+            text: routeText({ sessionId, userId: session.userId, mode: session.mode, startedAt: session.startedAt, finishedAt: session.finishedAt, points, times })
+          })
+          : 'unsigned';
       const [players, questList] = await Promise.all([identity.getPlayers(), quests ? quests.allQuests() : []]);
 
       let duplicateGpx = false;
@@ -117,7 +126,9 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
         gpx: session.gpx || null,
         diagnostics: session.diagnostics || null,
         autoFinished: Boolean(session.autoFinished),
-        device: session.device || null
+        device: session.device || null,
+        deviceId: session.deviceId || null,
+        signature
       };
 
       const outcome = await db.runTransaction(async (tx) => {
@@ -130,7 +141,7 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
           activity, territories, players, quests: questList, questHooks, duplicateGpx, newTerritoryId: newTerritoryRef.id, now: Date.now()
         });
         applyWrites(tx, writes, newTerritoryRef);
-        tx.update(sessionRef, { status: 'done', result: clean(outcome), processedAt: Date.now() });
+        tx.update(sessionRef, { status: 'done', result: clean(outcome), signatureStatus: signature, processedAt: Date.now() });
         return { outcome, event: writes.event };
       }).then(async ({ outcome, event }) => {
         // The audit event (with the route and device sealed as personal data) after the claim commits
@@ -241,7 +252,8 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
     ]);
     const territories = territorySnap.docs.map((doc) => {
       const t = doc.data();
-      return { id: doc.id, area: t.area || 0, teamId: t.teamId || null, mode: t.mode || null, claimedAt: t.startTime || null };
+      return { id: doc.id, area: t.area || 0, teamId: t.teamId || null, mode: t.mode || null, claimedAt: t.startTime || null,
+        sessionId: t.sessionId || null, deviceId: t.deviceId || null, signature: t.signature || null };
     });
     const sessions = sessionSnap.docs.map((doc) => {
       const s = doc.data();
@@ -249,7 +261,9 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
         id: doc.id, mode: s.mode || null, status: s.status, startedAt: s.startedAt || null, finishedAt: s.finishedAt || null,
         points: s.pointCount || 0, source: s.importSource || (s.mode === 'gpx' ? 'gpx' : s.mode) || null,
         result: s.result ? s.result.result || null : null, reason: s.result ? s.result.reason || null : null,
-        autoFinished: Boolean(s.autoFinished)
+        autoFinished: Boolean(s.autoFinished),
+        // Which device recorded it (claimed by the device; proven once the server checks the signature)
+        deviceId: s.deviceId || null, signature: s.signatureStatus || (s.signature ? 'signed, not checked yet' : 'unsigned')
       };
     }).sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0));
     const activities = activitySnap.docs.map(doc => doc.data());

@@ -55,6 +55,14 @@
  *   stepUp.verify { challengeId, response, purpose } → { grantId, expiresAt }   a grant for 5 minutes
  *                                          ('organiser': a session for 30 minutes)
  *
+ * Devices: each browser or app install has its own signing key (device-key.js); the game signs every
+ * activity with it, so a disputed claim or quest result can be checked against the device that
+ * recorded it. Switching devices is fine; a device used by several accounts is recorded for each.
+ *   device.register { publicKey, platform, proof, signedAt } → { deviceId }   on every sign-in; proof is
+ *                                          the device's signature of register:<uid>:<deviceId>:<signedAt>
+ *   device.list {}                       → { devices: [{ deviceId, name, platform, firstSeenAt, lastSeenAt, retiredAt }] }
+ *   device.rename { deviceId, name } / device.retire { deviceId }   (a retired device's past activities keep their record)
+ *
  * Reviewing a player (organisers with a live session; every call audited, with its reason):
  *   player.review { playerId, grantId, reason } → { file }   needs a passkey check for that player
  *                                          ('review'). The file: account (sign-up, last sign-in, sign-in
@@ -80,18 +88,20 @@
  *
  * Other engines use the service directly (same server): getPlayer, getPlayers, teamOf, membersOf,
  * isAdmin, requireOrganiser, checkGrant, privateEnvelope, addTotals, onAccountDelete(async uid => …),
- * onPlayerFile(name, async uid => section), isSuspended(uid), assertActive(context) (running totals such as quest points or a team's
+ * onPlayerFile(name, async uid => section), isSuspended(uid), assertActive(context),
+ * verifyActivitySignature({ deviceId, userId, text, signature }) → 'verified' | 'unsigned' | 'invalid' | 'unknown_device' (running totals such as quest points or a team's
  * land score, inside their transaction).
  *
  * Storage: players/{userId} (public: nickname, presence, teamId, totals), identityPrivate/{userId}
  * (encrypted: email, real name, sign-in details), teams, invites, admins (set in the console),
- * passkeys, webauthnChallenges, stepUpGrants, organiserSessions, suspensions. The last five and
+ * passkeys, webauthnChallenges, stepUpGrants, organiserSessions, suspensions, devices. The last six and
  * identityPrivate are server-only.
  */
 
 import * as webauthnLibrary from '@simplewebauthn/server';
 import { ApiError, defineApi, checkContent } from '@questconquer/platform';
 import { PUBLIC_FIELDS, privateField } from './profile-fields.js';
+import { deviceIdOf, verifySignature } from './device-key.js';
 import { captainOf, validateTeamName } from './teams.js';
 import { validateNickname, isQuestionableName } from './names.js';
 
@@ -103,6 +113,8 @@ const STEP_UP_PURPOSES = ['pii', 'passkey', 'organiser', 'review', 'account'];
 // Passkey checks for these are for one player only (the target)
 const TARGETED_PURPOSES = ['review', 'account'];
 const REASON_MIN = 8;
+const DEVICE_PLATFORMS = ['browser', 'ios-app', 'android-app'];
+const DEVICE_PROOF_MS = 10 * 60 * 1000;
 const MAX_APPEALS = 3;
 const APPEAL_MAX = 2000;
 // What a suspended player can still do: see why, and appeal
@@ -250,6 +262,42 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
     const grant = doc.data();
     if (target !== undefined && grant.target !== target) return false;
     return grant.uid === userId && grant.purpose === purpose && grant.expiresAt > Date.now();
+  }
+
+  // --- Devices ---
+
+  const devices = () => db.collection('devices');
+
+  /**
+   * Does this signature come from a device registered to this player, over exactly this text?
+   * @returns {Promise<string>} 'verified' | 'unsigned' | 'invalid' | 'unknown_device'
+   */
+  async function verifyActivitySignature({ deviceId, userId, text, signature }) {
+    if (!deviceId || !signature) return 'unsigned';
+    const doc = await devices().doc(String(deviceId)).get();
+    if (!doc.exists || !(doc.data().userIds || []).includes(userId)) return 'unknown_device';
+    return (await verifySignature(doc.data().publicKey, text, signature)) ? 'verified' : 'invalid';
+  }
+
+  // A player's devices, as organisers see them: with every other account that has used each
+  async function devicesOf(userId) {
+    const snap = await devices().where('userIds', 'array-contains', userId).get();
+    return snap.docs.map((doc) => {
+      const d = doc.data();
+      const mine = (d.users || {})[userId] || {};
+      return {
+        deviceId: doc.id, platform: d.platform || null, name: mine.name || null,
+        firstSeenAt: mine.firstSeenAt || null, lastSeenAt: mine.lastSeenAt || null, retiredAt: mine.retiredAt || null,
+        otherAccounts: (d.userIds || []).filter(id => id !== userId)
+      };
+    }).sort((a, b) => (b.lastSeenAt || 0) - (a.lastSeenAt || 0));
+  }
+
+  async function ownDevice(userId, deviceId) {
+    const ref = devices().doc(String(deviceId || ''));
+    const doc = await ref.get();
+    if (!doc.exists || !(doc.data().userIds || []).includes(userId)) throw new ApiError('not-found', 'That isn\'t one of your devices');
+    return { ref, data: doc.data() };
   }
 
   // --- Suspensions ---
@@ -450,6 +498,15 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         await db.collection('privateProfiles').doc(userId).delete();
         await db.collection('playerKeys').doc(userId).delete();
         await teamShareLeft(userId);
+        // Their devices: forgotten for them (a device another account also uses keeps that account's record)
+        for (const doc of (await devices().where('userIds', 'array-contains', userId).get()).docs) {
+          const { userIds = [], users = {} } = doc.data();
+          const rest = { ...users };
+          delete rest[userId];
+          const others = userIds.filter(id => id !== userId);
+          if (others.length) await doc.ref.update({ userIds: others, users: rest });
+          else await doc.ref.delete();
+        }
         await players().doc(userId).delete();
         await audit.log({ type: 'account_deleted', userId, userName: player.name || null, teamId: player.teamId || null }, context);
         if (authAdmin) await authAdmin.deleteUser(userId);
@@ -477,6 +534,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
           invites: [...invitesTo.docs, ...invitesFrom.docs].map(doc => ({ id: doc.id, ...doc.data() }))
             .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
         };
+        file.devices = await devicesOf(userId);
         // The profile: public parts as players see them; private details only as which ones exist
         const [privateDoc, shareDoc] = await Promise.all([
           db.collection('privateProfiles').doc(userId).get(),
@@ -544,6 +602,54 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         await ref.update({ appeals });
         await audit.log({ type: 'appeal_rejected', userId: context.uid, targetUserId: playerId, response: text.slice(0, 1000), severity: 'high' }, context);
         return { status: 'rejected' };
+      },
+
+      'device.register': async ({ publicKey, platform, proof, signedAt }, context) => {
+        if (!publicKey || publicKey.kty !== 'EC' || publicKey.crv !== 'P-256' || !publicKey.x || !publicKey.y) {
+          throw new ApiError('invalid-argument', 'Not a device key');
+        }
+        if (!DEVICE_PLATFORMS.includes(platform)) throw new ApiError('invalid-argument', 'Unknown platform');
+        if (typeof signedAt !== 'number' || Math.abs(Date.now() - signedAt) > DEVICE_PROOF_MS) throw new ApiError('invalid-argument', 'The device\'s clock is out');
+        const key = { kty: 'EC', crv: 'P-256', x: String(publicKey.x), y: String(publicKey.y) };
+        const deviceId = await deviceIdOf(key);
+        // The device proves it holds the key, so nobody can register someone else's device
+        if (!(await verifySignature(key, `register:${context.uid}:${deviceId}:${signedAt}`, String(proof || '')))) {
+          throw new ApiError('permission-denied', 'The device couldn\'t prove its key');
+        }
+        const ref = devices().doc(deviceId);
+        const doc = await ref.get();
+        const data = doc.exists ? doc.data() : { publicKey: key, platform, firstSeenAt: Date.now(), userIds: [], users: {} };
+        const now = Date.now();
+        const isNew = !(data.userIds || []).includes(context.uid);
+        const users = { ...(data.users || {}) };
+        // Seen again: a retired device is back in use
+        users[context.uid] = { ...(users[context.uid] || { firstSeenAt: now, name: null }), lastSeenAt: now, retiredAt: null };
+        const userIds = isNew ? [...(data.userIds || []), context.uid] : data.userIds;
+        await ref.set({ ...data, platform: data.platform || platform, userIds, users });
+        if (isNew) {
+          await audit.log({ type: 'device_registered', userId: context.uid, deviceId, platform: data.platform || platform,
+            sharedWith: userIds.filter(id => id !== context.uid) }, context);
+        }
+        return { deviceId };
+      },
+
+      'device.list': async (payload, context) => ({
+        devices: (await devicesOf(context.uid)).map(({ otherAccounts, ...d }) => d)   // never who else uses it
+      }),
+
+      'device.rename': async ({ deviceId, name }, context) => {
+        const label = String(name || '').trim().slice(0, 40);
+        if (label && !checkContent(label).ok) throw new ApiError('invalid-argument', 'That name isn\'t allowed');
+        const { ref, data } = await ownDevice(context.uid, deviceId);
+        await ref.update({ users: { ...data.users, [context.uid]: { ...data.users[context.uid], name: label || null } } });
+        return { name: label || null };
+      },
+
+      'device.retire': async ({ deviceId }, context) => {
+        const { ref, data } = await ownDevice(context.uid, deviceId);
+        await ref.update({ users: { ...data.users, [context.uid]: { ...data.users[context.uid], retiredAt: Date.now() } } });
+        await audit.log({ type: 'device_retired', userId: context.uid, deviceId }, context);
+        return { retired: true };
       },
 
       'account.status': async (payload, context) => {
@@ -954,6 +1060,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
     api, getPlayer, getPlayers, teamOf, membersOf, addTotals, isAdmin, requireOrganiser, checkGrant, privateEnvelope,
     onAccountDelete(hook) { deleteHooks.push(hook); },
     onPlayerFile(name, load) { fileSources.push([name, load]); },
+    verifyActivitySignature,
     isSuspended,
     assertActive
   };
