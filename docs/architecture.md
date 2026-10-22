@@ -312,6 +312,45 @@ A player's profile has three tiers (`packages/identity/src/profile-fields.js`):
 - **Adding a private field later:** add it to `PRIVATE_FIELDS`. Storage, sharing, the Profile tab
   and the organisers' view follow from that list.
 
+## Devices: which device recorded each activity
+
+The goal is evidence for disputes: for any claim or quest result, organisers can check which device
+recorded each activity behind it, and that nothing changed since. Nothing is blocked, and switching
+devices is fine.
+
+**The device key.** Each browser or app install has an ECDSA P-256 key pair, made on first use and
+stored in IndexedDB (`packages/identity/src/device-key.js`).
+- The private key can't be exported.
+- The device ID is a fingerprint of the public key.
+- On every sign-in, `identity_v1` `device.register` records the device for the player, with the
+  device's signature of `register:<uid>:<deviceId>:<time>` as proof that it holds the key.
+- A device used by several accounts is recorded for each, in `devices/{deviceId}`, which is
+  server-only.
+
+**Signing an activity.** Finishing an activity signs `routeText(...)`
+(`packages/territory/src/route-signature.js`): every point and timestamp, the start and finish
+times, the mode, the session and the player.
+- This covers Stop, "Finish now" after reopening the app, and GPX uploads. For a GPX upload, the
+  device that submitted the file signs it.
+- `processSession` rebuilds the same text from the route it stored, and checks the signature with
+  the device's registered key. The result is one of:
+  - `verified`;
+  - `unsigned`: no key, or finished automatically. It still claims;
+  - `invalid`: the route changed after signing. Raises an alert;
+  - `unknown_device`;
+  - `strava`: fetched by the server.
+- The device and result are recorded on the session (`signatureStatus`), the activity, the
+  territory, the quest events and the audit log.
+
+**Where it shows:**
+- **The organisers' player record:** the player's devices, with every other account that used
+  each; the device and result for each activity and territory; and the devices used during each
+  quest result.
+- **Players:** their devices are listed on the Profile tab, where they can rename or retire them.
+
+**What it doesn't prove:** that the GPS readings are real. A spoofing app on the same phone is still
+that phone. Apple App Attest, later, would add proof of a genuine app on a real iPhone.
+
 ## Reviewing a player
 
 The admin page's **Players** tab (`apps/web/src/admin/players.js`) lists every player with what's
