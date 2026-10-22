@@ -138,17 +138,68 @@ export function startProfile(ctx) {
     const valuesText = values => Object.entries(values)
         .map(([key, value]) => `${escapeHtml((PRIVATE_FIELDS.find(f => f.key === key) || { label: key }).label)}: ${escapeHtml(value)}`).join(' · ');
 
+    // --- Devices ---
+
+    const PLATFORM_NAMES = { 'ios-app': 'iPhone app', 'android-app': 'Android app', browser: 'Web browser' };
+    let devices = [];
+    let thisDevice = null;
+
+    function renderDevices() {
+        const box = $('profileDevices');
+        box.innerHTML = devices.length ? devices.map(d => `
+            <div class="team-row">
+                <span><b>${escapeHtml(d.name || PLATFORM_NAMES[d.platform] || 'Device')}</b>${d.deviceId === thisDevice ? ' <small>(this device)</small>' : ''}${d.retiredAt ? ' <small>(retired)</small>' : ''}
+                    <br><small>${escapeHtml(PLATFORM_NAMES[d.platform] || d.platform || '')} · first used ${escapeHtml(new Date(d.firstSeenAt).toLocaleDateString())} · last used ${escapeHtml(new Date(d.lastSeenAt).toLocaleDateString())}</small></span>
+                <span>
+                    <button type="button" class="small secondary" data-device-rename="${escapeHtml(d.deviceId)}">Rename</button>
+                    ${d.retiredAt ? '' : `<button type="button" class="small cancel" data-device-retire="${escapeHtml(d.deviceId)}">Retire</button>`}
+                </span>
+            </div>`).join('')
+            : '<div class="quest-meta">This device can\'t keep a signing key (e.g. a private window), so its activities are recorded as unsigned.</div>';
+    }
+
+    async function loadDevices() {
+        try {
+            [devices, thisDevice] = await Promise.all([identity.device.list(), identity.device.currentId()]);
+        } catch (error) {
+            devices = [];
+        }
+        renderDevices();
+    }
+
+    $('profileDevices').addEventListener('click', async (e) => {
+        const rename = e.target.closest('[data-device-rename]');
+        const retire = e.target.closest('[data-device-retire]');
+        try {
+            if (rename) {
+                const name = prompt('Name this device (e.g. "My phone"):');
+                if (name === null) return;
+                await identity.device.rename(rename.dataset.deviceRename, name);
+            } else if (retire) {
+                if (!confirm('Retire this device? Its past activities keep their record. If you use it again, it\'s added back.')) return;
+                await identity.device.retire(retire.dataset.deviceRetire);
+            } else {
+                return;
+            }
+            await loadDevices();
+        } catch (error) {
+            message(error.message, 'error');
+        }
+    });
+
     function render() {
         if (!me()) return;
         renderPublic();
         renderAccount();
         renderPrivate();
+        renderDevices();
         renderFromTeam();
     }
 
     async function refresh() {
         const uid = me();
         if (!uid) return;
+        loadDevices();
         try {
             state = await identity.privateProfile.status(uid);
             if (state.unlocked) {

@@ -196,7 +196,8 @@ function createTerritoryClient({ db }) {
     },
 
     // Session and route chunks in one batch, then mark it finished: the server makes the claim
-    submitRoute(fields, points, times) {
+    // sign: async (sessionId, finishedAt) => the device's signature of the route, or null
+    submitRoute(fields, points, times, { sign = null } = {}) {
       const ref = sessions().doc();
       const batch = db.batch();
       batch.set(ref, { status: 'recording', lastActivityAt: Date.now(), pointCount: points.length, ...fields });
@@ -210,7 +211,9 @@ function createTerritoryClient({ db }) {
         });
       }
       const committed = batch.commit();
-      ref.update({ status: 'finished', finishedAt: times[times.length - 1] })
+      const finishedAt = times[times.length - 1];
+      Promise.resolve(sign ? sign(ref.id, finishedAt).catch(() => null) : null)
+        .then(signature => ref.update({ status: 'finished', finishedAt, ...(signature ? { signature } : {}) }))
         .catch(error => console.error('Failed to finish GPX session:', error));
       return { id: ref.id, committed };
     }

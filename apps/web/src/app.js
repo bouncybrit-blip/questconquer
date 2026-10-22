@@ -10,7 +10,7 @@ import * as turf from '@turf/turf';
 import './styles.css';
 
 import { QUEST_METRICS, QUEST_SETTLE_GRACE_MS, QuestRules } from '@questconquer/quest-engine';
-import { RULES, TerritoryLib, ConflictResolver, MIN_LEFTOVER_KM2, GPX, flagHolder, landLeaderboard } from '@questconquer/territory';
+import { RULES, TerritoryLib, ConflictResolver, MIN_LEFTOVER_KM2, GPX, flagHolder, landLeaderboard, routeText } from '@questconquer/territory';
 import { captainOf, validateTeamName, displayName } from '@questconquer/identity';
 import { createServices } from './services.js';
 import { isNative, watchLocation, openExternal, recorderStatus, recordedReadings, clearRecorder } from './native.js';
@@ -61,6 +61,8 @@ let isAdmin = false;               // organisers get the admin link and Click (t
 let session = null;                // Server session the current activity's route is uploaded to
 let gpsStats = null;               // Diagnostics for the audit log: what the GPS and browser did during a live activity
 let gpsWatch = null;       // the GPS watch (native.js watchLocation): { poll, stop }
+let deviceId = null;       // this device, registered to the player (identity device-key.js)
+let sessionInfo = null;    // { startedAt, mode } as stored on the current session: what its signature covers
 let startTime = null;
 let clockInterval = null;
 let heartbeatInterval = null;
@@ -349,6 +351,10 @@ async function enterGame(user) {
     }
     $('suspendedPanel').classList.remove('open');
     userId = user.uid;
+    // This device signs every activity it records, so disputes can check which device it was
+    identity.device.register(isNative() ? 'ios-app' : 'browser')
+        .then((id) => { deviceId = id; })
+        .catch(error => console.warn('Device not registered: activities will be unsigned', error));
     $('accountName').textContent = user.email || user.displayName || 'player';
     $('myUid').textContent = user.uid;
     console.log('Signed in with user ID:', userId);
@@ -706,8 +712,10 @@ startBtn.addEventListener('click', async () => {
         userId, userName: userNameInput.value.trim(), teamId: teamOf(userId), mode, startedAt,
         device: navigator.userAgent.slice(0, 200),
         // The iPhone app may upload nothing while the phone is locked: the server waits longer for it
-        recorder: isNative() ? 'native' : 'browser'
+        recorder: isNative() ? 'native' : 'browser',
+        deviceId
     });
+    sessionInfo = { startedAt, mode };
     logEvent('activity_start', { mode, sessionId: session.id });
     startTrace(session.id);
     trace(`started: ${mode === 'gps' ? (isNative() ? 'GPS, recorded by the app' : 'GPS, recorded by the browser') : 'click mode'}`);
@@ -1126,14 +1134,27 @@ async function finishActivity() {
     const finished = session;
     if (finished) {
         const diagnostics = mode === 'gps' ? gpsDiagnostics() : null;
-        trace(`finished: ${routePoints.length} points, ${finished.chunksSent} uploads`);
-        finished.finish({ diagnostics });
+        const finishedAt = Date.now();
+        const signature = await signRoute(finished.id, { ...sessionInfo, finishedAt, points: routePoints, times: routeTimes });
+        trace(`finished: ${routePoints.length} points, ${finished.chunksSent} uploads, ${signature ? 'signed by this device' : 'unsigned'}`);
+        finished.finish({ diagnostics, finishedAt, ...(signature ? { signature } : {}) });
         watchSessionResult(finished.id);
     }
     session = null;
     sendTrace('finished');
     clearRecorder();
     resetActivity();
+}
+
+// This device's signature of a finished route (the server checks it against the route it stored), or null
+async function signRoute(sessionId, { startedAt, mode: signedMode, finishedAt, points, times }) {
+    if (!deviceId) return null;
+    try {
+        return await identity.device.sign(routeText({ sessionId, userId, mode: signedMode, startedAt, finishedAt, points, times }));
+    } catch (error) {
+        console.warn('Could not sign the route:', error);
+        return null;
+    }
 }
 
 // --- Sessions: the route is uploaded to the server while recording; the server makes the claim ---
@@ -1227,7 +1248,13 @@ resumeCard.addEventListener('click', async (e) => {
             if (extra.length) {
                 extra.forEach(p => resumed.recorder.add([p.coords.latitude, p.coords.longitude], p.timestamp));
                 trace(`added ${extra.length} readings kept on the phone`);
-                await resumed.recorder.finish({ finishedAt: extra[extra.length - 1].timestamp });
+                const finishedAt = extra[extra.length - 1].timestamp;
+                const signature = await signRoute(sessionId, {
+                    startedAt: data.startedAt, mode: data.mode, finishedAt,
+                    points: [...resumed.points, ...extra.map(p => [p.coords.latitude, p.coords.longitude])],
+                    times: [...resumed.times, ...extra.map(p => p.timestamp)]
+                });
+                await resumed.recorder.finish({ finishedAt, ...(signature ? { signature } : {}) });
             } else {
                 await territoryClient.finishSession(sessionId, { finishedAt: data.lastActivityAt || Date.now() });
             }
@@ -1241,6 +1268,7 @@ resumeCard.addEventListener('click', async (e) => {
             mode = data.mode === 'click' && isAdmin && !isMobile() ? 'click' : 'gps';
             modeInputs.forEach(input => input.checked = input.value === mode);
             session = resumed.recorder;
+            sessionInfo = { startedAt: data.startedAt, mode: data.mode };
             logEvent('activity_resume', { mode, sessionId, points: points.length });
             // The app's recorder carries on with what it kept; its readings after the last upload are added
             beginRecording(data.startedAt, points, times, { resumed: true });
@@ -1437,8 +1465,12 @@ function claimGpx(button) {
     const submitted = territoryClient.submitRoute({
         userId, userName, teamId: teamOf(userId), mode: 'gpx', startedAt: upload.times[0],
         gpx: { name: upload.name, fileName: upload.fileName, trackId: upload.trackId },
-        device: navigator.userAgent.slice(0, 200)
-    }, upload.points, upload.times);
+        device: navigator.userAgent.slice(0, 200),
+        deviceId
+    }, upload.points, upload.times, {
+        // The device that uploaded the file signs it (it didn't record it, but it's who submitted it)
+        sign: (sessionId, finishedAt) => signRoute(sessionId, { startedAt: upload.times[0], mode: 'gpx', finishedAt, points: upload.points, times: upload.times })
+    });
     submitted.committed.catch(error => showMessage('GPX upload failed: ' + error.message, 'error'));
     watchSessionResult(submitted.id);
     clearGpx();

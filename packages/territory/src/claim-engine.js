@@ -98,6 +98,8 @@ class ClaimEngine {
         territoryId: outcome.territoryId || null,
         gpxTrackId: activity.gpx ? activity.gpx.trackId : null,
         sessionId: activity.sessionId || null,
+        deviceId: activity.deviceId || null,
+        signature: activity.signature || 'unsigned',
         counted
       };
     }
@@ -106,7 +108,7 @@ class ClaimEngine {
     if (writes.activity && counted) {
       const markerTimes = times || points.map(() => activity.finishedAt);
       for (const event of questHooks.activityEvents(quests, writes.activity, points, markerTimes)) {
-        writes.questEvents.push({ ...event, sessionId: activity.sessionId || null });
+        writes.questEvents.push({ ...event, sessionId: activity.sessionId || null, deviceId: activity.deviceId || null });
       }
     }
     outcome.markersReached = writes.questEvents.filter(e => e.kind === 'marker').length;
@@ -120,6 +122,8 @@ class ClaimEngine {
       teamId: teamOf(playerId),
       timestamp: now,
       sessionId: activity.sessionId || null,
+      deviceId: activity.deviceId || null,
+      signature: activity.signature || 'unsigned',
       autoFinished: Boolean(activity.autoFinished),
       mode,
       minPerimeterKm: RULES.MIN_PERIMETER_KM,
@@ -176,6 +180,9 @@ class ClaimEngine {
         mode: activity.mode,
         startTime: activity.startedAt,
         sessionId: activity.sessionId || null,
+        // The device that recorded the claim, and whether its signature checked out (for disputes)
+        deviceId: activity.deviceId || null,
+        signature: activity.signature || 'unsigned',
         timestamp: now,
         createdAt: new Date(now).toISOString()
       }
@@ -207,7 +214,7 @@ class ClaimEngine {
       if (entry.teamId) writes.teamScores.push({ teamId: entry.teamId, delta: entry.delta });
     }
     for (const capture of captures) {
-      writes.questEvents.push({ ...capture, territoryId: newTerritoryId, claimedBy: playerId });
+      writes.questEvents.push({ ...capture, territoryId: newTerritoryId, claimedBy: playerId, deviceId: activity.deviceId || null });
     }
 
     const typeLabel = result.type.charAt(0).toUpperCase() + result.type.slice(1);

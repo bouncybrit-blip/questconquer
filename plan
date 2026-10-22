@@ -60,6 +60,8 @@ Owned Devices (planned): a verifiable record of which device recorded each activ
   - Players see their devices on their Profile, can name them, and can retire one (its past activities keep their record)
   - Device details (model, browser) are personal data: stored encrypted, revealed only like the other account details
   - Later, optionally: the iPhone app also proves it's the genuine app on a real iPhone (Apple App Attest), which strengthens the evidence and enables Firebase App Check
+  - An activity from a device without a key (an old app version, a browser with storage blocked, or one the server finished automatically) still claims, marked "unsigned" so disputes can see it
+  - A device used by several accounts (a shared family phone) is recorded against each, and shown in disputes; nothing is blocked
   - What it doesn't prove: that the GPS readings themselves are real (a GPS-spoofing app on the same phone is still that phone). It proves which device recorded and submitted them, and that nothing changed since
 Game Structure:
 Open-Ended: Continuous gameplay, no end date
@@ -145,12 +147,6 @@ Quests and rewards
   paid digital entry; a contest with prizes needs legal advice. Build it, and how?
 
 Players and privacy
-- Devices: should an activity from a device with no key (an old app version, a
-  browser with storage blocked) still claim, marked "unsigned"? (proposed: yes,
-  marked, so disputes can see it)
-- Devices: should one device used by several accounts (a shared family phone)
-  just be recorded, or also raise an alert for organisers? (proposed: recorded,
-  and shown in disputes)
 - Verification: what can an unverified player do (look around and record, but
   not claim or join teams?), and is there a deadline after which an unverified
   account is removed?
