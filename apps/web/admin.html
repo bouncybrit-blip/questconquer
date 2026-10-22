@@ -42,6 +42,7 @@
             <button data-section="players">Players</button>
             <button data-section="settings">Settings</button>
             <button data-section="alerts">Alerts <span id="alertBadge" class="badge"></span></button>
+            <button data-section="feedback">Feedback</button>
             <button data-section="audit">Audit log</button>
         </nav>
 
@@ -65,6 +66,22 @@
             </div>
             <div class="quest-meta" id="alertSummary"></div>
             <div id="alertList" class="admin-alert-list"><div class="empty">Loading alerts…</div></div>
+        </section>
+
+        <!-- Feedback: feedback.js. What testers reported on /feedback.html -->
+        <section id="section-feedback" class="admin-section">
+            <div class="audit-filters">
+                <label class="field">Platform <select id="feedbackPlatform"></select></label>
+                <button type="button" class="small secondary" id="feedbackCsv">Download CSV</button>
+            </div>
+            <p class="quest-meta"><span id="feedbackCount"></span> · testers fill in <a href="feedback.html" target="_blank" rel="noopener">feedback.html</a> on this site</p>
+            <h3>By function</h3>
+            <div id="feedbackSummary"><div class="empty">Loading…</div></div>
+            <h3>Responses</h3>
+            <div class="player-layout">
+                <div id="feedbackList" class="player-list"></div>
+                <div id="feedbackDetail"></div>
+            </div>
         </section>
 
         <!-- Players: players.js. A player's full record needs a reason and a passkey check for that player -->

@@ -72,6 +72,7 @@ const EVENT_LABELS = {
     strava_import: 'Imported from Strava',
     recording_trace: 'Recording trace (device)',
     appeal_submitted: '⚠ Appealed a suspension',
+    feedback_submitted: 'Sent tester feedback',
     appeal_rejected: 'Replied to an appeal'
 };
 

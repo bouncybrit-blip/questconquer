@@ -133,15 +133,15 @@ body {
     .panel.collapsed {
         display: none;
         top: calc(var(--banner-bottom) + 8px);
-        left: calc(8px + env(safe-area-inset-left));
-        right: calc(8px + env(safe-area-inset-right));
-        bottom: calc(8px + env(safe-area-inset-bottom));
+        left: calc(8px + max(env(safe-area-inset-left), var(--safe-area-inset-left, 0px)));
+        right: calc(8px + max(env(safe-area-inset-right), var(--safe-area-inset-right, 0px)));
+        bottom: calc(8px + max(env(safe-area-inset-bottom), var(--safe-area-inset-bottom, 0px)));
         width: auto;
     }
 
     /* Map controls and attribution clear the iPhone's home bar */
     .leaflet-bottom {
-        margin-bottom: env(safe-area-inset-bottom);
+        margin-bottom: max(env(safe-area-inset-bottom), var(--safe-area-inset-bottom, 0px));
     }
 
     body.menu-open .panel {
@@ -771,9 +771,9 @@ button.menu-btn {
 @media (max-width: 700px) {
     /* Two rows: Start/Stop and menu on top, stats underneath (below the iPhone's notch or island) */
     .stats-banner {
-        top: calc(8px + env(safe-area-inset-top));
-        left: calc(8px + env(safe-area-inset-left));
-        right: calc(8px + env(safe-area-inset-right));
+        top: calc(8px + max(env(safe-area-inset-top), var(--safe-area-inset-top, 0px)));
+        left: calc(8px + max(env(safe-area-inset-left), var(--safe-area-inset-left, 0px)));
+        right: calc(8px + max(env(safe-area-inset-right), var(--safe-area-inset-right, 0px)));
         flex-wrap: wrap;
     }
 
@@ -2051,4 +2051,42 @@ dialog.info-dialog ul {
 .appeal-text {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+}
+
+/* --- Admin: Feedback tab (admin/feedback.js) --- */
+
+tr.fb-row-broken td:first-child {
+    border-left: 3px solid #dc2626;
+}
+
+.fb-quote {
+    font-size: 13px;
+    margin: 2px 0;
+    padding-left: 6px;
+    border-left: 3px solid #e5e7eb;
+}
+
+.fb-quote.broken {
+    border-left-color: #dc2626;
+}
+
+.fb-quote.works {
+    border-left-color: #16a34a;
+}
+
+.fb-answer.broken {
+    border-left: 3px solid #dc2626;
+}
+
+.fb-answer.works {
+    border-left: 3px solid #16a34a;
+}
+
+.fb-broken-count {
+    color: #dc2626;
+    font-weight: 700;
+}
+
+.fb-answer {
+    padding-left: 8px;
 }

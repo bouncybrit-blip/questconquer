@@ -143,6 +143,10 @@ service cloud.firestore {
     match /events/{id} {
       allow read, write: if false;
     }
+    // Tester feedback (feedback_v1 writes it; the email is sealed): organisers read it
+    match /testerFeedback/{id} {
+      allow read, delete: if organiserNow();   // delete: junk or test responses
+    }
     // Alerts for organisers: raised and updated by the server (alerts_v1)
     match /alerts/{id} {
       allow read: if organiserNow();

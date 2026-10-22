@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>QuestConquer tester feedback</title>
+    <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="theme-color" content="#1e3a8a" />
+</head>
+<body class="feedback-page">
+    <main class="fb">
+        <header class="fb-head">
+            <img src="/icons/icon.svg" alt="" width="48" height="48" />
+            <div>
+                <h1>QuestConquer tester feedback</h1>
+                <p>Thanks for testing! Tell us what works and what doesn't. Your answers are saved on this device as you go, so you can come back and finish later.</p>
+            </div>
+        </header>
+
+        <form id="feedbackForm" novalidate>
+            <section class="fb-card">
+                <h2>About you</h2>
+                <label>Your name <input type="text" id="fbName" maxlength="80" autocomplete="name" required /></label>
+                <label>Your email <input type="email" id="fbEmail" maxlength="200" autocomplete="email" required />
+                    <small>So we can follow up. Stored encrypted; only the organisers can see it.</small></label>
+                <label>What are you testing on?
+                    <select id="fbPlatform" required></select></label>
+                <div class="fb-two">
+                    <label>Phone or computer model <input type="text" id="fbDevice" maxlength="80" placeholder="e.g. Galaxy S23, iPhone 15" /></label>
+                    <label>System version <input type="text" id="fbOs" maxlength="40" placeholder="e.g. Android 15, iOS 18.1" /></label>
+                </div>
+                <label id="fbAppVersionRow" hidden>App version <input type="text" id="fbAppVersion" maxlength="40" placeholder="e.g. 0.1.0 (3)" />
+                    <small>In TestFlight or the App Tester app, next to QuestConquer.</small></label>
+            </section>
+
+            <section class="fb-card">
+                <h2>What works?</h2>
+                <p class="fb-note">For each thing you tried, choose <b>Works</b> or <b>Doesn't work</b>, and add a comment if you can (what you did, what happened). Leave anything you didn't try as <b>Not tried</b>.</p>
+                <div id="fbProgress" class="fb-progress"></div>
+                <div id="fbItems"></div>
+            </section>
+
+            <section class="fb-card">
+                <h2>Anything else?</h2>
+                <label>Ideas, annoyances, things you liked, anything at all
+                    <textarea id="fbComments" rows="6" maxlength="5000"></textarea></label>
+            </section>
+
+            <div id="fbMessage" class="fb-message" role="status"></div>
+            <button type="submit" id="fbSubmit" class="fb-submit">Send feedback</button>
+        </form>
+
+        <section id="fbThanks" class="fb-card fb-thanks" hidden>
+            <h2>Thank you!</h2>
+            <p>Your feedback has been sent to the organisers.</p>
+            <button type="button" id="fbAgain" class="fb-secondary">Send another response</button>
+        </section>
+    </main>
+    <script type="module" src="/src/feedback.js"></script>
+</body>
+</html>

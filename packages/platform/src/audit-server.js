@@ -21,7 +21,8 @@
  *
  * API pii v1 (admins with a fresh passkey step-up; deployed to run as the only account that can
  * decrypt):
- *   reveal { grantId, reason, eventId | playerId } → { fields }   every reveal is audited with its reason
+ *   reveal { grantId, reason, eventId | playerId | feedbackId } → { fields }   every reveal is audited with its reason
+ *          (feedbackId: a tester feedback response's email, through useFeedback)
  *
  * Storage: events/{id}, auditChain/head (seq, hash, exportedThrough), the audit bucket.
  */
@@ -54,6 +55,7 @@ const REVEAL_REASON_MIN = 8;
 function createAuditService({ db, FieldValue, vault, bucket = null, logger = console }) {
   let identity = null;
   let alerts = null;
+  let feedback = null;
   const events = () => db.collection('events');
   const headRef = () => db.collection('auditChain').doc('head');
 
@@ -257,7 +259,7 @@ function createAuditService({ db, FieldValue, vault, bucket = null, logger = con
     name: 'pii',
     version: 1,
     operations: {
-      reveal: async ({ grantId, reason, eventId, playerId }, context) => {
+      reveal: async ({ grantId, reason, eventId, playerId, feedbackId }, context) => {
         await requireAdmin(context);
         const why = String(reason || '').trim();
         if (why.length < REVEAL_REASON_MIN) throw new ApiError('invalid-argument', 'Say why you need to see this personal data');
@@ -275,6 +277,10 @@ function createAuditService({ db, FieldValue, vault, bucket = null, logger = con
           target = { playerId: String(playerId) };
           const envelope = await identity.privateEnvelope(String(playerId));
           if (envelope) fields = await vault.open(envelope, `identityPrivate/${playerId}`);
+        } else if (feedbackId && feedback) {
+          target = { feedbackId: String(feedbackId) };
+          const envelope = await feedback.envelopeOf(String(feedbackId));
+          if (envelope) fields = await vault.open(envelope, `testerFeedback/${feedbackId}`);
         } else {
           throw new ApiError('invalid-argument', 'Which event or player?');
         }
@@ -294,7 +300,8 @@ function createAuditService({ db, FieldValue, vault, bucket = null, logger = con
     PII_FIELDS,
     // identity logs through the audit service and the audit service asks identity who is an admin
     useIdentity(service) { identity = service; },
-    useAlerts(service) { alerts = service; }
+    useAlerts(service) { alerts = service; },
+    useFeedback(service) { feedback = service; }
   };
 }
 

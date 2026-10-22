@@ -1,0 +1,54 @@
+{
+  "project_info": {
+    "project_number": "1007173872433",
+    "project_id": "territory-conquest-a668b",
+    "storage_bucket": "territory-conquest-a668b.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1007173872433:android:48c2199e9acb45056d5e10",
+        "android_client_info": {
+          "package_name": "net.thekellysite.questconquer"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "1007173872433-abdqdr5ncs68gbd0oafung5kdte5e6q7.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "net.thekellysite.questconquer",
+            "certificate_hash": "00867f78d34ee4e4548e09ec44a936a76e0e8d86"
+          }
+        },
+        {
+          "client_id": "1007173872433-e26l904v5fgdl0tf3sl2cs7i65nju4n6.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBs4PG8dYfKfhTelTbASaQzMBC2EWBNHEI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "1007173872433-e26l904v5fgdl0tf3sl2cs7i65nju4n6.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "1007173872433-b6td2kjplmvaa13en532otts7o5cmt7b.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "net.thekellysite.questconquer"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

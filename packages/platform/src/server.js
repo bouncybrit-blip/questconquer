@@ -47,4 +47,5 @@ function toCallable(api, { onCall, HttpsError, logger }, options = {}) {
 export { toCallable };
 export { createAuditService, PII_FIELDS } from './audit-server.js';
 export { createAlertService } from './alerts-server.js';
+export { createFeedbackService, FEEDBACK_PLATFORMS } from './feedback-server.js';
 export { createVault, createKmsVault, createLocalVault } from './vault.js';
