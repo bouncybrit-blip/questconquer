@@ -3,7 +3,7 @@
  * tests can run it against an in-memory database (tests/support/fake-firestore.js) and a local vault.
  */
 
-import { createAuditService, createAlertService } from '@questconquer/platform/server';
+import { createAuditService, createAlertService, createFeedbackService } from '@questconquer/platform/server';
 import { guardApi } from '@questconquer/platform';
 import { createIdentityService } from '@questconquer/identity/server';
 import { createQuestService } from '@questconquer/quest-engine/server';
@@ -42,6 +42,8 @@ export function createGameServer({ db, FieldValue, logger = console, vault, buck
   const territory = createTerritoryService({ db, FieldValue, identity, quests, audit, logger });
   Object.assign(questSources, territory.questRecordSources);
   const changes = createChangeAuditor({ audit, alerts });
+  const feedback = createFeedbackService({ db, vault, audit, alerts });
+  audit.useFeedback(feedback);
 
   const stravaService = strava ? createStravaService({ db, audit, config: strava.config, fetch: strava.fetch }) : null;
 
@@ -59,10 +61,10 @@ export function createGameServer({ db, FieldValue, logger = console, vault, buck
 
   // A suspended player: every API refuses them before any operation runs, except seeing why and appealing
   const active = (context, op) => identity.assertActive(context, op);
-  for (const service of [identity, quests, audit, alerts, stravaService]) {
+  for (const service of [identity, quests, audit, alerts, stravaService, feedback]) {
     if (service) service.api = guardApi(service.api, active);
   }
   audit.piiApi = guardApi(audit.piiApi, active);
 
-  return { identity, quests, territory, audit, alerts, changes, strava: stravaService };
+  return { identity, quests, territory, audit, alerts, changes, strava: stravaService, feedback };
 }

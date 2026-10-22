@@ -11,6 +11,7 @@ import { RULES } from '@questconquer/territory';
 import { services, state, $, escapeHtml, showFormMessage, playerLabel, teamLabel, openPlayer } from './context.js';
 import { renderTeams, showTeam } from './teams.js';
 import { renderPlayers } from './players.js';
+import { startFeedback, showFeedback } from './feedback.js';
 import { startAlerts, alertsPeopleChanged } from './alerts.js';
 import { builderDataChanged, builderShown, builderNew, builderLoad } from './quest-builder.js';
 import { startAudit } from './audit.js';
@@ -141,6 +142,7 @@ function startAdmin() {
     });
 
     renderPasskeys();
+    startFeedback();
     // Alerts link to the team or player they're about
     startAlerts((kind, id) => {
         if (kind === 'quest') {
@@ -148,7 +150,10 @@ function startAdmin() {
             if (quest) { builderLoad(quest); showSection('builder'); }
             return;
         }
-        if (kind === 'team') {
+        if (kind === 'feedback') {
+            showFeedback(id);
+            showSection('feedback');
+        } else if (kind === 'team') {
             showTeam(id);
             showSection('teams');
         } else {
