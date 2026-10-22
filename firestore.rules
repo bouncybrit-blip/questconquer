@@ -117,7 +117,10 @@ service cloud.firestore {
         && resource.data.status == 'recording'
         && request.resource.data.status in ['recording', 'finished', 'cancelled']
         && request.resource.data.diff(resource.data).affectedKeys()
-             .hasOnly(['status', 'finishedAt', 'lastActivityAt', 'pointCount', 'diagnostics'])
+             .hasOnly(['status', 'finishedAt', 'lastActivityAt', 'pointCount', 'diagnostics', 'signature'])
+        // The device's signature of the finished route (identity device-key.js), checked by the server
+        && (request.resource.data.get('signature', null) == null
+            || (request.resource.data.signature is string && request.resource.data.signature.size() <= 200))
         // GPS diagnostics: a small map (the server keeps only the keys it knows)
         && (request.resource.data.get('diagnostics', null) == null
             || (request.resource.data.diagnostics is map && request.resource.data.diagnostics.size() <= 20));

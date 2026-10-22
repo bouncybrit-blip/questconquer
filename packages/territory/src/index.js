@@ -7,3 +7,4 @@ export {
   installTerritoryQuests, territoryQuestHooks, flagHolder, flagCaptures, flagEvents, holderKey,
   TERRITORY_QUEST_METRICS, TERRITORY_LEGACY_TYPES
 } from './quest-plugin.js';
+export { routeText, SIGNATURE_STATUS, ROUTE_SIGNATURE_VERSION } from './route-signature.js';

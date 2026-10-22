@@ -51,6 +51,18 @@ Nicknames: required, public, checked against name rules (no swearing, slurs or s
 Profile: public (about me, pronouns); account details the game needs (email, real name, sign-in method) kept encrypted, revealed to organisers only with a passkey check and a stated reason, always audited; private details (date of birth, age, gender identity, address, phone…) encrypted on the player's device with their passphrase, readable by nobody else unless the player shares them with teammates or all players
 Account deletion: players can delete their account (their land goes back on the map; anonymous score history stays)
 Suspension: organisers can suspend a player (with a passkey check); the player sees the organisers' message and can appeal (up to 3 times per suspension)
+Account Verification (planned): a player must verify their account before their play affects anyone else (claiming land, joining or creating a team, entering quests). Google and Apple sign-ins count as verified; email-and-password accounts verify by the emailed link. Until then they can look around and record, but nothing claims or counts. Organisers can mark a testing account as verified without the email (passkey check, a reason, audited, alert, shown on the player's record, can be removed)
+Owned Devices (planned): a verifiable record of which device recorded each activity, so a disputed claim or quest result can be checked:
+  - Each device a player uses (an iPhone app install or a browser) gets its own signing key the first time it's used. The key stays on the device and can't be copied off it. The device is registered to the player, who can name it
+  - Every activity is signed by the device that recorded it: its route (every point and timestamp), start and finish times, and session. The server checks the signature and records the device on the activity, the claim it makes, its quest events and the audit log. A signed activity can't be altered afterwards without that showing
+  - Switching devices is fine (e.g. a new phone mid-way through a long event): each activity records its own device, nothing is blocked
+  - Disputes: for any territory, claim or quest result, organisers can see which device recorded each activity behind it, whether every signature checks out, and whether it all came from one device or several (with when each was used)
+  - Players see their devices on their Profile, can name them, and can retire one (its past activities keep their record)
+  - Device details (model, browser) are personal data: stored encrypted, revealed only like the other account details
+  - Later, optionally: the iPhone app also proves it's the genuine app on a real iPhone (Apple App Attest), which strengthens the evidence and enables Firebase App Check
+  - An activity from a device without a key (an old app version, a browser with storage blocked, or one the server finished automatically) still claims, marked "unsigned" so disputes can see it
+  - A device used by several accounts (a shared family phone) is recorded against each, and shown in disputes; nothing is blocked
+  - What it doesn't prove: that the GPS readings themselves are real (a GPS-spoofing app on the same phone is still that phone). It proves which device recorded and submitted them, and that nothing changed since
 Game Structure:
 Open-Ended: Continuous gameplay, no end date
 Quests/Events: Organisers build time-limited quests in the quest builder, with live standings, winners and points:
@@ -135,6 +147,12 @@ Quests and rewards
   paid digital entry; a contest with prizes needs legal advice. Build it, and how?
 
 Players and privacy
+- Verification: what can an unverified player do (look around and record, but
+  not claim or join teams?), and is there a deadline after which an unverified
+  account is removed?
+- Verification: beyond email, is a phone number (SMS) check wanted later, e.g.
+  for prize quests? And age checks for prizes, given private details are only
+  readable by the player?
 - Should a suspended player be able to delete their account? (currently no:
   they can only appeal)
 - How long is the audit log kept? (the privacy policy promises a retention
@@ -163,7 +181,10 @@ Trust and cheating
   fabricated GPX file or a changed clock can still fake a route, and an old
   route can be replayed (docs/security-assessment.md F3)
 - No App Check, rate limits or email verification: anyone can make accounts
-  and script the APIs (F10)
+  and script the APIs (F10). Planned: account verification and owned devices
+  (see Players), which also cover App Check for the iPhone app
+- Activities aren't tied to a device, so a disputed claim or quest result can't
+  be checked against the device that recorded it (planned: owned devices)
 
 Scale
 - Every client downloads all territories, ledger entries and activities, and

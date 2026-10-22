@@ -34,6 +34,10 @@ const FROM_AUDIT = {
   step_up_failed: e => ({ severity: 'warning', title: 'Failed passkey check', subject: { kind: 'player', id: e.userId }, key: `stepup:${e.userId}:${day()}` }),
   player_review: e => ({ severity: 'info', title: 'Player record opened', detail: e.reason || null, subject: { kind: 'player', id: e.userId }, key: `review:${e.userId}:${day()}` }),
   player_suspended: e => ({ severity: 'warning', title: 'Player suspended', detail: e.reason || null, subject: { kind: 'player', id: e.targetUserId }, key: `suspend:${e.targetUserId}:${Date.now()}` }),
+  // An activity whose route doesn't match its device's signature (changed after signing)
+  activity_finish: e => (e.signature === 'invalid'
+    ? { severity: 'warning', title: 'Activity signature doesn\'t match', detail: `Session ${e.sessionId}: the route changed after the device signed it`, subject: { kind: 'player', id: e.userId }, key: `signature:${e.sessionId}` }
+    : null),
   appeal_submitted: e => ({ severity: 'warning', title: 'Suspension appeal', detail: (e.appealText || '').slice(0, 200), subject: { kind: 'player', id: e.userId }, key: `appeal:${e.userId}:${e.appealNumber || 1}` }),
   player_unsuspended: e => ({ severity: 'warning', title: 'Player unlocked', detail: e.reason || null, subject: { kind: 'player', id: e.targetUserId }, key: `unsuspend:${e.targetUserId}:${Date.now()}` }),
   pii_reveal: e => ({ severity: 'info', title: 'Personal data viewed', detail: e.reason || null, subject: { kind: 'player', id: e.userId }, key: `pii:${e.userId}:${day()}` }),
@@ -82,6 +86,7 @@ function createAlertService({ db, requireOrganiser = async () => { throw new Api
     const rule = FROM_AUDIT[event.type];
     if (!rule) return null;
     const alert = rule(event);
+    if (!alert) return null;
     return raise({ type: event.type, eventId, ...alert });
   }
 

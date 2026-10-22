@@ -11,6 +11,7 @@
 import { services, state, $, escapeHtml, playerLabel, teamLabel, isQuestingNow, showFormMessage } from './context.js';
 import { describeEvent } from './audit.js';
 import { PRIVATE_FIELDS, SHARE_LABELS } from '@questconquer/identity';
+import { SIGNATURE_STATUS } from '@questconquer/territory';
 
 let selected = null;      // the player shown
 let file = null;          // their record, once opened
@@ -108,7 +109,7 @@ function renderDetail() {
             </form>`;
         return;
     }
-    detail.innerHTML = header + [account(), profileSection(), personal(), quests(), land(), trail(), alertsAbout(), actions()].join('');
+    detail.innerHTML = header + [account(), profileSection(), personal(), devicesSection(), quests(), land(), trail(), alertsAbout(), actions()].join('');
 }
 
 function account() {
@@ -178,6 +179,56 @@ function paymentText(payment = {}) {
     return `${escapeHtml(label)}${amount}${provider}`;
 }
 
+// --- Devices: which device recorded what (for disputes) ---
+
+const PLATFORM_NAMES = { 'ios-app': 'iPhone app', 'android-app': 'Android app', browser: 'Web browser' };
+const SIGNATURE_BADGE = { verified: 'info', strava: 'info', unsigned: 'warning', invalid: 'critical', unknown_device: 'critical' };
+
+function deviceLabel(deviceId) {
+    if (!deviceId) return 'unknown device';
+    const d = (file.devices || []).find(x => x.deviceId === deviceId);
+    const name = d ? (d.name || PLATFORM_NAMES[d.platform] || 'Device') : 'Device';
+    return `${name} ${deviceId.slice(0, 6)}`;
+}
+
+function signatureBadge(status) {
+    if (!status) return '';
+    const label = { verified: 'signed ✓', unsigned: 'unsigned', invalid: 'signature mismatch', unknown_device: 'unknown device', strava: 'from Strava' }[status] || status;
+    return `<span class="alert-severity ${SIGNATURE_BADGE[status] || 'warning'}" title="${escapeHtml(SIGNATURE_STATUS[status] || '')}">${escapeHtml(label)}</span>`;
+}
+
+// The devices behind a quest result: activities that finished during the quest
+function devicesDuring(startsAt, endsAt) {
+    const used = {};
+    for (const s of (file.territory && file.territory.sessions) || []) {
+        if (!s.startedAt || s.startedAt < startsAt || s.startedAt > endsAt) continue;
+        const key = s.deviceId || (s.source === 'strava' ? 'strava' : 'none');
+        used[key] = (used[key] || 0) + 1;
+    }
+    const entries = Object.entries(used);
+    if (!entries.length) return '';
+    return ` <small>· ${entries.length === 1 ? 'one device: ' : `${entries.length} devices: `}${entries.map(([id, n]) =>
+        `${escapeHtml(id === 'strava' ? 'Strava' : id === 'none' ? 'unsigned' : deviceLabel(id))} (${n})`).join(', ')}</small>`;
+}
+
+function devicesSection() {
+    const list = file.devices || [];
+    return `
+        <div class="admin-card">
+            <h3>Devices</h3>
+            ${list.length ? `<div class="audit-scroll"><table class="audit-table">
+                <thead><tr><th>Device</th><th>Kind</th><th>First used</th><th>Last used</th><th>Also used by</th></tr></thead>
+                <tbody>${list.map(d => `<tr>
+                    <td>${escapeHtml(deviceLabel(d.deviceId))}${d.retiredAt ? ' <small>(retired)</small>' : ''}</td>
+                    <td>${escapeHtml(PLATFORM_NAMES[d.platform] || d.platform || '')}</td>
+                    <td>${escapeHtml(time(d.firstSeenAt))}</td>
+                    <td>${escapeHtml(time(d.lastSeenAt))}</td>
+                    <td>${d.otherAccounts.length ? d.otherAccounts.map(id => `<a href="#" data-player-link="${escapeHtml(id)}">${escapeHtml(playerLabel(id))}</a>`).join(', ') : '-'}</td>
+                </tr>`).join('')}</tbody></table></div>` : '<div class="quest-meta">No devices registered yet (activities before devices existed are unsigned)</div>'}
+            <p class="quest-meta">Every activity is signed by the device that recorded it; the activities below show which device, and whether its signature checked out.</p>
+        </div>`;
+}
+
 function quests() {
     const q = file.quests || { entries: [], results: [], points: 0 };
     const resultOf = Object.fromEntries(q.results.map(r => [r.questId, r]));
@@ -188,7 +239,7 @@ function quests() {
             <td>${escapeHtml(day(e.enteredAt))}</td>
             <td>${escapeHtml(e.status)}${e.withdrawnAt ? ` ${escapeHtml(day(e.withdrawnAt))}` : ''}</td>
             <td>${paymentText(e.payment)}</td>
-            <td>${r ? `${escapeHtml(r.outcome || '')}${r.rank ? ` · #${r.rank} of ${r.of}` : ''} · ${Math.round(r.points || 0)} pts` : '-'}</td>
+            <td>${r ? `${escapeHtml(r.outcome || '')}${r.rank ? ` · #${r.rank} of ${r.of}` : ''} · ${Math.round(r.points || 0)} pts${devicesDuring(r.startsAt, r.endsAt)}` : '-'}</td>
         </tr>`;
     }).join('');
     const unentered = q.results.filter(r => !q.entries.some(e => e.questId === r.questId));
@@ -198,7 +249,7 @@ function quests() {
             ${q.entries.length ? `<div class="audit-scroll"><table class="audit-table">
                 <thead><tr><th>Quest</th><th>Entered</th><th>Entry</th><th>Payment</th><th>Result</th></tr></thead>
                 <tbody>${rows}</tbody></table></div>` : '<div class="quest-meta">No quest entries</div>'}
-            ${unentered.length ? `<div class="team-note">Results from quests open to everyone: ${unentered.map(r => `${escapeHtml(r.title)} <small>(${escapeHtml(r.outcome || '')}, ${Math.round(r.points || 0)} pts)</small>`).join(', ')}</div>` : ''}
+            ${unentered.length ? `<div class="team-note">Results from quests open to everyone: ${unentered.map(r => `${escapeHtml(r.title)} <small>(${escapeHtml(r.outcome || '')}, ${Math.round(r.points || 0)} pts)</small>${devicesDuring(r.startsAt, r.endsAt)}`).join(', ')}</div>` : ''}
             <p class="quest-meta">Paid entry isn't switched on yet: every entry is free. When it is, each payment (amount, provider, refunds) shows here.</p>
         </div>`;
 }
@@ -211,7 +262,9 @@ function land() {
         <td>${escapeHtml(s.status)}${s.autoFinished ? ' (auto)' : ''}</td>
         <td>${escapeHtml(s.result || '-')}${s.reason ? `<div class="${s.result === 'claimed' ? 'quest-meta' : 'reason'}">${escapeHtml(s.reason)}</div>` : ''}</td>
         <td>${s.points}</td>
+        <td>${escapeHtml(s.source === 'strava' ? 'Strava' : deviceLabel(s.deviceId))} ${signatureBadge(s.signature)}</td>
     </tr>`).join('');
+    const held = (t.land.list || []).map(x => `${km2(x.area)} <small>(${escapeHtml(time(x.claimedAt))}, ${escapeHtml(deviceLabel(x.deviceId))})</small> ${signatureBadge(x.signature)}`);
     return `
         <div class="admin-card">
             <h3>Land and activities</h3>
@@ -219,8 +272,9 @@ function land() {
                 <span><b>${t.land.territories}</b> territories · <b>${km2(t.land.areaKm2)}</b></span>
                 <span><b>${t.activities.counted}</b> of ${t.activities.count} activities counted · <b>${t.activities.distanceKm.toFixed(1)} km</b></span>
             </div>
+            ${held.length ? `<div class="team-note">Territories held now: ${held.join(' · ')}</div>` : ''}
             ${t.sessions.length ? `<div class="audit-scroll"><table class="audit-table">
-                <thead><tr><th>Started</th><th>Source</th><th>Status</th><th>Result</th><th>GPS points</th></tr></thead>
+                <thead><tr><th>Started</th><th>Source</th><th>Status</th><th>Result</th><th>GPS points</th><th>Device</th></tr></thead>
                 <tbody>${rows}</tbody></table></div>
                 ${t.sessionCount > t.sessions.length ? `<div class="quest-meta">Latest ${t.sessions.length} of ${t.sessionCount}</div>` : ''}` : '<div class="quest-meta">No activities</div>'}
         </div>`;
@@ -369,6 +423,13 @@ $('playerDetail').addEventListener('submit', async (e) => {
             button.disabled = false;
         }
     }
+});
+
+$('playerDetail').addEventListener('click', (e) => {
+    const link = e.target.closest('[data-player-link]');
+    if (!link) return;
+    e.preventDefault();
+    showPlayerRecord(link.dataset.playerLink);
 });
 
 $('playerDetail').addEventListener('click', async (e) => {
