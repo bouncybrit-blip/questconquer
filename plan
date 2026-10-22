@@ -52,13 +52,15 @@ Profile: public (about me, pronouns); account details the game needs (email, rea
 Account deletion: players can delete their account (their land goes back on the map; anonymous score history stays)
 Suspension: organisers can suspend a player (with a passkey check); the player sees the organisers' message and can appeal (up to 3 times per suspension)
 Account Verification (planned): a player must verify their account before their play affects anyone else (claiming land, joining or creating a team, entering quests). Google and Apple sign-ins count as verified; email-and-password accounts verify by the emailed link. Until then they can look around and record, but nothing claims or counts. Organisers can mark a testing account as verified without the email (passkey check, a reason, audited, alert, shown on the player's record, can be removed)
-Owned Devices (planned): each phone or browser a player uses is registered to them as a device, so activity can be traced to the device that recorded it:
-  - A device gets its own key when first used (kept on the device, can't be copied off it); every activity it records is signed with that key, and the server records which device recorded what
-  - The iPhone app also proves it's the genuine app on a real iPhone (Apple App Attest; Play Integrity on Android later), which also stops scripted fake clients (Firebase App Check)
-  - A player sees and names their devices on their Profile and can remove one; a new device raises a notice to the player
-  - Organisers see a player's devices on their record, and every account that has used a device; one device used by several accounts, or a player with unusually many devices, raises an alert
-  - Organisers can block a device (passkey check, reason, audited): nothing recorded on it claims land, whichever account uses it
+Owned Devices (planned): a verifiable record of which device recorded each activity, so a disputed claim or quest result can be checked:
+  - Each device a player uses (an iPhone app install or a browser) gets its own signing key the first time it's used. The key stays on the device and can't be copied off it. The device is registered to the player, who can name it
+  - Every activity is signed by the device that recorded it: its route (every point and timestamp), start and finish times, and session. The server checks the signature and records the device on the activity, the claim it makes, its quest events and the audit log. A signed activity can't be altered afterwards without that showing
+  - Switching devices is fine (e.g. a new phone mid-way through a long event): each activity records its own device, nothing is blocked
+  - Disputes: for any territory, claim or quest result, organisers can see which device recorded each activity behind it, whether every signature checks out, and whether it all came from one device or several (with when each was used)
+  - Players see their devices on their Profile, can name them, and can retire one (its past activities keep their record)
   - Device details (model, browser) are personal data: stored encrypted, revealed only like the other account details
+  - Later, optionally: the iPhone app also proves it's the genuine app on a real iPhone (Apple App Attest), which strengthens the evidence and enables Firebase App Check
+  - What it doesn't prove: that the GPS readings themselves are real (a GPS-spoofing app on the same phone is still that phone). It proves which device recorded and submitted them, and that nothing changed since
 Game Structure:
 Open-Ended: Continuous gameplay, no end date
 Quests/Events: Organisers build time-limited quests in the quest builder, with live standings, winners and points:
@@ -143,11 +145,12 @@ Quests and rewards
   paid digital entry; a contest with prizes needs legal advice. Build it, and how?
 
 Players and privacy
-- Devices: how many devices may a player have (e.g. 3)? Must every activity
-  come from a registered device, or only claims and quest results?
-- Devices: may one device be used by more than one account (a shared family
-  phone), or is that blocked rather than just flagged?
-- Devices: should a blocked device also block sign-in, or only stop it claiming?
+- Devices: should an activity from a device with no key (an old app version, a
+  browser with storage blocked) still claim, marked "unsigned"? (proposed: yes,
+  marked, so disputes can see it)
+- Devices: should one device used by several accounts (a shared family phone)
+  just be recorded, or also raise an alert for organisers? (proposed: recorded,
+  and shown in disputes)
 - Verification: what can an unverified player do (look around and record, but
   not claim or join teams?), and is there a deadline after which an unverified
   account is removed?
@@ -184,9 +187,8 @@ Trust and cheating
 - No App Check, rate limits or email verification: anyone can make accounts
   and script the APIs (F10). Planned: account verification and owned devices
   (see Players), which also cover App Check for the iPhone app
-- Activities aren't tied to a device: one phone can feed several accounts, and
-  a banned player can return on a new account from the same phone (planned:
-  owned devices)
+- Activities aren't tied to a device, so a disputed claim or quest result can't
+  be checked against the device that recorded it (planned: owned devices)
 
 Scale
 - Every client downloads all territories, ledger entries and activities, and
