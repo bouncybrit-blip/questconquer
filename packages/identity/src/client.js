@@ -83,9 +83,9 @@ function createIdentityClient({ firebase, db, auth, api, nativeSignIn = null }) 
   }
 
   const signIn = {
-    appleAvailable: Boolean(nativeSignIn),
+    appleAvailable: Boolean(nativeSignIn && nativeSignIn.apple),
     async apple() {
-      if (!nativeSignIn) throw new Error('Sign in with Apple is available in the iPhone app');
+      if (!nativeSignIn || !nativeSignIn.apple) throw new Error('Sign in with Apple is available in the iPhone app');
       return withCredential(await nativeSignIn.apple());
     },
     async google() {

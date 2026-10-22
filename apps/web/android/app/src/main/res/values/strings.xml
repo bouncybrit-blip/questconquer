@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">QuestConquer</string>
+    <string name="title_activity_main">QuestConquer</string>
+    <string name="package_name">net.thekellysite.questconquer</string>
+    <string name="custom_url_scheme">net.thekellysite.questconquer</string>
+</resources>
