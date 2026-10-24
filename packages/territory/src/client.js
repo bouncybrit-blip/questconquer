@@ -4,8 +4,10 @@
  *   const territory = createTerritoryClient({ db });
  *
  *   Live data
- *     subscribeTerritories(cb)   cb([{ id, userId, userName, teamId, type, createdAt, area, feature }])
+ *     subscribeTerritories(cb)   cb([{ id, userId, teamId, type, timestamp, area, credit, feature }])   (nicknames: the player records)
+ *     subscribePrivateLand(userId, cb)   cb([{ id, area, feature }])  the player's own land in their privacy zones
  *     subscribeLedger(cb), subscribeActivities(cb)
+ *     subscribeRunoffs(userId, cb)   cb([runoff]) the runoffs the player is in (runoffs.js)
  *     subscribeSettings(cb)      cb(settings | null); settings/game (e.g. minPerimeterKm)
  *     saveSettings(fields)       organisers only (database rules check)
  *     loadActivityRecords(since) { activities, ledger } from a time on (e.g. a quest dry run)
@@ -51,10 +53,10 @@ function createTerritoryClient({ db }) {
     return {
       id: data.id,
       userId: data.userId,
-      userName: data.userName,
       teamId: data.teamId || null,
       type: data.type || 'isolated',
-      createdAt: data.createdAt,
+      timestamp: data.timestamp || null,
+      credit: data.credit || null,
       area: TerritoryLib.areaKm2(feature),
       feature
     };
@@ -127,7 +129,10 @@ function createTerritoryClient({ db }) {
 
   return {
     subscribeTerritories: cb => live(db.collection('territories'), list => cb(list.map(readTerritory).filter(Boolean)), 'territories'),
+    subscribePrivateLand: (userId, cb) => live(db.collection('privateLand').where('userId', '==', userId),
+      list => cb(list.map(readTerritory).filter(Boolean)), 'private land'),
     subscribeLedger: cb => live(db.collection('ledger'), cb, 'ledger'),
+    subscribeRunoffs: (userId, cb) => live(db.collection('runoffs').where('playerIds', 'array-contains', userId), cb, 'runoffs'),
     subscribeActivities: cb => live(db.collection('activities'), cb, 'activities'),
     subscribeSettings: cb => db.collection('settings').doc('game').onSnapshot(
       doc => cb(doc.exists ? doc.data() : null),

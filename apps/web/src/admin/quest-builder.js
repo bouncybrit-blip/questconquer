@@ -11,7 +11,7 @@
 
 import L from 'leaflet';
 import { QUEST_METRICS, QUEST_GOALS, QUEST_UNITS, QUEST_SETTLE_GRACE_MS, QuestRules } from '@questconquer/quest-engine';
-import { RULES, flagHolder } from '@questconquer/territory';
+import { RULES, flagHolder, activityCategories } from '@questconquer/territory';
 import { services, state, $, escapeHtml, colourFor, showFormMessage } from './context.js';
 
 const { quests: questClient, territory: territoryClient } = services;
@@ -42,8 +42,12 @@ const BUILDER_TEMPLATES = {
     quest: { title: 'Capture the flag', description: 'First team to take the flags three times.', metric: 'flagCaptures', participants: 'teams', goal: { kind: 'race', target: 3 }, rewards: { places: [150, 75] } }
   },
   kingOfHill: {
-    name: 'King of the hill (flag hold)',
+    name: 'Capture the flag: holds longest',
     quest: { title: 'King of the hill', description: 'Hold the flag for the longest total time.', metric: 'flagHold', participants: 'teams', goal: { kind: 'leaderboard' }, rewards: { places: [100, 50] } }
+  },
+  lastHolder: {
+    name: 'Capture the flag: holds last',
+    quest: { title: 'Last one standing', description: 'Whoever holds the flag when the quest ends wins.', metric: 'flagHeldAtEnd', participants: 'teams', goal: { kind: 'leaderboard' }, rewards: { places: [100, 50] } }
   },
   checkpoints: {
     name: 'Checkpoint course',
@@ -222,6 +226,7 @@ function readDraft() {
     },
     rules: {
       modes: [...document.querySelectorAll('#bModes input:checked')].map(i => i.value),
+      categories: [...document.querySelectorAll('#bCategories input:checked')].map(i => i.value),
       maxSpeedMph: readStored('bMaxSpeed'),
       minActivityKm: readStored('bMinKm'),
       markerOrder: $('bMarkerOrder').value
@@ -256,6 +261,7 @@ function fillForm(raw) {
   showStored('bTarget', q.goal.target === 'all' ? null : q.goal.target);
   $('bClock').value = q.goal.clock || 'quest';
   document.querySelectorAll('#bModes input').forEach(i => { i.checked = q.rules.modes.includes(i.value); });
+  renderCategoryChecks(q.rules.categories || []);
   showStored('bMaxSpeed', q.rules.maxSpeedMph);
   showStored('bMinKm', q.rules.minActivityKm);
   $('bMarkerOrder').value = q.rules.markerOrder || 'any';
@@ -565,8 +571,15 @@ $('bDryRun').addEventListener('click', async () => {
 
 // --- Hooks called by admin.js ---
 
+// Kinds of activity a quest can be limited to (the game's categories; none ticked = all)
+function renderCategoryChecks(checked = [...document.querySelectorAll('#bCategories input:checked')].map(i => i.value)) {
+  $('bCategories').innerHTML = activityCategories(state.settings).map(c => `
+    <label class="check"><input type="checkbox" value="${escapeHtml(c.id)}" ${checked.includes(c.id) ? 'checked' : ''}> ${escapeHtml(c.label)} <small>(${c.maxSpeedMph} mph)</small></label>`).join('');
+}
+
 function builderDataChanged() {
   renderBackground();
+  renderCategoryChecks();
 }
 
 function builderShown() {

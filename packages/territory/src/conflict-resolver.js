@@ -18,32 +18,36 @@ class ConflictResolver {
    * Turn a finished route into a claim, applying the creation rules:
    * - Sustained speed over the limit voids the route (when timestamps are given)
    * - A route finishing within 10m of its start is a loop claim, credited to the player
-   * - Otherwise, if the player already owns land and the route starts and ends on
-   *   their or a teammate's boundary, it is an expansion. Credit goes to the player
-   *   if the new area touches their territory, otherwise to the teammate whose
-   *   boundary it started on
+   * - Otherwise, if the route starts and ends on the player's or a teammate's
+   *   boundary, it is an expansion (a new player with no land can expand a
+   *   teammate's). It is the player's if the new area touches their territory;
+   *   otherwise it joins the teammate's territory whose boundary it started on,
+   *   and the credit is shared (sharedWith: the player gets SHARED_CREDIT of it)
    * - Otherwise every loop made during the session counts (crossing itself or
    *   passing within 10m of where it has been), wherever the session finishes.
-   *   A player's first territory must include a loop
+   *   A player's first territory must include a loop, or expand a teammate's
    * @param {Array<Array>} points - [lat, lng] route points
    * @param {Array} territories - [{ id, userId, userName, feature }]
    * @param {string} playerId - Player who did the route
    * @param {Array<string>} teammateIds - Player's current teammates
    * @param {Array<number>|null} times - Timestamp (ms) of each point; when given, routes
-   *   with sustained speed over RULES.MAX_SPEED_MPH are rejected (no motorised assistance)
+   *   with sustained speed over the limit are rejected (no motorised assistance)
+   * @param {Object} options - { maxSpeedMph (default RULES.MAX_SPEED_MPH; the activity category's),
+   *   category: the category's label for the message }
    * @returns {Object} { valid, errors } plus, when valid,
-   *   { kind: 'loop'|'expansion', ownerId, ownerName, feature, area, perimeterKm, selfIntersecting }
+   *   { kind: 'loop'|'expansion', ownerId, ownerName, sharedWith (the player, when the credit is
+   *   shared with a teammate) | null, feature, area, perimeterKm, selfIntersecting }
    *   perimeterKm is the qualifying distance: around the loops, or walked for an expansion
    */
-  static planClaim(points, territories, playerId, teammateIds = [], times = null) {
+  static planClaim(points, territories, playerId, teammateIds = [], times = null, { maxSpeedMph = RULES.MAX_SPEED_MPH, category = null } = {}) {
     const fail = (error) => ({ valid: false, errors: [error] });
     if (points.length < 3) return fail('Need at least 3 points');
 
     if (times) {
-      const speed = TerritoryLib.checkSpeed(points, times);
+      const speed = TerritoryLib.checkSpeed(points, times, maxSpeedMph);
       if (!speed.ok) {
         return {
-          ...fail(`Too fast: ${speed.violation.speedMph.toFixed(1)} mph sustained (limit ${RULES.MAX_SPEED_MPH} mph, no motorised transport)`),
+          ...fail(`Too fast: ${speed.violation.speedMph.toFixed(1)} mph sustained (limit ${maxSpeedMph} mph${category ? ` for ${category}` : ''}, no motorised transport)`),
           tooFast: true,
           maxSpeedMph: speed.maxSpeedMph
         };
@@ -51,7 +55,7 @@ class ConflictResolver {
     }
 
     const loopClaim = (validation) => ({
-      valid: true, errors: [], kind: 'loop', ownerId: playerId, ownerName: null,
+      valid: true, errors: [], kind: 'loop', ownerId: playerId, ownerName: null, sharedWith: null,
       feature: validation.territory.feature, area: validation.territory.area,
       perimeterKm: validation.territory.loopPerimeterKm,
       selfIntersecting: validation.territory.selfIntersecting
@@ -64,19 +68,19 @@ class ConflictResolver {
       return loops.valid ? loopClaim(loops) : { valid: false, errors: loops.errors };
     }
 
-    // Expansion off your own or a teammate's boundary (only once you own land)
+    // Expansion off your own or a teammate's boundary (new players can expand a teammate's)
     const own = territories.filter(t => t.feature && t.userId === playerId);
     const anchors = territories.filter(t => t.feature && (t.userId === playerId || teammateIds.includes(t.userId)));
-    const expansion = own.length > 0
+    const expansion = anchors.length > 0
       ? TerritoryLib.buildExpansion(points, anchors.map(t => t.feature))
       : { error: null };
 
     // Not an expansion: count the loops made anywhere in the session
-    if (own.length === 0 || expansion.error) {
+    if (anchors.length === 0 || expansion.error) {
       if (loops.valid) return loopClaim(loops);
       const hasLoop = loops.territory && loops.territory.loops > 0;
-      if (hasLoop || own.length === 0) {
-        return { valid: false, errors: loops.errors.map(e => hasLoop ? e : `${e}. Your first territory must include a loop`) };
+      if (hasLoop || anchors.length === 0) {
+        return { valid: false, errors: loops.errors.map(e => hasLoop ? e : `${e}. Your first territory must include a loop, or expand a teammate's land`) };
       }
       return fail(`${loops.errors[0]}, and as an expansion ${expansion.error}`);
     }
@@ -93,6 +97,7 @@ class ConflictResolver {
       valid: true, errors: [], kind: 'expansion',
       ownerId: owner ? owner.userId : playerId,
       ownerName: owner ? owner.userName : null,
+      sharedWith: owner ? playerId : null,
       feature: expansion.feature, area: expansion.area, perimeterKm: expansion.walkedKm, selfIntersecting: false
     };
   }
@@ -193,27 +198,51 @@ class ConflictResolver {
    * @param {string} ownerId - Owner of the claim
    * @param {Array} territories - Same list passed to resolveClaim (with teamId)
    * @param {string|null} creditTeam - Team the claim is won for
+   * @param {string|null} sharedWith - A teammate who shares the credit for the gain (SHARED_CREDIT of it)
    * @returns {Array} [{ teamId, userId, delta (km²), reason: 'gain'|'loss', territoryId }]
+   *   Shared land's gains and losses are split between its owner and the players sharing it
    */
-  static ledgerEntries(result, ownerId, territories, creditTeam) {
+  static ledgerEntries(result, ownerId, territories, creditTeam, sharedWith = null) {
     const entries = [];
     const mergedArea = territories
       .filter(t => result.mergedIds.includes(t.id))
       .reduce((sum, t) => sum + TerritoryLib.areaKm2(t.feature), 0);
     const gain = result.area - mergedArea;
     if (gain > 0) {
-      entries.push({ teamId: creditTeam || null, userId: ownerId, delta: gain, reason: 'gain', territoryId: null });
+      const share = sharedWith ? gain * SHARED_CREDIT : 0;
+      entries.push({ teamId: creditTeam || null, userId: ownerId, delta: gain - share, reason: 'gain', territoryId: null });
+      if (share) entries.push({ teamId: creditTeam || null, userId: sharedWith, delta: share, reason: 'gain', territoryId: null, shared: true });
     }
 
     for (const change of result.changes) {
       const lost = territories.find(t => t.id === change.id);
       if (change.areaLost > 0) {
-        entries.push({ teamId: (lost && lost.teamId) || null, userId: change.userId, delta: -change.areaLost, reason: 'loss', territoryId: change.id });
+        const before = change.area + change.areaLost;
+        for (const { userId, area } of this.creditSplit({ userId: change.userId, area: before, credit: lost && lost.credit })) {
+          const delta = -change.areaLost * (before > 0 ? area / before : 1);
+          if (delta) entries.push({ teamId: (lost && lost.teamId) || null, userId, delta, reason: 'loss', territoryId: change.id });
+        }
       }
     }
     return entries;
   }
+
+  /**
+   * Who a territory's area counts for: its owner, less what teammates share (credit, km²)
+   * @param {Object} territory - { userId, area, credit: { userId: km² } | null }
+   * @returns {Array} [{ userId, area }] owner first
+   */
+  static creditSplit(territory) {
+    const area = territory.area || 0;
+    const shares = Object.entries(territory.credit || {}).filter(([id, km2]) => id !== territory.userId && km2 > 0);
+    const shared = Math.min(area, shares.reduce((sum, [, km2]) => sum + km2, 0));
+    const scale = shared > 0 ? Math.min(1, area / shares.reduce((sum, [, km2]) => sum + km2, 0)) : 1;
+    return [{ userId: territory.userId, area: area - shared }, ...shares.map(([userId, km2]) => ({ userId, area: km2 * scale }))];
+  }
 }
 
+// A new player expanding a teammate's land gets this share of the credit; the teammate the rest
+const SHARED_CREDIT = 0.5;
+
 // Shared with the server (functions/), which loads these files as Node modules
-export { ConflictResolver };
+export { ConflictResolver, SHARED_CREDIT };

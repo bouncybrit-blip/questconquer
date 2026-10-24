@@ -172,12 +172,24 @@ test('Crossing an earlier street in the same session counts every enclosed pocke
 
 const walk = (...xy) => xy.map(([x, y]) => at(x, y));
 
-test('A loop that passes the start and continues to a destination counts', () => {
+test('A loop that passes the start and continues to a destination counts (the way on isn\'t claimed)', () => {
     // 1.2 km square back through the start, then 1 km on to a destination
     const corners = [[0, 0], [1.2, 0], [1.2, 1.2], [0, 1.2], [0, 0]];
     const p = ConflictResolver.planClaim(walk(...corners, [0, -1]), [], 'alice');
     assert(p.valid && p.kind === 'loop' && p.ownerId === 'alice', p.errors.join(', '));
-    near(p.area, ringArea(corners) + halfStrip(4.8) + 1 * RULES.PATH_WIDTH_M / 1000, 0.002, 'loop + strips km²');
+    near(p.area, ringArea(corners) + halfStrip(4.8), 0.002, 'loop + its path km²');
+});
+
+test('The way to the first loop and back from the last is left out, so land never leads home', () => {
+    // From home 1 km south of the park, around the park, and home again the same way
+    const home = [0, -1];
+    const corners = [[0, 0], [1.2, 0], [1.2, 1.2], [0, 1.2], [0, 0]];
+    const p = ConflictResolver.planClaim(walk(home, ...corners, home), [], 'alice');
+    assert(p.valid && p.kind === 'loop', p.errors.join(', '));
+    near(p.area, ringArea(corners) + halfStrip(4.8), 0.002, 'loop + its path km²');
+    const covers = ([x, y]) => { const c = at(x, y); return turf.booleanPointInPolygon(turf.point([c[1], c[0]]), p.feature); };
+    assert(!covers(home) && !covers([0, -0.5]) && !covers([0, -0.05]), 'the way from home is not land');
+    assert(covers([0.6, 0.6]), 'the park is land');
 });
 
 test('Passing within 8m of an earlier point closes a loop without touching it', () => {
@@ -319,10 +331,47 @@ const route = (...xy) => xy.map(([x, y]) => at(x, y));
 // Open route off the east edge of rect(0,0,2,2): encloses 1.2 x 1.2 km
 const eastBulge = () => route([2, 0.4], [3.2, 0.4], [3.2, 1.6], [2, 1.6]);
 
-test('First territory must be a closed loop', () => {
+test('A new player with no land can expand a teammate\'s land, sharing the credit', () => {
     const bob = territory('b1', 'bob', rect(0, 0, 2, 2));
     const p = ConflictResolver.planClaim(eastBulge(), [bob], 'alice', ['bob']);
+    assert(p.valid && p.kind === 'expansion' && p.ownerId === 'bob' && p.sharedWith === 'alice', p.errors.join(', '));
+});
+
+test('First territory must be a closed loop, or expand a teammate\'s land', () => {
+    const bob = territory('b1', 'bob', rect(0, 0, 2, 2));
+    const p = ConflictResolver.planClaim(eastBulge(), [bob], 'alice', []);
     assert(!p.valid && p.errors[0].includes('first territory must include a loop'), p.errors.join(', '));
+});
+
+test('Shared credit: the claimant gets half of a teammate expansion; owner and sharer both lose it when it is taken', () => {
+    const bobLand = rect(0, 0, 2, 2);
+    const bob = { ...territory('b1', 'bob', bobLand), teamId: 'red', area: TerritoryLib.areaKm2(bobLand) };
+    const { points, times } = timedPath([2, 0.4], [[3.2, 0.4, 5], [3.2, 1.6, 5], [2, 1.6, 5]]);
+    const players = { alice: { name: 'Alice', teamId: 'red' }, bob: { name: 'Bob', teamId: 'red' } };
+    const { outcome, writes } = ClaimEngine.evaluate({
+        activity: { sessionId: 's1', userId: 'alice', userName: 'Alice', mode: 'gps', points, times: times.map(t => t + T_START), startedAt: T_START, finishedAt: T_START + times[times.length - 1] },
+        territories: [bob], players, newTerritoryId: 'new1', now: Date.now()
+    });
+    assert(outcome.result === 'claimed' && outcome.ownerId === 'bob', outcome.reason);
+    const gain = writes.ledger.filter(e => e.reason === 'gain');
+    const alices = gain.find(e => e.userId === 'alice');
+    const bobs = gain.find(e => e.userId === 'bob');
+    assert(alices && bobs && Math.abs(alices.delta - bobs.delta) < 1e-9, 'gain split 50/50');
+    assert(writes.teamScores.reduce((s, t) => s + t.delta, 0) > 0, 'team counts all of it');
+    const merged = writes.territory.data;
+    assert(merged.userId === 'bob' && Math.abs(merged.credit.alice - alices.delta) < 1e-9 && merged.creditIds.includes('alice'), 'credit on the territory');
+    const board = landLeaderboard([{ id: 'new1', ...merged }], 10);
+    const total = merged.area;
+    assert(Math.abs(board.find(e => e.playerId === 'alice').total - alices.delta) < 1e-9, 'leaderboard share');
+    assert(Math.abs(board.find(e => e.playerId === 'bob').total - (total - alices.delta)) < 1e-9, 'owner keeps the rest');
+
+    // A rival takes part of it: both lose in proportion
+    const shared = { id: 'new1', userId: 'bob', teamId: 'red', area: merged.area, credit: merged.credit, feature: TerritoryLib.deserializeTerritory(merged) };
+    const result = ConflictResolver.resolveClaim(rect(1, 0.5, 3, 1), [shared], 'cara', [], 'blue');
+    const losses = ConflictResolver.ledgerEntries(result, 'cara', [shared], 'blue').filter(e => e.reason === 'loss');
+    const lost = result.changes[0].areaLost;
+    assert(losses.length === 2 && Math.abs(losses.reduce((s, e) => s + e.delta, 0) + lost) < 1e-9, 'both shares lose');
+    assert(Math.abs(losses.find(e => e.userId === 'alice').delta + lost * merged.credit.alice / merged.area) < 1e-9, 'in proportion');
 });
 
 test('Closed loop is credited to the player', () => {
@@ -996,8 +1045,53 @@ test('Server: a valid GPS loop produces the territory, ledger, team score, activ
     assert(writes.territory && writes.territory.data.userId === 'alice' && writes.territory.data.teamId === 'red', 'territory');
     assert(writes.ledger.length === 1 && writes.ledger[0].territoryId === 'new1', 'ledger');
     assert(writes.teamScores.length === 1 && writes.teamScores[0].teamId === 'red', 'team score');
-    assert(writes.activity.counted && writes.activity.outcome === 'claimed' && writes.activity.sessionId === 's1', 'activity');
+    assert(writes.activity.counted && writes.activity.outcome === 'claimed' && writes.activity.territoryId === 'new1', 'activity');
+    assert(writes.claimRecord && writes.claimRecord.sessionId === 's1' && writes.claimRecord.territoryId === 'new1', 'claim record');
     assert(writes.event.type === 'activity_finish' && writes.event.route, 'event');
+});
+
+test('Server: what every player can read holds IDs and scores only: times, devices and sessions go in the claim record', () => {
+    const { points, times } = timedSquare(5);
+    const { writes } = engine(sessionOf('gps', points, times, { deviceId: 'd1', signature: 'verified' }));
+    for (const field of ['userName', 'startTime', 'sessionId', 'deviceId', 'signature', 'createdAt', 'mode']) {
+        assert(!(field in writes.territory.data), `territory has ${field}`);
+    }
+    for (const field of ['userName', 'startTime', 'durationS', 'sessionId', 'deviceId', 'signature']) {
+        assert(!(field in writes.activity), `activity has ${field}`);
+    }
+    assert(writes.claimRecord.deviceId === 'd1' && writes.claimRecord.signature === 'verified' && writes.claimRecord.startedAt === times[0], 'claim record');
+});
+
+test('Server: land inside a privacy zone counts for the player and team but is never put on the map', () => {
+    const { points, times } = timedSquare(5);
+    const corner = at(0, 0);
+    const zone = { lat: corner[0], lng: corner[1], radiusM: 300 };
+    const { outcome, writes } = engine(sessionOf('gps', points, times), [], undefined, { privateZones: [zone] });
+    assert(outcome.result === 'claimed' && outcome.privateArea > 0.05 && outcome.reason.includes('privacy zone'), outcome.reason);
+    const covers = feature => turf.booleanPointInPolygon(turf.point([at(0.05, 0.05)[1], at(0.05, 0.05)[0]]), feature);
+    assert(!covers(writes.territory.data.geometry ? TerritoryLib.deserializeTerritory(writes.territory.data) : null), 'zone ground is on the map');
+    assert(covers(TerritoryLib.deserializeTerritory(writes.privateLand.data)), 'zone ground not kept as private land');
+    assert(writes.playerTotals.alice.privateLandKm2 === outcome.privateArea, 'player total');
+    assert(writes.ledger.some(e => e.reason === 'private_gain' && e.teamId === 'red') && writes.teamScores.some(t => t.teamId === 'red' && t.delta === outcome.privateArea), 'team score');
+
+    // The same ground again isn't counted twice
+    const again = engine(sessionOf('gps', points, times), [], undefined, { privateZones: [zone], privateLand: [TerritoryLib.deserializeTerritory(writes.privateLand.data)] });
+    assert(!again.writes.privateLand, 'private land counted twice');
+});
+
+test('Server: a loop wholly inside a privacy zone is claimed as private land only', () => {
+    // A 0.6 km square (a 3 km minimum would refuse it, so the test lowers it) inside one 500 m zone
+    const small = timedPath([0, 0], [[0.6, 0, 5], [0.6, 0.6, 5], [0, 0.6, 5], [0, 0, 5]]);
+    const c = at(0.3, 0.3);
+    const saved = RULES.MIN_PERIMETER_KM;
+    RULES.MIN_PERIMETER_KM = 2;
+    try {
+        const { outcome, writes } = engine(sessionOf('gps', small.points, small.times.map(t => t + T_START)), [], undefined, { privateZones: [{ lat: c[0], lng: c[1], radiusM: 500 }] });
+        assert(outcome.result === 'claimed' && outcome.claimType === 'private' && !writes.territory && writes.privateLand, outcome.reason);
+        assert(writes.claimRecord.type === 'private' && writes.claimRecord.territoryId === null, 'claim record');
+    } finally {
+        RULES.MIN_PERIMETER_KM = saved;
+    }
 });
 
 test('Server: a breakthrough clips the opponent and logs the conflict', () => {

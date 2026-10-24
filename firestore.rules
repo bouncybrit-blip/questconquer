@@ -22,10 +22,12 @@ service cloud.firestore {
     // Personal data (email, real name, sign-in details) is never here: it's encrypted in identityPrivate,
     // which, like passkeys, webauthnChallenges, stepUpGrants, organiserSessions, suspensions, auditChain,
     // stravaLinks (encrypted Strava tokens) and stravaStates, only the server can reach (no rule = no access).
+    // So are a player's privacy zones (privacyZones), how each piece of land was won (claimRecords: times,
+    // devices, sessions), presenceKeys, visits (each player's last visit) and migrations.
     // The public profile (description, pronouns, details shared with all players) is set by the server too,
     // which checks its wording
     function serverTotals() { return ['name', 'nameChangedAt', 'teamId', 'teamJoinedAt', 'questPoints', 'questsWon', 'questsCompleted', 'questsFailed', 'lastSeenAt',
-      'description', 'pronouns', 'shared']; }
+      'description', 'pronouns', 'shared', 'privateLandKm2', 'questingVisibility', 'activeSince', 'activeMode', 'lastActiveAt']; }
     match /players/{uid} {
       allow read: if signedIn();
       allow create: if member() && request.auth.uid == uid
@@ -63,8 +65,28 @@ service cloud.firestore {
 
     // Claims are processed on the server (functions/), which bypasses these rules.
     // Players can read the results but can't write territories, scores or records themselves.
+    // What every player reads holds IDs and scores, not times, devices or sessions (claimRecords)
     match /territories/{id} {
       allow read: if signedIn();
+    }
+    // Land won inside a player's privacy zones: counted, but only the player ever sees it
+    match /privateLand/{id} {
+      allow read: if signedIn() && resource.data.userId == request.auth.uid;
+    }
+    // "Questing now" (identity presence.update writes it): by name only as each player chooses,
+    // to their team or everyone; stats/questing has only an anonymous count
+    match /presence/{uid} {
+      allow read: if organiserNow() || signedIn() && (request.auth.uid == uid
+        || resource.data.visibility == 'everyone'
+        || (resource.data.visibility == 'team' && resource.data.teamId != null && resource.data.teamId == myTeam()));
+    }
+    match /stats/{id} {
+      allow read: if signedIn();
+    }
+    // Runoffs (written by the server): ground two teams claimed at the same time, and the event that
+    // decides it. Only the players in it (and organisers) can read it
+    match /runoffs/{id} {
+      allow read: if organiserNow() || signedIn() && request.auth.uid in resource.data.playerIds;
     }
     // Teams and invitations are created and changed by the server (teamAction)
     match /teams/{id} {

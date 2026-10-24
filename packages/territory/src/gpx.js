@@ -7,7 +7,8 @@ class GPX {
    * Read the track from a GPX file. Uses track points (<trkpt>), falling back
    * to route points (<rtept>); all segments are joined in file order.
    * @param {string} text - GPX XML
-   * @returns {Object} { name, points: [[lat, lng]], times: [ms] | null }
+   * @returns {Object} { name, type, points: [[lat, lng]], times: [ms] | null }
+   *   type is the activity type the file names, if any (e.g. "running"; activity-categories.js)
    *   times is null unless every point has a timestamp
    */
   static parse(text) {
@@ -33,8 +34,10 @@ class GPX {
     if (points.length < 2) throw new Error('No track found in this GPX file');
 
     const nameEl = doc.getElementsByTagName('name')[0];
+    const typeEl = doc.getElementsByTagName('type')[0];
     return {
       name: nameEl ? nameEl.textContent.trim() : null,
+      type: typeEl ? typeEl.textContent.trim() : null,
       points,
       times: times.every(t => t !== null) ? times : null
     };

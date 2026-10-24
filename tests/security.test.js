@@ -16,7 +16,7 @@ function world() {
   const files = {};
   const bucket = { file: name => ({ save: async (text) => { files[name] = text; } }) };
   const vault = createLocalVault();
-  const server = createGameServer({ db: fake.db, FieldValue: fake.FieldValue, logger: quiet, vault, bucket, webauthn: fakeWebauthn });
+  const server = createGameServer({ db: fake.db, FieldValue: fake.FieldValue, logger: quiet, sleep: async () => {}, vault, bucket, webauthn: fakeWebauthn });
   const ctx = (uid, extra = {}) => ({
     uid, signInProvider: 'google.com', ip: '198.51.100.23', userAgent: 'Mozilla/5.0 (Test)', origin: ORIGIN,
     token: { email: `${uid}@example.com`, emailVerified: true, name: `${uid[0].toUpperCase()}${uid.slice(1)} Realname`, authTime: AUTH_TIME },

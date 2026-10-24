@@ -10,8 +10,9 @@ import * as turf from '@turf/turf';
 import './styles.css';
 
 import { QUEST_METRICS, QUEST_SETTLE_GRACE_MS, QuestRules } from '@questconquer/quest-engine';
-import { RULES, TerritoryLib, ConflictResolver, MIN_LEFTOVER_KM2, GPX, flagHolder, landLeaderboard, routeText } from '@questconquer/territory';
-import { captainOf, validateTeamName, displayName } from '@questconquer/identity';
+import { RULES, TerritoryLib, ConflictResolver, MIN_LEFTOVER_KM2, GPX, flagHolder, landLeaderboard, routeText,
+    DEFAULT_CATEGORIES, activityCategories, categoryOf, categoryFromStrava, categoryFromGpxType, RUNOFF_KINDS } from '@questconquer/territory';
+import { captainOf, validateTeamName, displayName, PRESENCE_TIMEOUT_MS } from '@questconquer/identity';
 import { createServices } from './services.js';
 import { isNative, watchLocation, openExternal, recorderStatus, recordedReadings, clearRecorder, devicePlatform, batteryStatus, openBatterySettings } from './native.js';
 import { SITE_URL } from './firebase-config.js';
@@ -24,7 +25,12 @@ const profile = startProfile({
     identity,
     userId: () => userId,
     players: () => players,
-    teamOf: id => teamOf(id)
+    teamOf: id => teamOf(id),
+    mapCenter: () => map.getCenter(),
+    zonesChanged: (zones) => {
+        myZones = zones;
+        invalidate('map');
+    }
 });
 
 // Initialize map
@@ -48,7 +54,6 @@ const GPS_WATCHDOG_MS = 30000;   // No GPS reading for this long while the page 
 const GPS_TIMEOUT_MS = 20000;    // How long the phone may take to produce a reading before reporting an error
 const DAY = 24 * 3600 * 1000;
 const PRESENCE_HEARTBEAT_MS = 60000;      // While recording, refresh "questing now" this often
-const PRESENCE_TIMEOUT_MS = 3 * 60000;    // No refresh for this long = no longer questing (app closed, phone asleep)
 
 // State
 let mode = 'gps';                // 'gps' records a real activity, 'click' draws on the map for testing
@@ -63,11 +68,23 @@ let gpsStats = null;               // Diagnostics for the audit log: what the GP
 let gpsWatch = null;       // the GPS watch (native.js watchLocation): { poll, stop }
 let deviceId = null;       // this device, registered to the player (identity device-key.js)
 let sessionInfo = null;    // { startedAt, mode } as stored on the current session: what its signature covers
+let categories = DEFAULT_CATEGORIES;   // activity categories and their speed limits (organisers' settings)
+let category = null;       // the category chosen for the current or next activity (remembered on this device)
 let startTime = null;
 let clockInterval = null;
 let heartbeatInterval = null;
 let userId = null;
-let allTerritories = [];         // [{ id, userId, userName, teamId, area, type, createdAt, feature }]
+let allTerritories = [];         // [{ id, userId, teamId, area, type, timestamp, feature }]
+let myPrivateLand = [];          // [{ id, area, feature }] this player's land in their privacy zones (only they see it)
+let myZones = [];                // [{ lat, lng, radiusM, label }] this player's privacy zones
+let summarySince;                // the player's previous visit (from check-in), for "since your last visit"
+let ledgerLoaded = false;
+let summaryShown = false;
+let runoffs = [];                // runoffs this player is in (only they and their rivals can read them)
+let presence = {};               // userId -> { activeSince, activeMode, lastActiveAt }: players out now who chose to be shown to this player
+let questingCount = 0;           // how many players are out now, shown by name or not
+let presenceTeam;                // the team the presence subscription was made for
+let stopPresence = null;
 let players = {};                // userId -> { name, teamId }
 let teams = [];                  // [{ id, name, founder, score }]
 let quests = [];                 // [{ id, title, description, type, startsAt, endsAt, includeTestMode, flags }]
@@ -260,9 +277,8 @@ new ResizeObserver(() => {
 
 function playerName(id) {
     if (players[id] && players[id].name) return players[id].name;
-    const territory = allTerritories.find(t => t.userId === id);
     // Players who haven't set a name yet get a short tag, so two of them can be told apart
-    return (territory && territory.userName) || displayName(null, id);
+    return displayName(null, id);
 }
 
 function teamName(id) {
@@ -295,6 +311,7 @@ function invalidate(...parts) {
         if (parts.has('map')) renderTerritories();
         if (parts.has('flags')) renderFlags();
         if (parts.has('panel')) {
+            renderRunoffs();
             renderBanner();
             renderMyStats();
             renderQuests();
@@ -362,7 +379,11 @@ async function enterGame(user) {
     // encrypted). Nicknames are public, so a real name is never used as one: new players, and anyone
     // whose nickname was their real name, are asked to choose one.
     userNameInput.value = '';
-    identity.checkIn().then(async ({ nicknameNeeded }) => {
+    summarySince = undefined;
+    summaryShown = false;
+    identity.checkIn().then(async ({ nicknameNeeded, previousVisitAt }) => {
+        summarySince = previousVisitAt || null;
+        showChangesSince();
         const profile = await identity.profile.load(userId);
         if (profile && profile.name && !userNameInput.value) userNameInput.value = profile.name;
         if (nicknameNeeded) askForNickname();
@@ -526,6 +547,18 @@ $('privacyLink').addEventListener('click', (e) => {
 
 // --- Data: live from the engines ---
 
+// Who's out now by name: the database only returns players who chose to be shown to this one,
+// and teammates depend on the team, so subscribe again when it changes
+function watchPresence(teamId) {
+    if (presenceTeam === teamId) return;
+    presenceTeam = teamId;
+    if (stopPresence) stopPresence();
+    stopPresence = identity.subscribePresence(teamId, (shown) => {
+        presence = shown;
+        invalidate('panel');
+    });
+}
+
 function loadData() {
     territoryClient.subscribeTerritories((list) => {
         allTerritories = list;
@@ -537,6 +570,7 @@ function loadData() {
         players = all;
         const me = players[userId];
         if (me && me.name && !userNameInput.value) userNameInput.value = me.name;
+        watchPresence((me && me.teamId) || null);
         invalidate('map', 'panel');
         profile.teamChanged();   // re-encrypt what's shared with teammates if the team changed
     });
@@ -552,9 +586,29 @@ function loadData() {
         invalidate('flags', 'panel');
     });
 
+    territoryClient.subscribeRunoffs(userId, (list) => {
+        runoffs = list;
+        invalidate('map', 'panel');
+        announceRunoffs();
+    });
+    territoryClient.subscribePrivateLand(userId, (list) => {
+        myPrivateLand = list;
+        invalidate('map');
+    });
+    identity.subscribeQuestingCount((count) => {
+        questingCount = count;
+        invalidate('panel');
+    });
+    identity.privacy.zones().then((zones) => {
+        myZones = zones;
+        invalidate('map');
+    }).catch(error => console.warn('Failed to load privacy zones:', error));
+
     territoryClient.subscribeLedger((list) => {
         ledger = list;
+        ledgerLoaded = true;
         invalidate('panel');
+        showChangesSince();
     });
 
     territoryClient.subscribeActivities((list) => {
@@ -629,10 +683,6 @@ function teammateIds() {
     return Object.keys(players).filter(id => id !== userId && players[id].teamId === teamId);
 }
 
-function savePlayer(fields) {
-    return identity.profile.save(userId, fields);
-}
-
 function askForNickname() {
     userNameInput.placeholder = 'Choose a nickname (not your real name)';
     showToast('Choose a nickname: other players see it, so don\'t use your real name.', 'play');
@@ -704,6 +754,13 @@ startBtn.addEventListener('click', async () => {
         showMessage('Geolocation not supported', 'error');
         return;
     }
+    // Each kind of activity has its own speed limit, so ask before the first one
+    if (mode === 'gps' && !category) {
+        showMessage('Choose what you\'re doing (walk, run, cycle…) first', 'error');
+        if (isMobile()) openMenu('play');
+        $('categorySelect').focus();
+        return;
+    }
     clearGpx();
     hideResumeCard();
     showMessage('', '');
@@ -711,6 +768,7 @@ startBtn.addEventListener('click', async () => {
     const startedAt = Date.now();
     session = territoryClient.startSession({
         userId, userName: userNameInput.value.trim(), teamId: teamOf(userId), mode, startedAt,
+        category: mode === 'gps' ? category : 'run',
         device: navigator.userAgent.slice(0, 200),
         // The iPhone app may upload nothing while the phone is locked: the server waits longer for it
         recorder: isNative() ? 'native' : 'browser',
@@ -744,11 +802,11 @@ function beginRecording(startedAt, points, times, { resumed = false } = {}) {
     if (isMobile()) closeMenu();
     // Mark this player as questing now, and keep refreshing it while the activity runs
     const now = Date.now();
-    if (userId) savePlayer({ activeSince: startedAt, activeMode: mode, lastActiveAt: now }).catch(error => console.error('Failed to save player:', error));
+    const showOut = () => identity.presence.update({ active: true, mode, startedAt })
+        .catch(error => console.error('Failed to refresh presence:', error));
+    if (userId) showOut();
     clearInterval(heartbeatInterval);
-    heartbeatInterval = setInterval(() => {
-        savePlayer({ lastActiveAt: Date.now() }).catch(error => console.error('Failed to refresh presence:', error));
-    }, PRESENCE_HEARTBEAT_MS);
+    heartbeatInterval = setInterval(showOut, PRESENCE_HEARTBEAT_MS);
     active = true;
     routePoints = [];
     routeTimes = [];
@@ -1055,12 +1113,13 @@ function updateStats() {
     // Live speed (GPS only): once over the limit for a minute the activity can't count
     if (mode === 'gps') {
         const mph = TerritoryLib.recentSpeedMph(routePoints, routeTimes);
+        const limit = categoryOf(category, categories);
         speedEl.textContent = `${mph.toFixed(1)} mph`;
-        speedEl.style.color = mph > RULES.MAX_SPEED_MPH ? '#ef4444' : '';
+        speedEl.style.color = mph > limit.maxSpeedMph ? '#ef4444' : '';
         const fullWindow = routeTimes[routeTimes.length - 1] - routeTimes[0] >= RULES.SPEED_WINDOW_S * 1000;
-        if (mph > RULES.MAX_SPEED_MPH && fullWindow && !speedWarned) {
+        if (mph > limit.maxSpeedMph && fullWindow && !speedWarned) {
             speedWarned = true;
-            speedWarningEl.textContent = `🚫 ${mph.toFixed(1)} mph is over the ${RULES.MAX_SPEED_MPH} mph limit for human-powered movement. This activity won't claim land or count for quests.`;
+            speedWarningEl.textContent = `🚫 ${mph.toFixed(1)} mph is over the ${limit.maxSpeedMph} mph limit for ${limit.label.toLowerCase()}. This activity won't claim land or count for quests.`;
             speedWarningEl.style.display = 'block';
             if (isMobile()) showToast(speedWarningEl.textContent, 'play');
         }
@@ -1087,6 +1146,7 @@ function updateClock() {
 
 function setControlsActive(isActive) {
     startBtn.disabled = isActive;
+    $('categorySelect').disabled = isActive;
     finishBtn.disabled = !isActive;
     cancelBtn.disabled = !isActive;
     userNameInput.disabled = isActive;
@@ -1105,7 +1165,7 @@ function setControlsActive(isActive) {
  */
 function stopActivity() {
     if (active && userId) {
-        savePlayer({ activeSince: null, lastActiveAt: Date.now() }).catch(error => console.error('Failed to clear presence:', error));
+        identity.presence.update({ active: false }).catch(error => console.error('Failed to clear presence:', error));
     }
     clearInterval(heartbeatInterval);
     active = false;
@@ -1189,9 +1249,9 @@ function watchSessionResult(sessionId) {
         lastShown = text;
     };
     territoryClient.watchSession(sessionId, ({ state, result }) => {
-        if (state === 'done') show(result.reason || 'Activity processed', result.result === 'claimed' ? 'success' : 'error');
+        if (state === 'done') show(result.reason || 'Activity processed', result.result === 'claimed' ? 'success' : result.result === 'runoff' ? '' : 'error');
         else if (state === 'saved-offline') show('Saved on this device. It will be submitted when you have a connection.', '');
-        else show('Submitted. The server is checking your route…', '');
+        else show('Submitted. The server is checking your route (and, for a minute, whether anyone else finished the same ground with you)…', '');
     });
 }
 
@@ -1283,6 +1343,7 @@ resumeCard.addEventListener('click', async (e) => {
             modeInputs.forEach(input => input.checked = input.value === mode);
             session = resumed.recorder;
             sessionInfo = { startedAt: data.startedAt, mode: data.mode };
+            if (data.category) setCategory(data.category);
             logEvent('activity_resume', { mode, sessionId, points: points.length });
             // The app's recorder carries on with what it kept; its readings after the last upload are added
             beginRecording(data.startedAt, points, times, { resumed: true });
@@ -1305,7 +1366,9 @@ $('gpxInput').addEventListener('change', async (e) => {
     clearGpx();
     try {
         const parsed = GPX.parse(await file.text());
-        gpxUpload = { ...parsed, fileName: file.name, trackId: GPX.trackId(parsed.points, parsed.times) };
+        gpxUpload = { ...parsed, fileName: file.name, trackId: GPX.trackId(parsed.points, parsed.times),
+            // The kind of activity the file says; otherwise the one chosen on Play (it can be changed below)
+            category: categoryFromGpxType(parsed.type) || category || 'run' };
         gpxUpload.check = checkGpx(gpxUpload);
         renderGpxResult();
         drawGpx();
@@ -1338,8 +1401,9 @@ $('gpxInput').addEventListener('change', async (e) => {
  */
 function checkGpx(upload) {
     const { points, times } = upload;
+    const limit = categoryOf(upload.category, categories);
     const stats = TerritoryLib.routeStats(points, times);
-    const speed = times ? TerritoryLib.checkSpeed(points, times) : null;
+    const speed = times ? TerritoryLib.checkSpeed(points, times, limit.maxSpeedMph) : null;
     const territory = TerritoryLib.buildTerritory(points);
     const rulesIssues = [];
     const blockers = [];
@@ -1348,7 +1412,8 @@ function checkGpx(upload) {
     if (times && stats.durationS > RULES.TIME_LIMIT_HOURS * 3600) {
         rulesIssues.push(`Longer than ${RULES.TIME_LIMIT_HOURS} hours (${QuestRules.formatDuration(stats.durationS * 1000)})`);
     }
-    const plan = ConflictResolver.planClaim(points, allTerritories, userId, teammateIds(), times);
+    const plan = ConflictResolver.planClaim(points, allTerritories, userId, teammateIds(), times,
+        { maxSpeedMph: limit.maxSpeedMph, category: limit.label.toLowerCase() });
     if (!plan.valid) {
         rulesIssues.push(...plan.errors);
     } else {
@@ -1409,6 +1474,10 @@ function renderGpxResult() {
             <dt>Duration</dt><dd>${st.durationS != null ? QuestRules.formatDuration(st.durationS * 1000) : '-'}</dd>
             <dt>GPS points</dt><dd>${st.points}</dd>
             <dt>Largest gap</dt><dd>${st.largestGapS != null ? `${st.largestGapS}s${st.gapsOver60s ? ` (${st.gapsOver60s} gap${st.gapsOver60s === 1 ? '' : 's'} over 1 min)` : ''}` : '-'}</dd>
+            <dt>Activity</dt><dd>${upload.stravaId
+                ? escapeHtml(categoryOf(upload.category, categories).label)
+                : `<select data-gpx-category aria-label="Kind of activity">${categories.map(c => `<option value="${escapeHtml(c.id)}" ${c.id === upload.category ? 'selected' : ''}>${escapeHtml(c.label)}</option>`).join('')}</select>`}
+                <small>(limit ${categoryOf(upload.category, categories).maxSpeedMph} mph)</small></dd>
             <dt>Top speed</dt><dd>${check.maxSpeedMph != null ? `${check.maxSpeedMph.toFixed(1)} mph (1-min average)` : '-'}</dd>
             <dt>Loops found</dt><dd>${check.loops}${check.loops ? ` (${check.loopPerimeterKm.toFixed(2)} km around, minimum ${RULES.MIN_PERIMETER_KM} km; ${check.enclosedKm2.toFixed(2)} km² covered)` : ''}</dd>
             <dt>End to start</dt><dd>${st.endToStartM} m</dd>
@@ -1446,6 +1515,14 @@ function clearGpx() {
     gpxResult.innerHTML = '';
 }
 
+gpxResult.addEventListener('change', (e) => {
+    if (!e.target.matches('[data-gpx-category]') || !gpxUpload) return;
+    gpxUpload.category = e.target.value;
+    gpxUpload.check = checkGpx(gpxUpload);
+    renderGpxResult();
+    drawGpx();
+});
+
 gpxResult.addEventListener('click', async (e) => {
     const action = e.target.dataset.gpx;
     if (action === 'clear') clearGpx();
@@ -1477,7 +1554,7 @@ function claimGpx(button) {
 
     // The whole route at once; the server makes the claim
     const submitted = territoryClient.submitRoute({
-        userId, userName, teamId: teamOf(userId), mode: 'gpx', startedAt: upload.times[0],
+        userId, userName, teamId: teamOf(userId), mode: 'gpx', startedAt: upload.times[0], category: upload.category,
         gpx: { name: upload.name, fileName: upload.fileName, trackId: upload.trackId },
         device: navigator.userAgent.slice(0, 200),
         deviceId
@@ -1584,7 +1661,8 @@ stravaPanel.addEventListener('click', async (e) => {
             button.textContent = 'Checking…';
             const route = await strava.route(button.dataset.id);
             clearGpx();
-            gpxUpload = { name: route.name, fileName: null, trackId: `strava-${button.dataset.id}`, points: route.points, times: route.times, stravaId: button.dataset.id };
+            gpxUpload = { name: route.name, fileName: null, trackId: `strava-${button.dataset.id}`, points: route.points, times: route.times, stravaId: button.dataset.id,
+                category: categoryFromStrava(route.sportType) || 'run' };
             gpxUpload.check = checkGpx(gpxUpload);
             renderGpxResult();
             drawGpx();
@@ -1613,8 +1691,27 @@ function renderTerritories() {
             <b>${escapeHtml(playerName(t.userId))}</b><br>
             Area: ${t.area.toFixed(2)} km²<br>
             ${t.teamId ? `Won for: ${escapeHtml(teamName(t.teamId))}<br>` : ''}
-            Claimed: ${new Date(t.createdAt).toLocaleString()}
+            ${t.credit ? `Credit shared with ${ConflictResolver.creditSplit(t).slice(1).map(c => `${escapeHtml(playerName(c.userId))} (${c.area.toFixed(2)} km²)`).join(', ')}<br>` : ''}
+            ${t.timestamp ? `Claimed: ${new Date(t.timestamp).toLocaleDateString()}` : ''}
         `).addTo(territoryLayer);
+    }
+    // Ground in this player's open runoffs (only the players in it see this)
+    for (const r of runoffs.filter(x => x.status === 'open')) {
+        const feature = TerritoryLib.deserializeTerritory(r);
+        if (!feature) continue;
+        L.geoJSON(feature, { style: { color: '#f59e0b', fillColor: '#f59e0b', fillOpacity: 0.2, weight: 2, dashArray: '2 6' } })
+            .bindPopup(`<b>⚔️ Runoff ground</b><br>${r.area.toFixed(2)} km², decided ${escapeHtml(new Date(r.endsAt).toLocaleString())}`)
+            .addTo(territoryLayer);
+    }
+    // Only this player sees their privacy zones and the land they hold inside them
+    const mine = getUserColor((players[userId] && players[userId].teamId) || userId);
+    for (const zone of myZones) {
+        L.circle([zone.lat, zone.lng], { radius: zone.radiusM, interactive: false, color: '#475569', weight: 1, dashArray: '4 4', fill: false }).addTo(territoryLayer);
+    }
+    for (const t of myPrivateLand) {
+        L.geoJSON(t.feature, { style: { color: mine, fillColor: mine, fillOpacity: 0.15, weight: 1, dashArray: '4 4' } })
+            .bindPopup(`<b>Your private land</b><br>Area: ${t.area.toFixed(2)} km²<br>In your privacy zone: it counts for you, but only you see it`)
+            .addTo(territoryLayer);
     }
 }
 
@@ -1672,26 +1769,137 @@ function myMarkerIndexes(quest) {
 
 // --- Panel rendering ---
 
-function isQuesting(player, now = Date.now()) {
-    return Boolean(player.activeSince) && now - (player.lastActiveAt || 0) < PRESENCE_TIMEOUT_MS;
+// --- Since your last visit: land won and lost by the player and their team, and who took it ---
+
+function changesSince(since) {
+    const team = teamOf(userId);
+    const recent = ledger.filter(e => e.timestamp > since && e.delta);
+    // Where a taker's claim is: their gain from the same claim
+    const takenTo = e => (recent.find(g => g.delta > 0 && g.userId === e.claimedBy && g.timestamp === e.timestamp) || {}).territoryId || null;
+    const sum = list => list.reduce((s, e) => s + Math.abs(e.delta), 0);
+    const takers = (losses) => {
+        const by = {};
+        for (const e of losses.filter(x => x.claimedBy && x.reason === 'loss')) {
+            const row = by[e.claimedBy] || (by[e.claimedBy] = { userId: e.claimedBy, area: 0, territoryId: null });
+            row.area += -e.delta;
+            row.territoryId = row.territoryId || takenTo(e);
+        }
+        return Object.values(by).sort((a, b) => b.area - a.area);
+    };
+    const mine = recent.filter(e => e.userId === userId);
+    const teammates = team ? recent.filter(e => e.teamId === team && e.userId !== userId) : [];
+    const part = list => ({ won: sum(list.filter(e => e.delta > 0)), lost: sum(list.filter(e => e.delta < 0)), takers: takers(list.filter(e => e.delta < 0)) });
+    return { team, mine: part(mine), teamPart: part(teammates) };
 }
+
+// Once per visit, when the check-in and the ledger are both in
+function showChangesSince() {
+    if (summaryShown || !ledgerLoaded || summarySince === undefined) return;
+    summaryShown = true;
+    if (!summarySince) return;   // first visit
+    const { team, mine, teamPart } = changesSince(summarySince);
+    const km2 = n => `${n.toFixed(2)} km²`;
+    const takerRows = list => list.map(t => `<li>${escapeHtml(playerName(t.userId))}${players[t.userId] && players[t.userId].teamId ? ` (${escapeHtml(teamName(players[t.userId].teamId))})` : ''} took ${km2(t.area)}${t.territoryId ? ` · <a href="#" data-show-territory="${escapeHtml(t.territoryId)}">show</a>` : ''}</li>`).join('');
+    const section = (title, p) => (p.won || p.lost ? `
+        <h4>${title}</h4>
+        <p>${p.won ? `🟢 Won ${km2(p.won)}` : ''}${p.won && p.lost ? ' · ' : ''}${p.lost ? `🔴 Lost ${km2(p.lost)}` : ''}</p>
+        ${p.takers.length ? `<ul>${takerRows(p.takers)}</ul>` : ''}` : '');
+    const body = section('You', mine) + (team ? section(`Your team, ${escapeHtml(teamName(team))} (your teammates)`, teamPart) : '');
+    if (!body) return;
+    $('sinceTitle').textContent = `Since your last visit (${new Date(summarySince).toLocaleString()})`;
+    $('sinceBody').innerHTML = body;
+    $('sinceDialog').showModal();
+}
+
+$('sinceClose').addEventListener('click', () => $('sinceDialog').close());
+$('sinceBody').addEventListener('click', (e) => {
+    const link = e.target.closest('[data-show-territory]');
+    if (!link) return;
+    e.preventDefault();
+    const t = allTerritories.find(x => x.id === link.dataset.showTerritory);
+    $('sinceDialog').close();
+    if (!t) return showToast('That land has changed hands again since', 'play');
+    if (isMobile()) closeMenu();
+    const bannerBottom = $('statsBanner').getBoundingClientRect().bottom;
+    map.fitBounds(L.geoJSON(t.feature).getBounds(), {
+        paddingTopLeft: [30, bannerBottom + 20],
+        paddingBottomRight: [isMobile() ? 30 : panel.offsetWidth + 46, 30]
+    });
+});
+
+// --- Runoffs: ground claimed by two teams at the same time, decided by an event (runoffs.js) ---
+
+const RUNOFF_SHOW_DECIDED_MS = 7 * 24 * 3600e3;
+
+function runoffText(r) {
+    const kind = RUNOFF_KINDS[r.kind];
+    const rivals = r.playerIds.filter(id => id !== userId)
+        .map(id => `${playerName(id)}${r.teams && r.teams[id] ? ` (${teamName(r.teams[id])})` : ''}`).join(', ');
+    const result = id => (r.results && typeof r.results[id] === 'number' ? kind.format(r.results[id]) : 'nothing yet');
+    if (r.status === 'decided') {
+        const how = r.decidedBy === 'tie' ? ' A tie: it went to the first claim.' : r.decidedBy === 'no-result' ? ' Nobody completed the event, so it went to the first claim.' : '';
+        const won = r.winnerId === userId;
+        return { title: won ? '🏆 You won a runoff' : `Runoff lost to ${escapeHtml(playerName(r.winnerId))}`,
+            body: `${escapeHtml(r.label)}: ${r.playerIds.map(id => `${escapeHtml(id === userId ? 'you' : playerName(id))} ${escapeHtml(result(id))}`).join(', ')}.${how} ${won ? `${(r.awardedArea || 0).toFixed(2)} km² is yours.` : ''}` };
+    }
+    return { title: `⚔️ Runoff with ${escapeHtml(rivals)}`,
+        body: `You both claimed ${r.area.toFixed(2)} km² (outlined in orange) at the same time. It goes to ${escapeHtml(kind.describe(r.hours))}: ends ${escapeHtml(new Date(r.endsAt).toLocaleString())}. Until then it stays as it was. Best so far: you ${escapeHtml(result(userId))}; ${r.playerIds.filter(id => id !== userId).map(id => `${escapeHtml(playerName(id))} ${escapeHtml(result(id))}`).join(', ')}. A tie, or nobody completing it, gives it to the first claim.` };
+}
+
+const visibleRunoffs = () => runoffs.filter(r => r.status === 'open' || (r.status === 'decided' && Date.now() - (r.decidedAt || 0) < RUNOFF_SHOW_DECIDED_MS))
+    .sort((a, b) => (a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1) || b.startsAt - a.startsAt);
+
+function renderRunoffs() {
+    $('runoffList').innerHTML = visibleRunoffs().map((r) => {
+        const { title, body } = runoffText(r);
+        return `<div class="runoff-card"><h4>${title}</h4><div>${body}</div></div>`;
+    }).join('');
+}
+
+// At sign-in (and when one starts or is decided): a prompt with runoffs this player hasn't seen yet
+function announceRunoffs() {
+    let seen = {};
+    try { seen = JSON.parse(storageGet('tc.runoffsSeen') || '{}'); } catch (error) { seen = {}; }
+    const fresh = visibleRunoffs().filter(r => seen[r.id] !== r.status);
+    if (!fresh.length) return;
+    $('runoffDialogBody').innerHTML = fresh.map((r) => {
+        const { title, body } = runoffText(r);
+        return `<div class="runoff-card"><h4>${title}</h4><div>${body}</div></div>`;
+    }).join('');
+    for (const r of fresh) seen[r.id] = r.status;
+    storageSet('tc.runoffsSeen', JSON.stringify(seen));
+    if (!$('runoffDialog').open) $('runoffDialog').showModal();
+}
+$('runoffDialogClose').addEventListener('click', () => $('runoffDialog').close());
+
+// Out now, for players who chose to be shown to this player (presence.update; database rules)
+function isQuesting(id, now = Date.now()) {
+    const p = presence[id];
+    return Boolean(p && p.activeSince) && now - (p.lastActiveAt || 0) < PRESENCE_TIMEOUT_MS;
+}
+
+const privateTotals = () => Object.fromEntries(Object.entries(players).map(([id, p]) => [id, p.privateLandKm2 || 0]));
 
 // Live stats banner: questors, questing now, leaders and your rank, plus the full ranks dropdown
 function renderBanner() {
     const now = Date.now();
-    const questing = Object.entries(players)
-        .filter(([, p]) => isQuesting(p, now))
+    const shown = { ...presence };
+    // This player always sees themselves, whoever else they're shown to
+    if (active && userId && !shown[userId]) shown[userId] = { activeSince: startTime || now, activeMode: mode, lastActiveAt: now };
+    const questing = Object.entries(shown)
+        .filter(([id, p]) => p.activeSince && now - (p.lastActiveAt || 0) < PRESENCE_TIMEOUT_MS)
         .sort((a, b) => a[1].activeSince - b[1].activeSince);
+    const unnamed = Math.max(0, questingCount - questing.length);
     $('statQuestors').textContent = Object.keys(players).length;
-    $('statQuesting').textContent = questing.length;
-    $('questingList').innerHTML = questing.length === 0 ? '<div class="empty">Nobody is out right now</div>' : questing.map(([id, p]) => `
+    $('statQuesting').textContent = Math.max(questingCount, questing.length);
+    $('questingList').innerHTML = (questing.length === 0 && !unnamed ? '<div class="empty">Nobody is out right now</div>' : questing.map(([id, p]) => `
         <div class="leaderboard-item ${id === userId ? 'me' : ''}">
-            <span>${escapeHtml(playerName(id))}${p.teamId ? ` · ${escapeHtml(teamName(p.teamId))}` : ''}</span>
+            <span>${escapeHtml(playerName(id))}${players[id] && players[id].teamId ? ` · ${escapeHtml(teamName(players[id].teamId))}` : ''}</span>
             <span>${p.activeMode === 'click' ? 'test · ' : ''}${QuestRules.formatDuration(now - p.activeSince)}</span>
         </div>
-    `).join('');
+    `).join('')) + (unnamed ? `<div class="empty">${questing.length ? '+ ' : ''}${unnamed} player${unnamed > 1 ? 's' : ''} out who ${unnamed > 1 ? "aren't" : "isn't"} shown by name</div>` : '');
 
-    const leaders = landLeaderboard(allTerritories, Infinity);
+    const leaders = landLeaderboard(allTerritories, Infinity, privateTotals());
     $('playerRanks').innerHTML = leaders.length === 0 ? '<div class="empty">No territories yet</div>' : leaders.slice(0, 20).map(entry => `
         <div class="leaderboard-item ${entry.playerId === userId ? 'me' : ''}">
             <span>${entry.rank}. ${escapeHtml(playerName(entry.playerId))}</span>
@@ -1747,12 +1955,12 @@ ranksToggle.addEventListener('click', () => {
 
 // Best effort: clear "questing now" if the page is closed mid-activity (the timeout covers the rest)
 window.addEventListener('pagehide', () => {
-    if (active && userId) savePlayer({ activeSince: null, lastActiveAt: Date.now() });
+    if (active && userId) identity.presence.update({ active: false }).catch(() => {});
 });
 
 function renderMyStats() {
     const mine = allTerritories.filter(t => t.userId === userId);
-    $('myLand').textContent = mine.reduce((sum, t) => sum + t.area, 0).toFixed(2);
+    $('myLand').textContent = landHeld(userId).toFixed(2);
     $('myTerritories').textContent = mine.length;
     $('myDistance').textContent = activities
         .filter(a => a.userId === userId && a.counted)
@@ -1898,9 +2106,18 @@ function questRecords() {
 // Quest wording comes from the engine, so the admin quest builder's preview matches these cards
 const formatQuestValue = (quest, value) => QuestRules.formatValue(quest, value);
 
+const categoryLabels = () => Object.fromEntries(categories.map(c => [c.id, c.label]));
+
 function questChips(quest) {
-    return QuestRules.ruleChips(quest, { paymentsEnabled })
+    return QuestRules.ruleChips(quest, { paymentsEnabled, categoryLabels: categoryLabels() })
         .map(chip => `<span class="chip-rule">${escapeHtml(chip)}</span>`).join('');
+}
+
+// Every rule of the quest in plain words: open on quests the player hasn't joined, so they read it first
+function questRules(quest, open) {
+    const lines = QuestRules.ruleText(quest, { paymentsEnabled, categoryLabels: categoryLabels() });
+    return `<details class="quest-rules" ${open ? 'open' : ''}><summary>How this quest works</summary>
+        <ul>${lines.map(line => `<li>${escapeHtml(line)}</li>`).join('')}</ul></details>`;
 }
 
 function questCard(raw, status, now, standingsIn = null, { available = false, finishing = false } = {}) {
@@ -1977,6 +2194,7 @@ function questCard(raw, status, now, standingsIn = null, { available = false, fi
             ${quest.description ? `<p>${escapeHtml(quest.description)}</p>` : ''}
             <div class="quest-goal">${escapeHtml(QuestRules.describeGoal(quest))}</div>
             <div class="quest-chips">${questChips(quest)}</div>
+            ${questRules(quest, available)}
             ${available ? `<div class="quest-entry-cost">${escapeHtml(entryText(quest))}</div>` : ''}
             ${available && standings.length ? `<div class="quest-meta">${standings.length} ${quest.participants === 'teams' ? 'team' : 'player'}${standings.length === 1 ? '' : 's'} taking part</div>` : ''}
             ${teamless}
@@ -2084,8 +2302,11 @@ function announceInvites() {
     storageSet('tc.invitesSeen', String(Math.max(seen, ...invites.map(i => i.createdAt || 0))));
 }
 
+// Land on the map (with shares of teammates' land) plus land in the player's privacy zones (counted, not shown)
 function landHeld(id) {
-    return allTerritories.filter(t => t.userId === id).reduce((sum, t) => sum + t.area, 0);
+    const shown = allTerritories.reduce((sum, t) => sum + ConflictResolver.creditSplit(t)
+        .filter(share => share.userId === id).reduce((s, share) => s + share.area, 0), 0);
+    return shown + ((players[id] && players[id].privateLandKm2) || 0);
 }
 
 let lastTeamPageHtml = '';
@@ -2152,7 +2373,7 @@ function teamView(team) {
 
     const memberRows = members.map(([id, p]) => `
         <div class="team-row ${id === userId ? 'me' : ''}">
-            <span>${isQuesting(p, now) ? '<span class="live-dot" title="Questing now"></span>' : ''}<a href="#" data-profile="${escapeHtml(id)}"><b>${escapeHtml(playerName(id))}</b></a>${id === captainId ? ' 👑' : ''}
+            <span>${isQuesting(id, now) ? '<span class="live-dot" title="Questing now"></span>' : ''}<a href="#" data-profile="${escapeHtml(id)}"><b>${escapeHtml(playerName(id))}</b></a>${id === captainId ? ' 👑' : ''}
                 <br><small>${landHeld(id).toFixed(2)} km² held · ${Math.round(p.questPoints || 0)} quest pts · ${p.questsWon || 0}W ${p.questsFailed || 0}F</small></span>
             <span>${amCaptain && id !== userId ? `
                 <button class="small secondary" data-team-action="makeCaptain" data-user="${id}">Make captain</button>
@@ -2338,7 +2559,33 @@ function applySettings(settings) {
     RULES.MIN_PERIMETER_KM = km > 0 ? km : DEFAULT_MIN_PERIMETER_KM;
     paymentsEnabled = Boolean(settings && settings.paymentsEnabled);
     document.querySelectorAll('.rule-min-perimeter').forEach(el => el.textContent = RULES.MIN_PERIMETER_KM);
+    categories = activityCategories(settings);
+    if (category && !categories.some(c => c.id === category)) category = null;
+    renderCategories();
 }
+
+// --- Activity categories: each has its own speed limit; the choice is remembered on this device ---
+
+function setCategory(id) {
+    category = categories.some(c => c.id === id) ? id : null;
+    if (category) storageSet('tc.category', category);
+    renderCategories();
+}
+
+function renderCategories() {
+    const select = $('categorySelect');
+    const chosen = categories.find(c => c.id === category);
+    select.innerHTML = (chosen ? '' : '<option value="">Choose…</option>')
+        + categories.map(c => `<option value="${escapeHtml(c.id)}" ${c.id === category ? 'selected' : ''}>${escapeHtml(c.label)}</option>`).join('');
+    select.disabled = active;
+    $('categoryHint').textContent = chosen ? `Top speed ${chosen.maxSpeedMph} mph: faster than that for a minute and the activity doesn't count` : '';
+    document.querySelectorAll('.rule-categories').forEach((el) => {
+        el.textContent = categories.map(c => `${c.label} ${c.maxSpeedMph} mph`).join(', ');
+    });
+}
+
+$('categorySelect').addEventListener('change', e => setCategory(e.target.value));
+category = storageGet('tc.category');
 
 applySettings(null);
 

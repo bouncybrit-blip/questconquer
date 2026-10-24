@@ -10,7 +10,7 @@ const AUTH_TIME = Date.now() - 60e3;   // when the test accounts signed in
 
 function world() {
   const fake = createFakeFirestore();
-  const server = createGameServer({ db: fake.db, FieldValue: fake.FieldValue, logger: quiet, vault: createLocalVault() });
+  const server = createGameServer({ db: fake.db, FieldValue: fake.FieldValue, logger: quiet, sleep: async () => {}, vault: createLocalVault() });
   const ctx = uid => ({ uid, signInProvider: 'password', ip: '192.0.2.1', userAgent: 'Test', token: { authTime: AUTH_TIME } });
   return {
     ...fake, ...server,

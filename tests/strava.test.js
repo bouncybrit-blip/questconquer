@@ -72,7 +72,7 @@ function world() {
   const fake = createFakeFirestore();
   const strava = fakeStrava();
   const server = createGameServer({
-    db: fake.db, FieldValue: fake.FieldValue, logger: quiet, vault: createLocalVault(),
+    db: fake.db, FieldValue: fake.FieldValue, logger: quiet, sleep: async () => {}, vault: createLocalVault(),
     strava: { config: () => ({ clientId: '12345', clientSecret: 'shh-secret', origins: [ORIGIN] }), fetch: strava.fetch }
   });
   const op = (uid, name, payload = {}, extra = {}) => server.strava.api.handle(name, payload, { uid, signInProvider: 'password', origin: ORIGIN, ...extra });
