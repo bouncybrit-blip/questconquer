@@ -105,6 +105,10 @@
                 <label><input type="radio" name="mode" value="gps" checked> GPS</label>
                 <label><input type="radio" name="mode" value="click"> Click (test)</label>
             </div>
+            <label class="field category-row">What are you doing?
+                <select id="categorySelect"></select>
+                <small id="categoryHint" class="quest-meta"></small>
+            </label>
             <div id="status" class="status">Ready to start</div>
             <button id="startBtn" class="start desktop-only">Start</button>
             <button id="finishBtn" class="finish desktop-only" disabled>Finish &amp; Submit</button>
@@ -121,6 +125,7 @@
             </div>
             <div id="message" class="message"></div>
             <div id="resumeCard" class="gpx-result" hidden></div>
+            <div id="runoffList"></div>
 
             <div class="gpx-upload">
                 <label class="gpx-button">
@@ -164,6 +169,9 @@
             <h3>Private details</h3>
             <div id="profilePrivate"></div>
 
+            <h3>Location privacy</h3>
+            <div id="profileLocation"></div>
+
             <h3>Your devices</h3>
             <p class="quest-meta">Each phone or browser you play on signs the activities it records, so a disputed claim can be checked against the device that recorded it.</p>
             <div id="profileDevices"></div>
@@ -185,15 +193,18 @@
 
         <section id="tab-help" class="tab help">
             <h3>How to play</h3>
-            <p>Move under your own power (walk, run, cycle, swim, skate, paddle, wheel…) and claim the land your loops enclose, plus the 3 m wide path you travelled.</p>
+            <p>Move under your own power (walk, run, cycle, swim, skate, paddle, wheel…) and claim the land your loops enclose, plus the 3 m wide path you travelled between them.</p>
 
             <h3>Claiming land</h3>
             <ul>
                 <li><b>Loops:</b> every loop counts, whenever your route crosses itself or comes back within 10 m of where it has been. You can finish anywhere, so loop the park and carry on to the café.</li>
                 <li><b>Your first territory</b> must include a loop.</li>
                 <li><b>Crossovers:</b> if your route crosses itself along intersecting streets or trails, every pocket it encloses counts.</li>
-                <li><b>Out-and-backs</b> (like a dead-end street) count as a 3 m wide strip. A walk that is only out-and-back never claims land on its own, because it has no loop; it only adds to a loop or expansion.</li>
-                <li><b>Expansion:</b> once you own land, leave your (or a teammate's) boundary and come back to it anywhere. You get everything enclosed between your route and the boundary. If it touches only a teammate's land, it goes to them.</li>
+                <li><b>Out-and-backs</b> (like a dead-end street) between your loops count as a 3 m wide strip. A walk that is only out-and-back never claims land on its own, because it has no loop; it only adds to a loop or expansion.</li>
+                <li><b>Getting there doesn't count:</b> the way to your first loop and back from your last isn't claimed, so your land never leads to where you started or finished (often home).</li>
+                <li><b>Privacy zones:</b> set up to three in Profile → Location privacy (e.g. around home). Land you claim inside one counts for you and your team, but nobody else sees it on the map, and it can't be taken.</li>
+                <li><b>Expansion:</b> leave your (or a teammate's) boundary and come back to it anywhere. You get everything enclosed between your route and the boundary. New players with no land of their own can expand a teammate's.</li>
+                <li><b>Shared credit:</b> an expansion that touches only a teammate's land joins their territory, and you share the credit: half its area counts for you, half for them, and all of it for the team. If that land is taken, you both lose your share.</li>
                 <li><b>Minimum loop:</b> the loops you make in one activity must measure at least <span class="rule-min-perimeter">3</span> km around in total, measured along your path. Several smaller loops joined by out-and-back stretches add up, but the out-and-back stretches themselves don't count towards it.</li>
                 <li><b>Expansions</b> must be at least <span class="rule-min-perimeter">3</span> km walked. A shorter walk doesn't count, even if it would add land.</li>
                 <li><b>Scoring:</b> what you capture is the area inside your loops (plus the path itself), not the distance you walked.</li>
@@ -203,6 +214,7 @@
             <h3>Taking land</h3>
             <ul>
                 <li><b>Newest claim wins:</b> a claim takes all the ground it covers from other teams.</li>
+                <li><b>Runoffs:</b> if a player from another team claims the same ground at the same time as you (finishing within a minute of each other), neither of you gets it straight away. A runoff decides, for example the fastest 100 m in the next 48 hours, and the winner gets it for their team. Until then the ground stays as it was. A tie, or nobody completing the runoff, gives it to the first claim. Teammates never have a runoff: the team gets the ground.</li>
                 <li><b>Breakthrough:</b> a loop that crosses another team's border takes the part inside your loop; they keep the rest.</li>
                 <li><b>Resistance:</b> a loop entirely inside another team's land cuts out an enclave for you.</li>
                 <li><b>GPS wobble:</b> overlaps of 10 m or less along a border don't count as an attack.</li>
@@ -217,7 +229,7 @@
 
             <h3>Fair play</h3>
             <ul>
-                <li><b>Human power only:</b> averaging over 15 mph for any minute voids the activity. It won't claim land or count for quests.</li>
+                <li><b>Human power only:</b> choose what you're doing when you start. Each kind of activity has its own top speed (<span class="rule-categories">Walk or hike 8 mph, Run 15 mph, Cycle 30 mph…</span>); going faster for a minute voids the activity, so it won't claim land or count for quests. Imports from Strava or GPX files use the kind of activity they recorded.</li>
                 <li><b>Time limit:</b> finish within 8 hours of starting.</li>
                 <li><b>Nothing gets lost:</b> your route is saved to the server as you go. If the app closes or your phone loses signal, you can resume when you reopen it. An activity that stops sending data for an hour is finished automatically with the route received so far.</li>
                 <li><b>GPX uploads:</b> activities recorded with another app or device can be uploaded and claimed within 48 hours of finishing, once per file. The file must include timestamps so the speed and time limits can be checked.</li>
@@ -231,7 +243,7 @@
             </ul>
 
             <h3>Quests</h3>
-            <p>Organisers publish time-limited quests: most territory gained, most distance, capture the flag. In capture the flag, enclose a 🚩 in your territory to hold it. The longest total hold wins. Distance counts from every valid activity, whether or not it claimed land.</p>
+            <p>Organisers publish time-limited quests: most territory gained, most distance, capture the flag. In capture the flag, enclose a 🚩 in your territory to hold it: depending on the quest, the longest total hold wins, or whoever holds it when the quest ends. Each quest card explains its rules under "How this quest works". Distance counts from every valid activity, whether or not it claimed land.</p>
 
             <div id="helpTesting" hidden>
             <h3>Testing (organisers)</h3>
@@ -264,6 +276,18 @@
             <li>Your private details below are different: only you can read those.</li>
         </ul>
         <button type="button" class="small finish" id="accountInfoCloseBtn">OK</button>
+    </dialog>
+
+    <dialog id="sinceDialog" class="info-dialog">
+        <h3 id="sinceTitle">Since your last visit</h3>
+        <div id="sinceBody"></div>
+        <button type="button" class="small finish" id="sinceClose">OK</button>
+    </dialog>
+
+    <dialog id="runoffDialog" class="info-dialog">
+        <h3>Runoffs</h3>
+        <div id="runoffDialogBody"></div>
+        <button type="button" class="small finish" id="runoffDialogClose">OK</button>
     </dialog>
 
     <dialog id="recoveryDialog" class="info-dialog">

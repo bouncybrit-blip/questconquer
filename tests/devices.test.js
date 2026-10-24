@@ -14,7 +14,7 @@ const AUTH_TIME = Date.now() - 60e3;
 
 function world() {
   const fake = createFakeFirestore();
-  const server = createGameServer({ db: fake.db, FieldValue: fake.FieldValue, logger: quiet, vault: createLocalVault(), webauthn: fakeWebauthn,
+  const server = createGameServer({ db: fake.db, FieldValue: fake.FieldValue, logger: quiet, sleep: async () => {}, vault: createLocalVault(), webauthn: fakeWebauthn,
     authAdmin: { getUser: async () => ({ metadata: {}, providerData: [] }), deleteUser: async () => {} } });
   const ctx = uid => ({ uid, signInProvider: 'google.com', ip: '192.0.2.1', userAgent: 'Test', origin: ORIGIN, token: { authTime: AUTH_TIME } });
   const identityOp = (uid, op, payload = {}) => server.identity.api.handle(op, payload, ctx(uid));
@@ -87,10 +87,10 @@ describe('devices', () => {
     expect(mine.find(d => d.deviceId === laptop.deviceId).retiredAt).toBe(null);
   });
 
-  test('a signed activity is verified, and the device is recorded on the activity, the session and the audit log', async () => {
+  test('a signed activity is verified, and the device is recorded on the session and the audit log (not on what other players read)', async () => {
     const session = await recordActivity(w, { id: 'run1', userId: 'pat', key: phone });
     expect(session.signatureStatus).toBe('verified');
-    expect(w.docs('activities').find(a => a.sessionId === 'run1')).toMatchObject({ deviceId: phone.deviceId, signature: 'verified' });
+    expect(w.docs('activities').some(a => 'deviceId' in a || 'signature' in a || 'sessionId' in a)).toBe(false);
     expect(w.events().find(e => e.type === 'activity_finish' && e.sessionId === 'run1')).toMatchObject({ deviceId: phone.deviceId, signature: 'verified' });
   });
 
@@ -102,7 +102,7 @@ describe('devices', () => {
     const stranger = await makeDeviceKey();   // never registered to Pat
     expect((await recordActivity(w, { id: 'run5', userId: 'pat', key: stranger })).signatureStatus).toBe('unknown_device');
     // Unsigned activities still count: the claim isn't refused for it
-    expect(w.docs('activities').find(a => a.sessionId === 'run4')).toMatchObject({ signature: 'unsigned' });
+    expect(w.get('sessions/run4').result.result).not.toBe('error');
   });
 
   test('the organisers\' record shows each device, who else used it, and the device behind each activity', async () => {

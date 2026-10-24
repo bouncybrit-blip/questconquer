@@ -12,7 +12,18 @@
  * the quest service: quest events from claims and activities, and the records quests read
  * (questRecordSources: activities, ledger, territories).
  *
- * Storage: territories, ledger, activities, conflicts, sessions (+ chunks), settings/game.
+ * Storage: territories, ledger, activities, conflicts, sessions (+ chunks), settings/game; server only:
+ * claimRecords (how each piece of land was won: activity times, device, signature) and privateLand
+ * (land won inside a player's privacy zones: counted, never shown to other players).
+ *
+ * Runoffs (runoffs.js): players from different teams who claim the same ground at the same time
+ * (activities overlapping in time, finishing within RUNOFF_WINDOW_MS) don't get that ground: each
+ * claim leaves it out, and runoffs/{id} (readable by its players) holds it until a runoff event,
+ * picked at random, decides who gets it (resolveRunoffs). A finished activity is processed only once
+ * the window has passed, so players finishing together see each other.
+ *
+ * Privacy: what every player can read holds only IDs (player, team, territory) and what the game shows
+ * or scores. Nicknames come from the player record; times, devices and sessions stay in claimRecords.
  */
 
 import { clean } from '@questconquer/platform';
@@ -20,6 +31,9 @@ import { RULES, TerritoryLib } from './territory-lib.js';
 import { ClaimEngine, NO_QUEST_HOOKS } from './claim-engine.js';
 import { territoryQuestHooks } from './quest-plugin.js';
 import { routeText } from './route-signature.js';
+import { activityCategories, categoryOf } from './activity-categories.js';
+import { ConflictResolver } from './conflict-resolver.js';
+import { RUNOFF_WINDOW_MS, runoffEvents, runoffResult, runoffWinner, isBetter } from './runoffs.js';
 
 const DEFAULT_MIN_PERIMETER_KM = RULES.MIN_PERIMETER_KM;
 const STALE_SESSION_MS = 60 * 60 * 1000;    // No data from the device for an hour: finish the activity with what was received…
@@ -27,17 +41,20 @@ const STALE_SESSION_MS = 60 * 60 * 1000;    // No data from the device for an ho
 // unlocked, so it's only given up on once the activity's time limit (8 hours) has passed, plus an hour
 const NATIVE_GRACE_MS = (RULES.TIME_LIMIT_HOURS + 1) * 60 * 60 * 1000;
 const UNPROCESSED_MS = 5 * 60 * 1000;       // Finished but not picked up after 5 minutes: process it now
+const UPLOAD_GRACE_MS = 15 * 1000;          // After the runoff window, a little longer for the last uploads
 const STUCK_PROCESSING_MS = 15 * 60 * 1000; // Processing for 15 minutes means the run died: retry it
 
 /**
  * @param {Object} deps
  *   db: Firestore (admin), FieldValue
- *   identity: { getPlayer(userId), getPlayers(), addTotals(tx, totals), isSuspended(userId) }
+ *   identity: { getPlayer(userId), getPlayers(), addTotals(tx, totals), isSuspended(userId), privacyZones(userId) }
  *   quests: { allQuests(), recordEvents(tx, events) } or null to run without quests
  *   audit: { log(event) }
  *   logger: { info, warn, error } (optional)
+ *   sleep(ms), random(): replaceable in tests (waiting for simultaneous finishes; picking runoff events)
  */
-function createTerritoryService({ db, FieldValue, identity, quests = null, audit, logger = console }) {
+function createTerritoryService({ db, FieldValue, identity, quests = null, audit, logger = console,
+  sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), random = Math.random }) {
   const questHooks = quests ? territoryQuestHooks : NO_QUEST_HOOKS;
 
   // Game settings (organisers change them on the admin page)
@@ -60,7 +77,7 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
     } catch (error) {
       logger.warn('Skipping territory with invalid geometry', { id: doc.id });
     }
-    return feature ? { id: doc.id, userId: data.userId, userName: data.userName, teamId: data.teamId || null, area: data.area, feature } : null;
+    return feature ? { id: doc.id, userId: data.userId, teamId: data.teamId || null, area: data.area, credit: data.credit || null, feature } : null;
   }
 
   // --- Finished sessions → claims ---
@@ -92,6 +109,12 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
     }
 
     try {
+      // Wait until anyone finishing at the same time has had a chance to upload, so a runoff is spotted
+      // (test-mode drawings don't wait)
+      const finishedAt = session.finishedAt || session.lastActivityAt || 0;
+      const wait = finishedAt + RUNOFF_WINDOW_MS + UPLOAD_GRACE_MS - Date.now();
+      if (wait > 0 && session.mode !== 'click' && !session.autoFinished) await sleep(wait);
+
       const { points, times } = await loadRoute(sessionRef);
       await applySettings();
       // Which device recorded it, and does its signature match the route as stored?
@@ -102,7 +125,11 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
             text: routeText({ sessionId, userId: session.userId, mode: session.mode, startedAt: session.startedAt, finishedAt: session.finishedAt, points, times })
           })
           : 'unsigned';
-      const [players, questList] = await Promise.all([identity.getPlayers(), quests ? quests.allQuests() : []]);
+      const [players, questList, privateZones, settings] = await Promise.all([
+        identity.getPlayers(), quests ? quests.allQuests() : [],
+        identity.privacyZones ? identity.privacyZones(session.userId) : [],
+        gameSettings()
+      ]);
 
       let duplicateGpx = false;
       if (session.mode === 'gpx' && session.gpx && session.gpx.trackId) {
@@ -119,6 +146,7 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
         // The nickname the server holds (checked against the name rules), not what the device sent
         userName: (players[session.userId] && players[session.userId].name) || null,
         mode: session.mode,
+        category: session.category || null,
         startedAt: session.startedAt,
         finishedAt: session.finishedAt || session.lastActivityAt || Date.now(),
         points,
@@ -130,24 +158,50 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
         deviceId: session.deviceId || null,
         signature
       };
+      const categories = activityCategories(settings);
+      const rivalClaims = await findRivalClaims(sessionId, { ...session, finishedAt: activity.finishedAt }, players, categories);
 
       const outcome = await db.runTransaction(async (tx) => {
         // Read every territory inside the transaction, so a claim always works from the latest map
         const territorySnap = await tx.get(db.collection('territories'));
-        const territories = territorySnap.docs.map(readTerritory).filter(Boolean);
+        const territories = territorySnap.docs.map(readTerritory).filter(Boolean)
+          .map(t => ({ ...t, userName: (players[t.userId] && players[t.userId].name) || null }));
+        const privateLand = privateZones.length
+          ? (await tx.get(db.collection('privateLand').where('userId', '==', session.userId))).docs
+            .map(doc => TerritoryLib.deserializeTerritory(doc.data())).filter(Boolean)
+          : [];
+
+        // A runoff one of the rivals already started, to join (read before any write)
+        const runoffRefs = rivalClaims.length
+          ? [...rivalClaims.map(r => r.sessionId), sessionId].map(id => db.collection('runoffs').doc(`runoff-${id}`)) : [];
+        const runoffSnaps = await Promise.all(runoffRefs.map(ref => tx.get(ref)));
 
         const newTerritoryRef = db.collection('territories').doc();
+        const now = Date.now();
         const { outcome, writes } = ClaimEngine.evaluate({
-          activity, territories, players, quests: questList, questHooks, duplicateGpx, newTerritoryId: newTerritoryRef.id, now: Date.now()
+          activity, territories, players, quests: questList, questHooks, duplicateGpx, privateZones, privateLand,
+          categories, rivalClaims, newTerritoryId: newTerritoryRef.id, now
         });
-        applyWrites(tx, writes, newTerritoryRef);
+        applyWrites(tx, writes, newTerritoryRef, sessionId);
+        if (writes.contested) {
+          outcome.runoff = startRunoff(tx, { sessionId, userId: session.userId, players, settings, contested: writes.contested, runoffSnaps, now });
+        }
         tx.update(sessionRef, { status: 'done', result: clean(outcome), signatureStatus: signature, processedAt: Date.now() });
         return { outcome, event: writes.event };
       }).then(async ({ outcome, event }) => {
         // The audit event (with the route and device sealed as personal data) after the claim commits
         if (event) await audit.log(event);
+        if (outcome.runoff) {
+          await audit.log({ type: 'runoff_started', userId: session.userId, sessionId, runoffId: outcome.runoff.id,
+            rivalIds: outcome.runoff.rivalIds, kind: outcome.runoff.kind, area: outcome.contestedArea });
+        }
         return outcome;
       });
+
+      // This activity may count towards runoffs the player is in
+      const counted = !['expired', 'too_fast'].includes(outcome.result);
+      await recordRunoffResults(session.userId, { points, times: session.mode === 'click' ? null : times, counted, outcome,
+        startedAt: activity.startedAt, finishedAt: activity.finishedAt });
 
       logger.info('Processed session', { sessionId, result: outcome.result, reason: outcome.reason });
     } catch (error) {
@@ -160,6 +214,136 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
         type: 'activity_finish', sessionId, userId: session.userId, userName: player.name || null,
         teamId: player.teamId || null, mode: session.mode, ...result
       });
+    }
+  }
+
+  // --- Runoffs ---
+
+  /**
+   * Claims by players from other teams at the same time as this activity: their activities overlap
+   * it in time and finished within RUNOFF_WINDOW_MS of it. Each rival's claim is worked out from
+   * their route as it would be claimed now (teammates never have a runoff)
+   * @returns {Array} [{ userId, sessionId, feature }]
+   */
+  async function findRivalClaims(sessionId, session, players, categories) {
+    const finishedAt = session.finishedAt;
+    if (!finishedAt || !session.startedAt) return [];
+    const near = await db.collection('sessions')
+      .where('finishedAt', '>=', finishedAt - RUNOFF_WINDOW_MS)
+      .where('finishedAt', '<=', finishedAt + RUNOFF_WINDOW_MS).get();
+    const teamOf = id => (players[id] && players[id].teamId) || null;
+    const myTeam = teamOf(session.userId);
+    const others = near.docs.filter((doc) => {
+      const s = doc.data();
+      return doc.id !== sessionId && s.userId !== session.userId
+        && ['finished', 'processing', 'done'].includes(s.status)
+        && s.startedAt < finishedAt && session.startedAt < s.finishedAt
+        && !(myTeam && teamOf(s.userId) === myTeam);
+    });
+    if (!others.length) return [];
+
+    const territories = (await db.collection('territories').get()).docs.map(readTerritory).filter(Boolean);
+    const rivals = [];
+    for (const doc of others) {
+      const s = doc.data();
+      const { points, times } = await loadRoute(doc.ref);
+      const team = teamOf(s.userId);
+      const teammates = team ? Object.keys(players).filter(id => id !== s.userId && teamOf(id) === team) : [];
+      const plan = ConflictResolver.planClaim(points, territories, s.userId, teammates, s.mode === 'click' ? null : times,
+        { maxSpeedMph: categoryOf(s.category, categories).maxSpeedMph });
+      if (plan.valid) rivals.push({ userId: s.userId, sessionId: doc.id, feature: plan.feature });
+    }
+    return rivals;
+  }
+
+  /**
+   * Start a runoff for contested ground, or join the one a rival's claim already started
+   * @returns {Object} { id, kind, label, endsAt, rivalIds }
+   */
+  function startRunoff(tx, { sessionId, userId, players, settings, contested, runoffSnaps, now }) {
+    const rivalIds = contested.rivals.map(r => r.userId);
+    const playerIds = [userId, ...rivalIds];
+    const teams = Object.fromEntries(playerIds.map(id => [id, (players[id] && players[id].teamId) || null]));
+    const open = runoffSnaps.find(snap => snap.exists && snap.data().status === 'open');
+    if (open) {
+      const r = open.data();
+      const ground = TerritoryLib.union(TerritoryLib.deserializeTerritory(r), contested.feature);
+      const ids = [...new Set([...r.playerIds, ...playerIds])];
+      tx.update(open.ref, {
+        playerIds: ids,
+        sessionIds: [...new Set([...r.sessionIds, sessionId, ...contested.rivals.map(x => x.sessionId)])],
+        teams: { ...teams, ...r.teams },
+        geometry: TerritoryLib.serializeGeometry(ground),
+        area: TerritoryLib.areaKm2(ground)
+      });
+      return { id: open.id, kind: r.kind, label: r.label, endsAt: r.endsAt, rivalIds: ids.filter(id => id !== userId) };
+    }
+    const events = runoffEvents(settings);
+    const event = events[Math.floor(random() * events.length) % events.length];
+    const ref = db.collection('runoffs').doc(`runoff-${sessionId}`);
+    const runoff = {
+      status: 'open',
+      eventId: event.id,
+      kind: event.kind,
+      label: event.label,
+      hours: event.hours,
+      playerIds,
+      sessionIds: [sessionId, ...contested.rivals.map(x => x.sessionId)],
+      teams,
+      geometry: TerritoryLib.serializeGeometry(contested.feature),
+      area: contested.area,
+      // A tie, or nobody completing the event: the ground goes to the claim processed first
+      firstClaimant: userId,
+      results: {},
+      startsAt: now,
+      endsAt: now + event.hours * 3600e3,
+      createdAt: now
+    };
+    tx.set(ref, runoff);
+    return { id: ref.id, kind: runoff.kind, label: runoff.label, endsAt: runoff.endsAt, rivalIds };
+  }
+
+  // A finished activity's result for each open runoff its player is in (if it's within the runoff's time)
+  async function recordRunoffResults(userId, activity) {
+    const open = await db.collection('runoffs').where('playerIds', 'array-contains', userId).get();
+    for (const doc of open.docs) {
+      const r = doc.data();
+      if (r.status !== 'open' || activity.startedAt < r.startsAt || activity.finishedAt > r.endsAt) continue;
+      const value = runoffResult(r.kind, { userId, ...activity });
+      if (value == null || !isBetter(r.kind, value, (r.results || {})[userId])) continue;
+      await doc.ref.update({ results: { ...(r.results || {}), [userId]: value } });
+    }
+  }
+
+  /**
+   * Decide runoffs whose time is up: the winner gets the contested ground, claimed for their team
+   * like any other land (finishStaleSessions runs this)
+   */
+  async function resolveRunoffs(now = Date.now()) {
+    const due = await db.collection('runoffs').where('status', '==', 'open').where('endsAt', '<=', now).get();
+    for (const doc of due.docs) {
+      const r = doc.data();
+      const { winnerId, decidedBy } = runoffWinner(r);
+      const players = await identity.getPlayers();
+      const questList = quests ? await quests.allQuests() : [];
+      const awarded = await db.runTransaction(async (tx) => {
+        const current = await tx.get(doc.ref);
+        if (!current.exists || current.data().status !== 'open') return null;
+        const territories = (await tx.get(db.collection('territories'))).docs.map(readTerritory).filter(Boolean);
+        const newTerritoryRef = db.collection('territories').doc();
+        const feature = TerritoryLib.deserializeTerritory(r);
+        const { outcome, writes } = winnerId && players[winnerId] && feature
+          ? ClaimEngine.award({ feature, winnerId, territories, players, quests: questList, questHooks, newTerritoryId: newTerritoryRef.id, now })
+          : { outcome: { result: 'rejected', territoryId: null, claimArea: 0 }, writes: null };
+        if (writes) applyWrites(tx, writes, newTerritoryRef, null);
+        tx.update(doc.ref, { status: 'decided', winnerId: winnerId || null, decidedBy, decidedAt: now,
+          territoryId: outcome.territoryId, awardedArea: outcome.claimArea || 0 });
+        return outcome;
+      });
+      if (awarded) {
+        await audit.log({ type: 'runoff_decided', userId: winnerId || null, runoffId: doc.id, kind: r.kind, decidedBy,
+          playerIds: r.playerIds, results: r.results || {}, awardedArea: awarded.claimArea || 0 });
+      }
     }
   }
 
@@ -178,13 +362,16 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
     return { points, times };
   }
 
-  function applyWrites(tx, writes, newTerritoryRef) {
+  function applyWrites(tx, writes, newTerritoryRef, sessionId) {
     if (writes.territory) tx.set(newTerritoryRef, clean(writes.territory.data));
+    if (writes.claimRecord && sessionId) tx.set(db.collection('claimRecords').doc(sessionId), clean(writes.claimRecord));
+    if (writes.privateLand) tx.set(db.collection('privateLand').doc(), clean(writes.privateLand.data));
     for (const id of writes.deleteTerritoryIds) tx.delete(db.collection('territories').doc(id));
     for (const update of writes.updateTerritories) {
       tx.update(db.collection('territories').doc(update.id), {
         geometry: update.geometry,
         area: update.area,
+        ...(update.credit ? { credit: update.credit } : {}),
         polygon: FieldValue.delete()   // legacy format, replaced by geometry
       });
     }
@@ -193,7 +380,7 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
     // The team's land score is a running total kept by the identity service
     const teamScores = {};
     for (const { teamId, delta } of writes.teamScores) teamScores[teamId] = { score: ((teamScores[teamId] || {}).score || 0) + delta };
-    identity.addTotals(tx, { teams: teamScores });
+    identity.addTotals(tx, { players: writes.playerTotals, teams: teamScores });
     if (quests && writes.questEvents.length) quests.recordEvents(tx, writes.questEvents);
     if (writes.activity) tx.set(db.collection('activities').doc(), clean(writes.activity));
   }
@@ -202,6 +389,8 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
 
   async function finishStaleSessions() {
     await retryUnprocessedSessions();
+    // A problem deciding runoffs mustn't stop abandoned activities being finished
+    await resolveRunoffs().catch(error => logger.error('Failed to decide runoffs', { error: error.message }));
 
     const cutoff = Date.now() - STALE_SESSION_MS;
     const stale = await db.collection('sessions')
@@ -245,16 +434,22 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
   // --- A player's record, for the organisers' review (routes stay out: they're in the audit log, encrypted) ---
 
   async function playerFile(userId) {
-    const [territorySnap, sessionSnap, activitySnap] = await Promise.all([
+    const [territorySnap, sessionSnap, activitySnap, recordSnap, privateSnap] = await Promise.all([
       db.collection('territories').where('userId', '==', userId).get(),
       db.collection('sessions').where('userId', '==', userId).get(),
-      db.collection('activities').where('userId', '==', userId).get()
+      db.collection('activities').where('userId', '==', userId).get(),
+      db.collection('claimRecords').where('userId', '==', userId).get(),
+      db.collection('privateLand').where('userId', '==', userId).get()
     ]);
+    // How each piece of land was won (land merged into a later claim keeps that claim's record)
+    const records = {};
+    recordSnap.docs.forEach((doc) => { const r = doc.data(); if (r.territoryId) records[r.territoryId] = r; });
     const territories = territorySnap.docs.map((doc) => {
-      const t = doc.data();
-      return { id: doc.id, area: t.area || 0, teamId: t.teamId || null, mode: t.mode || null, claimedAt: t.startTime || null,
+      const t = { ...doc.data(), ...(records[doc.id] || {}) };
+      return { id: doc.id, area: doc.data().area || 0, teamId: t.teamId || null, mode: t.mode || null, claimedAt: t.startedAt || t.startTime || null,
         sessionId: t.sessionId || null, deviceId: t.deviceId || null, signature: t.signature || null };
     });
+    const privateArea = privateSnap.docs.reduce((sum, doc) => sum + (doc.data().area || 0), 0);
     const sessions = sessionSnap.docs.map((doc) => {
       const s = doc.data();
       return {
@@ -268,7 +463,8 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
     }).sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0));
     const activities = activitySnap.docs.map(doc => doc.data());
     return {
-      land: { territories: territories.length, areaKm2: territories.reduce((sum, t) => sum + t.area, 0), list: territories },
+      land: { territories: territories.length, areaKm2: territories.reduce((sum, t) => sum + t.area, 0), list: territories,
+        privateAreaKm2: privateArea },
       activities: {
         count: activities.length,
         counted: activities.filter(a => a.counted).length,
@@ -307,11 +503,39 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
       });
     }
 
+    // Their share of teammates' land goes to the teammate (the land stays, so the team score doesn't change)
+    for (const doc of (await db.collection('territories').where('creditIds', 'array-contains', userId).get()).docs) {
+      const { credit = {}, creditIds = [] } = doc.data();
+      const rest = { ...credit };
+      delete rest[userId];
+      const ids = creditIds.filter(id => id !== userId);
+      await doc.ref.update(ids.length ? { credit: rest, creditIds: ids } : { credit: FieldValue.delete(), creditIds: FieldValue.delete() });
+    }
+
+    // Private land: gone with the player, and off their team's score
+    const privateLand = await db.collection('privateLand').where('userId', '==', userId).get();
+    for (const doc of privateLand.docs) {
+      const { teamId = null, area = 0 } = doc.data();
+      await db.runTransaction(async (tx) => {
+        tx.delete(doc.ref);
+        if (teamId && area) {
+          tx.set(db.collection('ledger').doc(), { teamId, userId: null, delta: -area, reason: 'account_deleted', territoryId: null, timestamp: now });
+          identity.addTotals(tx, { teams: { [teamId]: { score: -area } } });
+        }
+      });
+    }
+    // How their land was won (times, devices): personal, and no longer needed for disputes
+    for (const field of ['userId', 'claimedBy']) {
+      const snap = await db.collection('claimRecords').where(field, '==', userId).get();
+      for (const doc of snap.docs) await doc.ref.delete();
+    }
+
+    // Records from before nicknames came off them
     for (const name of ['activities', 'ledger']) {
       const snap = await db.collection(name).where('userId', '==', userId).get();
-      for (const doc of snap.docs) await doc.ref.update({ userName: null });
+      for (const doc of snap.docs) if ('userName' in doc.data()) await doc.ref.update({ userName: FieldValue.delete() });
     }
-    return { sessions: sessions.size, territories: territories.size };
+    return { sessions: sessions.size, territories: territories.size, privateLand: privateLand.size };
   }
 
   // --- What quests read from this game ---
@@ -324,7 +548,7 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
     territories: async () => (await db.collection('territories').get()).docs.map(readTerritory).filter(Boolean)
   };
 
-  return { onSessionWritten, processSession, finishStaleSessions, gameSettings, questRecordSources, forgetPlayer, playerFile };
+  return { onSessionWritten, processSession, finishStaleSessions, resolveRunoffs, gameSettings, questRecordSources, forgetPlayer, playerFile };
 }
 
 export { createTerritoryService };

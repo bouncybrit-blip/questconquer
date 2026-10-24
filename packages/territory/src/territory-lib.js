@@ -195,7 +195,8 @@ class TerritoryLib {
   }
 
   /**
-   * Ground covered by a route: the path as a PATH_WIDTH_M strip plus every loop.
+   * Ground covered by a route: the path as a PATH_WIDTH_M strip plus every loop (the path only
+   * from the first loop to the last: the stretches before and after them are left out).
    * Loops are found on a wider trace (CLOSURE_TOLERANCE_M), so gaps up to 10m
    * still close a loop; the loops are then grown back out to meet the strip.
    * @param {Array<Array>} line - [lng, lat] coordinates
@@ -206,17 +207,21 @@ class TerritoryLib {
    */
   static coverRoute(line, base = null) {
     const route = turf.lineString(line);
-    const strip = turf.buffer(route, RULES.PATH_WIDTH_M / 2, { units: 'meters' });
     const sealRadius = RULES.CLOSURE_TOLERANCE_M / 2 + 0.25;
     const sealed = turf.buffer(route, sealRadius, { units: 'meters' });
     const loops = this.holes(base ? this.union(base, sealed) : sealed);
 
-    let covered = strip;
+    // The path counts only between the first and last place the route meets a loop (or, for an
+    // expansion, existing land): the way to the first loop and away from the last isn't claimed,
+    // so the land never draws a line to where the activity started or ended (often home)
+    const anchor = loops.length > 0 ? (base ? this.union(this.unionAll(loops), base) : this.unionAll(loops)) : base;
+    const span = anchor ? this.spanTouching(line, anchor, sealRadius + 1) : line;
+    let covered = span.length >= 2 ? turf.buffer(turf.lineString(span), RULES.PATH_WIDTH_M / 2, { units: 'meters' }) : null;
     if (loops.length > 0) {
       const grown = turf.buffer(this.unionAll(loops), sealRadius - RULES.PATH_WIDTH_M / 2 + 0.5, { units: 'meters' });
-      covered = this.union(covered, grown);
+      covered = covered ? this.union(covered, grown) : grown;
     }
-    if (base) covered = this.union(covered, base);
+    if (base) covered = covered ? this.union(covered, base) : base;
     covered = this.outerBoundary(covered);
     const feature = base ? this.difference(covered, base) : covered;
 
@@ -230,6 +235,38 @@ class TerritoryLib {
     }
 
     return { feature, loops: loops.length, loopPerimeterKm };
+  }
+
+  /**
+   * The part of a route from its first point within `reachM` of a feature to its last
+   * @param {Array<Array>} line - [lng, lat] coordinates
+   * @returns {Array<Array>} the coordinates in that span (empty if the route never comes near)
+   */
+  static spanTouching(line, feature, reachM) {
+    const reach = turf.buffer(feature, reachM, { units: 'meters' });
+    const inside = c => turf.booleanPointInPolygon(turf.point(c), reach);
+    // Where the segment a→b first enters the reach, coming from a
+    const entry = (a, b) => {
+      if (inside(a)) return a;
+      const hits = turf.lineIntersect(turf.lineString([a, b]), reach).features.map(f => f.geometry.coordinates);
+      if (!hits.length) return inside(b) ? b : null;
+      return hits.reduce((best, c) => (turf.distance(a, c) < turf.distance(a, best) ? c : best));
+    };
+    let first = -1;
+    let start = null;
+    for (let i = 0; i < line.length - 1 && first < 0; i++) {
+      start = entry(line[i], line[i + 1]);
+      if (start) first = i;
+    }
+    if (first < 0) return [];
+    let last = -1;
+    let end = null;
+    for (let i = line.length - 1; i > first && last < 0; i--) {
+      end = entry(line[i], line[i - 1]);
+      if (end) last = i;
+    }
+    if (last < 0) return [start];
+    return [start, ...line.slice(first + 1, last), end];
   }
 
   /**

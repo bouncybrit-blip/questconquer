@@ -53,7 +53,7 @@ const vault = createKmsVault({
   keyVersion: `projects/${PROJECT}/locations/us-central1/keyRings/questconquer/cryptoKeys/pii/cryptoKeyVersions/1`
 });
 
-const { identity, quests, territory, audit, alerts, changes, strava, feedback } = createGameServer({
+const { identity, quests, territory, audit, alerts, changes, strava, feedback, migrations } = createGameServer({
   db: getFirestore(),
   FieldValue,
   logger,
@@ -78,14 +78,19 @@ export const strava_v1 = STRAVA_ENABLED ? toCallable(strava.api, firebase, { sec
 // The only function that runs as the account allowed to decrypt
 export const pii_v1 = toCallable(audit.piiApi, firebase, { serviceAccount: 'pii-reveal@' });
 
-export const processSession = onDocumentWritten({ document: 'sessions/{sessionId}', retry: false }, (event) =>
+// Waits up to ~75 s for anyone finishing at the same time (runoffs), so it gets longer than the default minute
+export const processSession = onDocumentWritten({ document: 'sessions/{sessionId}', retry: false, timeoutSeconds: 300 }, (event) =>
   territory.onSessionWritten(
     event.params.sessionId,
     event.data.before.exists ? event.data.before.data() : null,
     event.data.after.exists ? event.data.after.data() : null
   ));
 
-export const finishStaleSessions = onSchedule('every 15 minutes', () => territory.finishStaleSessions());
+// Also runs any one-off data changes not yet done (functions/src/migrations.js)
+export const finishStaleSessions = onSchedule('every 15 minutes', async () => {
+  await migrations.run();
+  await territory.finishStaleSessions();
+});
 export const evaluateQuests = onSchedule('every 5 minutes', () => quests.evaluateAll());
 export const sealAuditLog = onSchedule({ schedule: 'every 5 minutes', maxInstances: 1 }, () => audit.sealPending());
 

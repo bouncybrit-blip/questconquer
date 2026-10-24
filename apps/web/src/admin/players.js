@@ -56,7 +56,7 @@ export function renderPlayers() {
     $('playerCount').textContent = `${rows.length} of ${Object.keys(state.players).length}`;
     $('playerList').innerHTML = rows.length === 0 ? '<div class="empty">No players match</div>' : rows.map(([uid, p]) => `
         <button class="player-row ${uid === selected ? 'active' : ''}" data-player="${escapeHtml(uid)}">
-            ${isQuestingNow(p, now) ? '<span class="live-dot" title="Out now"></span>' : ''}
+            ${isQuestingNow(uid, now) ? '<span class="live-dot" title="Out now"></span>' : ''}
             <b>${escapeHtml(playerLabel(uid))}</b>
             <small>${p.teamId ? escapeHtml(teamLabel(p.teamId)) : 'no team'}</small>
         </button>`).join('');
@@ -89,7 +89,7 @@ function renderDetail() {
     const p = state.players[selected] || {};
     const header = `
         <div class="admin-card">
-            <h3>${escapeHtml(playerLabel(selected))} ${isQuestingNow(p) ? '<span class="chip-rule">Out now</span>' : ''}</h3>
+            <h3>${escapeHtml(playerLabel(selected))} ${isQuestingNow(selected) ? '<span class="chip-rule">Out now</span>' : ''}</h3>
             <div class="player-id">Player ID <code>${escapeHtml(selected)}</code></div>
             <div class="admin-team-stats">
                 <span>${p.teamId ? `Team <b>${escapeHtml(teamLabel(p.teamId))}</b>` : 'No team'}</span>
@@ -269,7 +269,7 @@ function land() {
         <div class="admin-card">
             <h3>Land and activities</h3>
             <div class="admin-team-stats">
-                <span><b>${t.land.territories}</b> territories · <b>${km2(t.land.areaKm2)}</b></span>
+                <span><b>${t.land.territories}</b> territories · <b>${km2(t.land.areaKm2)}</b>${t.land.privateAreaKm2 ? ` · <b>${km2(t.land.privateAreaKm2)}</b> private land <small>(in their privacy zones: not shown here or on the map)</small>` : ''}</span>
                 <span><b>${t.activities.counted}</b> of ${t.activities.count} activities counted · <b>${t.activities.distanceKm.toFixed(1)} km</b></span>
             </div>
             ${held.length ? `<div class="team-note">Territories held now: ${held.join(' · ')}</div>` : ''}

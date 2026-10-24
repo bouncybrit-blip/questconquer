@@ -14,7 +14,7 @@ const at = (x, y) => [LAT0 + y * KL, LNG0 + x * KG];
 
 function world() {
   const fake = createFakeFirestore();
-  const server = createGameServer({ db: fake.db, FieldValue: fake.FieldValue, logger: quiet, vault: createLocalVault() });
+  const server = createGameServer({ db: fake.db, FieldValue: fake.FieldValue, logger: quiet, sleep: async () => {}, vault: createLocalVault() });
   const context = (uid, provider = 'password') => ({ uid, signInProvider: provider, ip: '203.0.113.7', userAgent: 'TestBrowser/1.0' });
   return {
     ...fake,
@@ -95,7 +95,9 @@ describe('territory: activities become claims', () => {
     expect(s1.result.result).toBe('claimed');
     const alices = w.docs('territories').filter(t => t.userId === 'alice');
     expect(alices).toHaveLength(1);
-    expect(alices[0]).toMatchObject({ teamId: 'red', sessionId: 's1' });
+    expect(alices[0]).toMatchObject({ teamId: 'red' });
+    expect(alices[0]).not.toHaveProperty('sessionId');
+    expect(w.get('claimRecords/s1')).toMatchObject({ territoryId: alices[0].id, userId: 'alice', sessionId: 's1', mode: 'gps' });
     expect(w.get('territories/b1').area).toBeLessThan(TerritoryLib.areaKm2(bobLand));
     expect(w.get('teams/red').score).toBeGreaterThan(0);
     expect(w.get('teams/blue').score).toBeLessThan(5);

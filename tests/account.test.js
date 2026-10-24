@@ -12,7 +12,7 @@ function world() {
   const fake = createFakeFirestore();
   const deletedUsers = [];
   const server = createGameServer({
-    db: fake.db, FieldValue: fake.FieldValue, logger: quiet, vault: createLocalVault(),
+    db: fake.db, FieldValue: fake.FieldValue, logger: quiet, sleep: async () => {}, vault: createLocalVault(),
     authAdmin: { deleteUser: async uid => deletedUsers.push(uid) }
   });
   const ctx = (uid, extra = {}) => ({ uid, signInProvider: 'password', ip: '192.0.2.1', userAgent: 'Test', token: { authTime: AUTH_TIME }, ...extra });
@@ -78,8 +78,10 @@ describe('a player deletes their account', () => {
   });
 
   test('history other players depend on stays, without their nickname; teammates are untouched', async () => {
-    expect(w.get('activities/a1')).toMatchObject({ userId: 'pat', userName: null, distanceKm: 5 });
-    expect(w.get('ledger/l1')).toMatchObject({ userName: null, delta: 2 });
+    expect(w.get('activities/a1')).toMatchObject({ userId: 'pat', distanceKm: 5 });
+    expect(w.get('activities/a1')).not.toHaveProperty('userName');
+    expect(w.get('ledger/l1')).toMatchObject({ delta: 2 });
+    expect(w.get('ledger/l1')).not.toHaveProperty('userName');
     expect(w.get('entries/q1_pat')).toMatchObject({ status: 'withdrawn', userName: null });
     expect(w.get('points/p1')).toMatchObject({ points: 10 });
     expect(w.get('territories/t-kim')).toMatchObject({ userId: 'kim' });

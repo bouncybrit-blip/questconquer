@@ -65,7 +65,7 @@ So reads stay as Firestore listeners, wrapped by the client SDKs, for example
 `identity.subscribeTeams(cb)` and `quests.subscribeQuests(cb)`. The app never names a collection.
 
 A few writes stay direct too, guarded by the database rules:
-- **The player's own profile:** name and presence.
+- **The player's own private details** (encrypted on their device) and teammate shares.
 - **Route uploads:** they need to work offline.
 - **Organisers' quest and settings edits.**
 
@@ -76,9 +76,9 @@ everything the server computes.
 
 | Engine | Collections |
 |---|---|
-| identity | `players` (public: nickname, presence, team, running totals), `identityPrivate` (encrypted: email, real name, sign-in details), `teams`, `invites`, `admins`, `passkeys`, `webauthnChallenges`, `stepUpGrants` |
+| identity | `players` (public: nickname, team, running totals), `identityPrivate` (encrypted: email, real name, sign-in details), `teams`, `invites`, `admins`, `passkeys`, `webauthnChallenges`, `stepUpGrants`, `privacyZones` (server only), `presence` (read per each player's choice), `presenceKeys` (server only), `stats/questing` (anonymous count) |
 | quest-engine | `quests`, `entries`, `questEvents`, `points`, `questOutcomes` |
-| territory | `territories`, `ledger`, `activities`, `conflicts`, `sessions` (+ `chunks`), `settings` |
+| territory | `territories`, `ledger`, `activities`, `conflicts` (public: IDs and scores only), `sessions` (+ `chunks`; owner only), `privateLand` (owner only), `claimRecords` (server only), `settings` |
 | platform | `events` (audit log, hash-chained), `auditChain` (chain head), the `<project>-audit-log` bucket (locked copy), `alerts` |
 
 When an engine needs another's data, it asks that engine's service. For example:
@@ -194,8 +194,22 @@ subject })`.
 ## Personal data and the audit log
 
 **What counts as personal data:** email, real name, IP address, device (user agent), GPS routes in
-the audit log, and GPX file names. Public nicknames, territories, scores and "who is out now" stay
-visible, because the game needs them.
+the audit log, and GPX file names. Public nicknames, territories and scores stay visible, because
+the game needs them.
+
+**Location privacy** (each player decides how much of where and when they play others see):
+- Land never leads home: only the path from the first loop to the last is claimed (`TerritoryLib.coverRoute`).
+- Privacy zones (`privacyZones`, server only): land claimed inside them is kept as `privateLand`,
+  counted for the player and team (`players.privateLandKm2`, ledger `private_gain`) but readable only
+  by the player, and never taken.
+- Public records hold IDs and scores: territories (owner, team, shape, area, when), activities
+  (distance, top speed and finish time, which quests need). Start times, durations, devices and
+  sessions are in `claimRecords` (server only: disputes and the organisers' player review).
+  Nicknames come from `players`.
+- "Questing now": `presence/{uid}` only for players who chose their team or everyone (the
+  database rules check who may read each one); everyone else counts in `stats/questing` under an
+  anonymous key per activity.
+- Existing data was converted by the `privacy-1` migration (`functions/src/migrations.js`).
 
 **At rest it is only ciphertext.**
 - The PII vault (`packages/platform/src/vault.js`) seals each value with a fresh AES-256-GCM key.

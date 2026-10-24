@@ -44,7 +44,7 @@ The weak points sit around that core:
 | F8 | Strava import doesn't check that the activity belongs to the player; the same run can count twice | Medium | Needs a live check |
 | F9 | Look-alike letters (e.g. Cyrillic і, с) get rude names past the filter | Medium | Confirmed |
 | F10 | No App Check, rate limits or email verification: free sock-puppet accounts and cost abuse | Medium | From code |
-| F11 | Location privacy: territories, presence and activities are readable by every account | Low–Medium | From code |
+| F11 | Location privacy: territories, presence and activities are readable by every account | Low–Medium | **Mostly fixed** (24 Oct); anonymous sign-in still to disable |
 | F12 | Players can write extra fields to their own player and session records | Low | From code |
 | F13 | A step-up grant allows any number of reveals for 5 minutes | Low | From code |
 | F14 | `localhost` is an allowed origin in the deployed functions | Low | From code |
@@ -401,10 +401,16 @@ now" flag, can reveal where someone lives and when they're out. With open sign-u
 can watch.
 
 **Fix:**
-- Disable anonymous sign-in once legacy players have migrated.
-- Consider a privacy zone: a radius around a point the player chooses, inside which routes are
-  trimmed before claiming.
-- Show presence only to teammates, or delay it.
+- Disable anonymous sign-in once legacy players have migrated. (Open)
+- ~~Privacy zones~~ **Done (24 Oct):** land claimed inside a player's zones is counted but kept
+  as private land only they can read; the way to the first loop and back from the last is never
+  claimed, so land doesn't lead home.
+- ~~Presence only to teammates~~ **Done (24 Oct):** "questing now" is opt-in (team or everyone);
+  others see only an anonymous count.
+- **Done (24 Oct):** territories, activities and quest events no longer carry nicknames, start
+  times, durations, devices or sessions (moved to server-only claim records). Finish times stay on
+  activities, because quests count them by time window; rounding them would need quest standings
+  worked out on the server.
 
 ### F12. Players can write extra fields to their own records (Low)
 

@@ -47,7 +47,7 @@ export function createFakeFirestore() {
       let docs = [...store.keys()].filter(k => parentOf(k) === this.path).map(snap).filter(d => this.filters.every(([f, op, v]) => {
         const x = d.data()[f];
         if (x === undefined) return false;   // like Firestore: a missing field never matches
-        return op === '==' ? x === v : op === '<' ? x < v : op === '>' ? x > v : op === '>=' ? x >= v : op === 'in' ? v.includes(x) : op === 'array-contains' ? Array.isArray(x) && x.includes(v) : false;
+        return op === '==' ? x === v : op === '<' ? x < v : op === '>' ? x > v : op === '>=' ? x >= v : op === '<=' ? x <= v : op === 'in' ? v.includes(x) : op === 'array-contains' ? Array.isArray(x) && x.includes(v) : false;
       }));
       if (this.order) {
         // Like Firestore, ordering by a field leaves out documents without it

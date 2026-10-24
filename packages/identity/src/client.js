@@ -7,14 +7,21 @@
  *   identity.signIn.google() / .apple() / .email(email, password) / .createAccount(email, password) / .resetPassword(email)
  *   identity.signIn.appleAvailable                    Sign in with Apple: in the iPhone app (nativeSignIn) only
  *   identity.signOut()
- *   identity.checkIn()                                → { nicknameNeeded }  call after every sign-in: the server keeps
+ *   identity.checkIn()                                → { nicknameNeeded, previousVisitAt }  call after every sign-in: the server keeps
  *                                                       the account's email and real name, encrypted, and never as the nickname
  *   identity.setNickname(name)                        → { name }   checked by the server against the name rules
  *   identity.setPublicProfile({ description, pronouns })   the public profile (checked by the server)
  *   identity.privateProfile.…                         private details, encrypted on this device with the
  *                                                       player's passphrase (private-profile-client.js)
  *   identity.deleteAccount()                          → { deleted }   deletes the player's account and signs out
- *   identity.profile.load(userId) / .save(userId, fields)   presence ({ activeSince, activeMode, lastActiveAt })
+ *   identity.profile.load(userId)                     the player's public record
+ *   identity.privacy.zones() / .setZones(zones)       → [{ lat, lng, radiusM, label }]   the player's privacy zones
+ *                                                       (land claimed inside counts but isn't shown to other players)
+ *   identity.presence.update({ active, mode, startedAt })   "questing now", every minute while recording
+ *   identity.presence.setVisibility(visibility)       'nobody' | 'team' | 'everyone' (who sees you're out by name)
+ *   identity.subscribePresence(teamId, cb)            cb({ userId: { activeSince, activeMode, lastActiveAt } }) for
+ *                                                       the players shown to this player (everyone, own team, self)
+ *   identity.subscribeQuestingCount(cb)               cb(number of players out now, shown by name or not)
  *   identity.isAdmin(userId)
  *   identity.subscribePlayers(cb)  cb({ userId: player })     live
  *   identity.subscribeTeams(cb)    cb([team])                 live, sorted by name
@@ -49,6 +56,7 @@ import { captainOf, validateTeamName, displayName } from './teams.js';
 import { validateNickname } from './names.js';
 import { createPrivateProfileClient } from './private-profile-client.js';
 import { deviceKey } from './device-key.js';
+import { PRESENCE_TIMEOUT_MS } from './privacy.js';
 
 /**
  * @param {Object} deps
@@ -226,11 +234,40 @@ function createIdentityClient({ firebase, db, auth, api, nativeSignIn = null }) 
       async load(userId) {
         const doc = await db.collection('players').doc(userId).get();
         return doc.exists ? doc.data() : null;
-      },
-      // Only the player's own presence; nicknames, teams and totals are kept by the server
-      save(userId, fields) {
-        return db.collection('players').doc(userId).set({ ...fields, updatedAt: Date.now() }, { merge: true });
       }
+    },
+
+    privacy: {
+      zones: async () => (await api('privacy.zones')).zones,
+      setZones: async zones => (await api('privacy.setZones', { zones })).zones
+    },
+
+    presence: {
+      update: ({ active, mode = null, startedAt = null }) => api('presence.update', { active, mode, startedAt }),
+      setVisibility: visibility => api('presence.setVisibility', { visibility })
+    },
+
+    // The database rules only let each query return players who chose to be shown to this player
+    subscribePresence(teamId, cb) {
+      const uid = auth.currentUser && auth.currentUser.uid;
+      const parts = { everyone: {}, team: {}, self: {} };
+      const merge = () => cb({ ...parts.everyone, ...parts.team, ...parts.self });
+      const toMap = docs => Object.fromEntries(docs.map(({ id, ...data }) => [id, data]));
+      const stops = [
+        live(db.collection('presence').where('visibility', '==', 'everyone'), (docs) => { parts.everyone = toMap(docs); merge(); }, 'presence'),
+        teamId ? live(db.collection('presence').where('visibility', '==', 'team').where('teamId', '==', teamId), (docs) => { parts.team = toMap(docs); merge(); }, 'team presence') : null,
+        uid ? db.collection('presence').doc(uid).onSnapshot((doc) => { parts.self = doc.exists ? { [uid]: doc.data() } : {}; merge(); },
+          error => console.error('Failed to load your presence:', error)) : null
+      ].filter(Boolean);
+      return () => stops.forEach(stop => stop());
+    },
+
+    subscribeQuestingCount(cb) {
+      return db.collection('stats').doc('questing').onSnapshot((doc) => {
+        const now = Date.now();
+        const active = (doc.exists && doc.data().active) || {};
+        cb(Object.values(active).filter(at => now - at < PRESENCE_TIMEOUT_MS).length);
+      }, error => console.error('Failed to load who is out:', error));
     },
 
     async isAdmin(userId) {

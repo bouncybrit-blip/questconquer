@@ -18,7 +18,9 @@
  *
  * Questionable (cheeky but allowed) nicknames and team names raise an alert for organisers.
  *
- *   profile.checkIn {}                   → { nicknameNeeded }  on every sign-in: records the account's
+ *   profile.checkIn {}                   → { nicknameNeeded, previousVisitAt }  on every sign-in (and app open):
+ *                                         previousVisitAt is when the player last checked in (visits/{uid},
+ *                                         server only), for "what changed since you last played"; records the account's
  *                                         email and real name in the encrypted private profile; clears a
  *                                         nickname that is the real name or breaks the name rules
  *   profile.setNickname { name }         → { name }   checked against the name rules (names.js)
@@ -29,6 +31,15 @@
  *                                         player's device (private-vault.js, privateProfiles and
  *                                         teamShares). The server only removes a player's teammate shares
  *                                         when they change team, and tells organisers which details exist
+ *   privacy.zones {} / privacy.setZones { zones: [{ lat, lng, radiusM, label }] } → { zones }   the player's
+ *                                         privacy zones (privacy.js): land claimed inside them counts but
+ *                                         is never shown to other players. Stored where only the server can
+ *                                         read them (privacyZones); the audit log records only how many
+ *   presence.update { active, mode, startedAt } → {}   "questing now", every minute while recording.
+ *                                         Shown by name only as the player chooses (presence/{uid}, read
+ *                                         per the database rules); everyone else only sees how many are out
+ *                                         (stats/questing, with an anonymous key per activity)
+ *   presence.setVisibility { visibility } → { visibility }   'nobody' (default) | 'team' | 'everyone'
  *   profile.delete { confirm: 'DELETE' } → { deleted }   the player deletes their account (App Store rule
  *                                         5.1.1(v)): needs a sign-in in the last 10 minutes; captains hand
  *                                         over first; organisers have their rights removed first. Other
@@ -87,7 +98,7 @@
  *                                          time; organisers get an alert
  *
  * Other engines use the service directly (same server): getPlayer, getPlayers, teamOf, membersOf,
- * isAdmin, requireOrganiser, checkGrant, privateEnvelope, addTotals, onAccountDelete(async uid => …),
+ * isAdmin, requireOrganiser, checkGrant, privateEnvelope, addTotals, privacyZones(uid), onAccountDelete(async uid => …),
  * onPlayerFile(name, async uid => section), isSuspended(uid), assertActive(context),
  * verifyActivitySignature({ deviceId, userId, text, signature }) → 'verified' | 'unsigned' | 'invalid' | 'unknown_device' (running totals such as quest points or a team's
  * land score, inside their transaction).
@@ -104,6 +115,8 @@ import { PUBLIC_FIELDS, privateField } from './profile-fields.js';
 import { deviceIdOf, verifySignature } from './device-key.js';
 import { captainOf, validateTeamName } from './teams.js';
 import { validateNickname, isQuestionableName } from './names.js';
+import { PRESENCE_TIMEOUT_MS, validateZones, questingVisibility } from './privacy.js';
+import crypto from 'node:crypto';
 
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const GRANT_TTL_MS = 5 * 60 * 1000;
@@ -185,6 +198,51 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
   async function isAdmin(userId) {
     if (!userId) return false;
     return (await db.collection('admins').doc(userId).get()).exists;
+  }
+
+  // --- Location privacy: privacy zones and "questing now" (privacy.js) ---
+
+  async function privacyZones(userId) {
+    const doc = await db.collection('privacyZones').doc(userId).get();
+    return doc.exists ? doc.data().zones || [] : [];
+  }
+
+  // Who's out now: by name only for those who chose to be shown; everyone counts in stats/questing
+  async function updatePresence(userId, { active, mode = null, startedAt = null }) {
+    const player = await getPlayer(userId);
+    const visibility = questingVisibility(player.questingVisibility);
+    const now = Date.now();
+    const keyRef = db.collection('presenceKeys').doc(userId);
+    const keyDoc = await keyRef.get();
+    const old = keyDoc.exists ? keyDoc.data() : null;
+    // A new anonymous key for each activity, so the count can't be followed from one to the next
+    const key = active ? (old && old.startedAt === startedAt ? old.key : crypto.randomBytes(12).toString('hex')) : null;
+
+    const statsRef = db.collection('stats').doc('questing');
+    await db.runTransaction(async (tx) => {
+      const stats = await tx.get(statsRef);
+      const next = {};
+      for (const [k, at] of Object.entries((stats.exists && stats.data().active) || {})) {
+        // Keys nobody has refreshed are dropped (the app closed without saying so)
+        if (now - at <= PRESENCE_TIMEOUT_MS && (!old || k !== old.key)) next[k] = at;
+      }
+      if (key) next[key] = now;
+      tx.set(statsRef, { active: next });
+    });
+
+    const presenceRef = db.collection('presence').doc(userId);
+    if (!active) {
+      await keyRef.delete();
+      await presenceRef.delete();
+      return;
+    }
+    if (!old || old.key !== key) await keyRef.set({ key, startedAt });
+    if (visibility === 'nobody') await presenceRef.delete();
+    else {
+      await presenceRef.set({
+        visibility, teamId: player.teamId || null, activeSince: startedAt || now, activeMode: mode === 'click' ? 'click' : 'gps', lastActiveAt: now
+      });
+    }
   }
 
   async function privateEnvelope(userId) {
@@ -455,9 +513,14 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         }
         // Sign-in times are private now; drop the old public one
         if (player.lastSeenAt !== undefined) await players().doc(userId).set({ lastSeenAt: FieldValue.delete() }, { merge: true });
+        // The last visit, kept where only the server reads it
+        const visitRef = db.collection('visits').doc(userId);
+        const visit = await visitRef.get();
+        const previousVisitAt = visit.exists ? visit.data().lastVisitAt || null : null;
+        await visitRef.set({ lastVisitAt: now });
         await audit.log({ type: 'sign_in', userId, userName: nicknameNeeded ? null : player.name || null, teamId: player.teamId || null,
           provider: context.signInProvider || null, email: token.email || null }, context);
-        return { nicknameNeeded };
+        return { nicknameNeeded, previousVisitAt };
       },
 
       'profile.setNickname': async ({ name }, context) => {
@@ -473,6 +536,32 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         await audit.log({ type: 'nickname_change', userId: context.uid, userName: value, from: player.name || null, to: value }, context);
         await flagName('player', context.uid, value);
         return { name: value };
+      },
+
+      'privacy.zones': async (payload, context) => ({ zones: await privacyZones(context.uid) }),
+
+      'privacy.setZones': async ({ zones }, context) => {
+        const check = validateZones(zones);
+        if (!check.ok) throw new ApiError('invalid-argument', check.error);
+        await db.collection('privacyZones').doc(context.uid).set({ zones: check.zones, updatedAt: Date.now() });
+        await audit.log({ type: 'privacy_zones_change', userId: context.uid, zones: check.zones.length }, context);
+        return { zones: check.zones };
+      },
+
+      'presence.update': async ({ active, mode, startedAt }, context) => {
+        await updatePresence(context.uid, { active: Boolean(active), mode, startedAt: Number(startedAt) || null });
+        return {};
+      },
+
+      'presence.setVisibility': async ({ visibility }, context) => {
+        if (questingVisibility(visibility) !== visibility) throw new ApiError('invalid-argument', 'Choose nobody, team or everyone');
+        await players().doc(context.uid).set({ questingVisibility: visibility }, { merge: true });
+        const presence = await db.collection('presence').doc(context.uid).get();
+        if (presence.exists) {
+          if (visibility === 'nobody') await presence.ref.delete();
+          else await presence.ref.update({ visibility });
+        }
+        return { visibility };
       },
 
       'profile.delete': async ({ confirm }, context) => {
@@ -494,6 +583,9 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         for (const doc of (await db.collection('passkeys').where('uid', '==', userId).get()).docs) await doc.ref.delete();
         await db.collection('organiserSessions').doc(userId).delete();
         await db.collection('identityPrivate').doc(userId).delete();
+        await db.collection('privacyZones').doc(userId).delete();
+        await db.collection('visits').doc(userId).delete();
+        await updatePresence(userId, { active: false });
         // Their private details (encrypted on their device) and what they shared with teammates
         await db.collection('privateProfiles').doc(userId).delete();
         await db.collection('playerKeys').doc(userId).delete();
@@ -1061,6 +1153,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
     onAccountDelete(hook) { deleteHooks.push(hook); },
     onPlayerFile(name, load) { fileSources.push([name, load]); },
     verifyActivitySignature,
+    privacyZones,
     isSuspended,
     assertActive
   };
