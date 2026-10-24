@@ -7,6 +7,7 @@
 import * as turf from '@turf/turf';
 import { QuestRules, registerMetrics } from '@questconquer/quest-engine';
 import { TerritoryLib } from './territory-lib.js';
+import { ConflictResolver } from './conflict-resolver.js';
 
 // Flag capture events for one flag of a quest, oldest first
 function flagEvents(quest, records, flagIndex) {
@@ -42,13 +43,16 @@ const TERRITORY_QUEST_METRICS = {
     unit: 'km²', dimension: 'area',
     description: 'Land held right now, optionally only the part inside the quest area',
     snapshot: true,   // a current value, not a running total; the server freezes it when the quest ends
-    contributions: (quest, records, now) => (records.territories || []).map((t) => {
-      let area = t.feature ? TerritoryLib.areaKm2(t.feature) : (t.area || 0);
+    contributions: (quest, records, now) => (records.territories || []).flatMap((t) => {
+      const whole = t.feature ? TerritoryLib.areaKm2(t.feature) : (t.area || 0);
+      let area = whole;
       if (quest.map.area && t.feature) {
         const inside = TerritoryLib.intersect(t.feature, quest.map.area);
         area = inside ? TerritoryLib.areaKm2(inside) : 0;
       }
-      return { playerId: t.userId, teamId: t.teamId || null, value: area, at: now };
+      // Shared land counts for its owner and the teammates sharing the credit, in proportion
+      return ConflictResolver.creditSplit({ ...t, area: whole })
+        .map(share => ({ playerId: share.userId, teamId: t.teamId || null, value: whole > 0 ? area * share.area / whole : 0, at: now }));
     }).filter(c => c.value > 0)
   },
 
@@ -72,11 +76,35 @@ const TERRITORY_QUEST_METRICS = {
     }
   },
 
+  // Capture the flag, holds last: whoever holds each flag when the quest ends wins it
+  flagHeldAtEnd: {
+    label: 'Flags held at the end',
+    integer: true, uses: 'flags', mapElements: ['flags'],
+    unit: 'flags',
+    description: 'Flags held when the quest ends (capture the flag: whoever holds it last wins)',
+    snapshot: true,   // who holds each flag now; the server freezes it when the quest ends
+    contributions: (quest, records, now) => {
+      const to = Math.min(quest.endsAt, now);
+      const out = [];
+      (quest.map.flags || []).forEach((flag, flagIndex) => {
+        const initial = flag.initialHolder || null;
+        let holder = { key: initial, playerId: QuestRules.playerFromKey(initial), teamId: QuestRules.teamFromKey(initial) };
+        for (const e of flagEvents(quest, records, flagIndex)) {
+          if (e.timestamp > to) break;
+          holder = { key: e.holderKey, playerId: e.userId || null, teamId: e.teamId || null };
+        }
+        if (holder.key) out.push({ playerId: holder.playerId, teamId: holder.teamId, value: 1, at: to });
+      });
+      return out;
+    }
+  },
+
+  // Capture the flag, holds longest
   flagHold: {
     label: 'Flag hold time',
     integer: false, uses: 'flags', mapElements: ['flags'], duration: true,
     unit: 'min',
-    description: 'Total minutes the flags were held during the quest',
+    description: 'Total minutes the flags were held during the quest (capture the flag: whoever holds it longest wins)',
     contributions: (quest, records, now) => {
       const out = [];
       const to = Math.min(quest.endsAt, now);
@@ -148,7 +176,7 @@ function flagCaptures(quests, feature, ownerId, teamId, now = Date.now()) {
   const events = [];
   for (const raw of quests) {
     const quest = QuestRules.normalize(raw);
-    if (!['flagCaptures', 'flagHold'].includes(quest.metric) || QuestRules.status(quest, now) === 'ended') continue;
+    if (!['flagCaptures', 'flagHold', 'flagHeldAtEnd'].includes(quest.metric) || QuestRules.status(quest, now) === 'ended') continue;
     (quest.map.flags || []).forEach((flag, flagIndex) => {
       if (turf.booleanPointInPolygon(turf.point([flag.lng, flag.lat]), feature)) {
         events.push({

@@ -175,6 +175,8 @@
                             <label class="check"><input type="checkbox" value="gpx" checked> GPX uploads</label>
                             <label class="check"><input type="checkbox" value="click"> Test mode (click)</label>
                         </div>
+                        <p class="quest-meta">Kinds of activity that count (none ticked: all of them)</p>
+                        <div class="checks" id="bCategories"></div>
                         <div class="inline-fields">
                             <label class="field">Max speed (<span id="bSpeedUnit">km/h</span>) <input type="number" id="bMaxSpeed" min="1" step="0.5" placeholder="game limit" /></label>
                             <label class="field">Min activity (<span id="bMinUnit">km</span>) <input type="number" id="bMinKm" min="0" step="0.1" placeholder="none" /></label>
@@ -269,6 +271,33 @@
                     <p class="quest-meta">The loops in an activity must measure at least this far around in total, and an expansion must be at least this far walked. Default <span id="defaultPerimeter">3</span> km.</p>
                     <button type="submit" class="small finish">Save settings</button>
                     <div id="settingsMessage" class="message"></div>
+                </form>
+            </div>
+            <div class="admin-card admin-narrow">
+                <h3>Activity categories</h3>
+                <p class="quest-meta">Players choose one when they start (imports use the kind the other app recorded). Each has its own top speed: faster than this for a minute and the activity doesn't claim land or count for quests. Untick to stop offering one.</p>
+                <form id="categoriesForm">
+                    <table class="audit-table settings-table">
+                        <thead><tr><th>On</th><th>Name</th><th>Top speed (mph)</th></tr></thead>
+                        <tbody id="categoryRows"></tbody>
+                    </table>
+                    <button type="button" class="small secondary" id="categoryAdd">Add a category</button>
+                    <button type="submit" class="small finish">Save categories</button>
+                    <button type="button" class="small secondary" id="categoryReset">Back to the defaults</button>
+                    <div id="categoriesMessage" class="message"></div>
+                </form>
+            </div>
+            <div class="admin-card admin-narrow">
+                <h3>Runoff events</h3>
+                <p class="quest-meta">When players from different teams claim the same ground at the same time, one of these is picked at random to decide who gets it. A tie, or nobody completing it, gives the ground to the first claim.</p>
+                <form id="runoffEventsForm">
+                    <table class="audit-table settings-table">
+                        <thead><tr><th>On</th><th>Event</th><th>Name shown to players</th><th>Hours</th></tr></thead>
+                        <tbody id="runoffEventRows"></tbody>
+                    </table>
+                    <button type="button" class="small secondary" id="runoffEventAdd">Add an event</button>
+                    <button type="submit" class="small finish">Save runoff events</button>
+                    <div id="runoffEventsMessage" class="message"></div>
                 </form>
             </div>
             <div class="admin-card admin-narrow">

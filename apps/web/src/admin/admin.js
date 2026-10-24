@@ -7,7 +7,7 @@
  */
 
 import { QUEST_METRICS, QuestRules } from '@questconquer/quest-engine';
-import { RULES } from '@questconquer/territory';
+import { RULES, DEFAULT_CATEGORIES, activityCategories, RUNOFF_KINDS, runoffEvents } from '@questconquer/territory';
 import { services, state, $, escapeHtml, showFormMessage, playerLabel, teamLabel, openPlayer } from './context.js';
 import { renderTeams, showTeam } from './teams.js';
 import { renderPlayers } from './players.js';
@@ -135,11 +135,22 @@ function startAdmin() {
         renderPlayers();
     });
     territoryClient.subscribeSettings((settings) => {
+        state.settings = settings || {};
         const km = Number(settings && settings.minPerimeterKm);
         if (document.activeElement !== $('minPerimeterInput')) {
             $('minPerimeterInput').value = km > 0 ? km : DEFAULT_MIN_PERIMETER_KM;
         }
+        renderCategorySettings();
+        renderRunoffEventSettings();
+        builderDataChanged();
     });
+    // Players out now who chose to be shown by name (organisers can read all of those)
+    services.db.collection('presence').onSnapshot((snapshot) => {
+        const shown = {};
+        snapshot.forEach((doc) => { shown[doc.id] = doc.data(); });
+        state.presence = shown;
+        peopleChanged();
+    }, error => console.error('Failed to load who is out:', error));
 
     renderPasskeys();
     startFeedback();
@@ -309,6 +320,90 @@ $('settingsForm').addEventListener('submit', async (e) => {
         // The server's audit records the change, its old and new values, and who made it
         await territoryClient.saveSettings({ minPerimeterKm: km, updatedBy: state.adminUser.uid, updatedAt: Date.now() });
         showFormMessage(message, `Saved: loops must now measure ${km} km around, for every player`, 'success');
+    } catch (error) {
+        showFormMessage(message, 'Save failed: ' + error.message, 'error');
+    }
+});
+
+// --- Activity categories and their speed limits (settings/game.categories) ---
+
+const slug = text => String(text).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30);
+
+function categoryRow(c) {
+    return `<tr data-id="${escapeHtml(c.id)}">
+        <td><input type="checkbox" data-field="enabled" ${c.enabled === false ? '' : 'checked'} /></td>
+        <td><input type="text" data-field="label" maxlength="40" value="${escapeHtml(c.label)}" /></td>
+        <td><input type="number" data-field="maxSpeedMph" min="1" max="80" step="0.5" value="${escapeHtml(c.maxSpeedMph)}" /></td>
+    </tr>`;
+}
+
+function renderCategorySettings() {
+    if ($('categoriesForm').contains(document.activeElement)) return;
+    const saved = Array.isArray(state.settings.categories) && state.settings.categories.length ? state.settings.categories : DEFAULT_CATEGORIES;
+    $('categoryRows').innerHTML = saved.map(categoryRow).join('');
+}
+
+$('categoryAdd').addEventListener('click', () => {
+    $('categoryRows').insertAdjacentHTML('beforeend', categoryRow({ id: '', label: '', maxSpeedMph: 15 }));
+});
+$('categoryReset').addEventListener('click', () => {
+    $('categoryRows').innerHTML = DEFAULT_CATEGORIES.map(categoryRow).join('');
+});
+
+$('categoriesForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const message = $('categoriesMessage');
+    const rows = [...$('categoryRows').querySelectorAll('tr')].map((tr) => {
+        const value = field => tr.querySelector(`[data-field="${field}"]`);
+        const label = value('label').value.trim();
+        return { id: tr.dataset.id || slug(label), label, maxSpeedMph: Number(value('maxSpeedMph').value), enabled: value('enabled').checked };
+    }).filter(c => c.label);
+    if (rows.some(c => !(c.maxSpeedMph > 0) || !c.id)) return showFormMessage(message, 'Each category needs a name and a top speed', 'error');
+    if (new Set(rows.map(c => c.id)).size !== rows.length) return showFormMessage(message, 'Two categories have the same name', 'error');
+    if (!rows.some(c => c.enabled)) return showFormMessage(message, 'Keep at least one category on', 'error');
+    try {
+        await territoryClient.saveSettings({ categories: rows, updatedBy: state.adminUser.uid, updatedAt: Date.now() });
+        showFormMessage(message, `Saved: ${activityCategories({ categories: rows }).map(c => `${c.label} ${c.maxSpeedMph} mph`).join(', ')}`, 'success');
+    } catch (error) {
+        showFormMessage(message, 'Save failed: ' + error.message, 'error');
+    }
+});
+
+// --- Runoff events (settings/game.runoffEvents) ---
+
+function runoffEventRow(e) {
+    return `<tr data-id="${escapeHtml(e.id || '')}">
+        <td><input type="checkbox" data-field="enabled" ${e.enabled === false ? '' : 'checked'} /></td>
+        <td><select data-field="kind">${Object.entries(RUNOFF_KINDS).map(([kind, k]) => `<option value="${kind}" ${kind === e.kind ? 'selected' : ''}>${escapeHtml(k.label)}</option>`).join('')}</select></td>
+        <td><input type="text" data-field="label" maxlength="60" value="${escapeHtml(e.label || '')}" placeholder="(the event's name)" /></td>
+        <td><input type="number" data-field="hours" min="1" max="336" step="1" value="${escapeHtml(e.hours || 48)}" /></td>
+    </tr>`;
+}
+
+function renderRunoffEventSettings() {
+    if ($('runoffEventsForm').contains(document.activeElement)) return;
+    const saved = Array.isArray(state.settings.runoffEvents) && state.settings.runoffEvents.length ? state.settings.runoffEvents : runoffEvents({});
+    $('runoffEventRows').innerHTML = saved.map(runoffEventRow).join('');
+}
+
+$('runoffEventAdd').addEventListener('click', () => {
+    $('runoffEventRows').insertAdjacentHTML('beforeend', runoffEventRow({ kind: 'fastest100m', hours: 48 }));
+});
+
+$('runoffEventsForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const message = $('runoffEventsMessage');
+    const rows = [...$('runoffEventRows').querySelectorAll('tr')].map((tr, i) => {
+        const value = field => tr.querySelector(`[data-field="${field}"]`);
+        const kind = value('kind').value;
+        return { id: tr.dataset.id || `${kind}-${Date.now().toString(36)}-${i}`, kind, label: value('label').value.trim() || RUNOFF_KINDS[kind].label,
+            hours: Number(value('hours').value), enabled: value('enabled').checked };
+    });
+    if (rows.some(r => !(r.hours >= 1))) return showFormMessage(message, 'Each event needs a number of hours', 'error');
+    if (!rows.some(r => r.enabled)) return showFormMessage(message, 'Keep at least one event on', 'error');
+    try {
+        await territoryClient.saveSettings({ runoffEvents: rows, updatedBy: state.adminUser.uid, updatedAt: Date.now() });
+        showFormMessage(message, `Saved: ${rows.filter(r => r.enabled).length} event${rows.filter(r => r.enabled).length === 1 ? '' : 's'} in the draw`, 'success');
     } catch (error) {
         showFormMessage(message, 'Save failed: ' + error.message, 'error');
     }

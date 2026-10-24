@@ -5,7 +5,8 @@
  *   metric        what is measured        (distance, activities, markers, plus metrics a game registers)
  *   participants  who competes            ('players' | 'teams')
  *   goal          what winning means      ({ kind: 'leaderboard' | 'target' | 'race', target, clock })
- *   rules         what counts for it      ({ modes, maxSpeedMph, minActivityKm, markerOrder, ... })
+ *   rules         what counts for it      ({ modes, categories, maxSpeedMph, minActivityKm, markerOrder, ... })
+ *                 categories: activity categories that count (e.g. ['run', 'walk']); empty = all
  *   map           things on the map       ({ flags, markers, area })
  *   rewards       points awarded          ({ places: [100, 60, 30], completion: 25, split })
  *   entry         who takes part          ({ required, fee: { amount, currency } })
@@ -106,7 +107,7 @@ const QUEST_GOALS = {
 const QUEST_DEFAULTS = {
   participants: 'players',
   goal: { kind: 'leaderboard', target: null, clock: 'quest' },
-  rules: { modes: ['gps', 'gpx'], maxSpeedMph: null, minActivityKm: null, markerOrder: 'any' },
+  rules: { modes: ['gps', 'gpx'], categories: [], maxSpeedMph: null, minActivityKm: null, markerOrder: 'any' },
   map: { flags: [], markers: [], area: null },
   rewards: { places: [100, 60, 30], completion: 0, split: 'contribution' },
   entry: { required: false, fee: null },  // fee: { amount, currency }; ignored while payments are off
@@ -200,6 +201,8 @@ class QuestRules {
       a.counted &&
       this.inWindow(quest, a.timestamp) &&
       r.modes.includes(a.mode) &&
+      // Activities from before categories count for any category
+      (!(r.categories || []).length || !a.category || r.categories.includes(a.category)) &&
       (r.maxSpeedMph == null || a.maxSpeedMph == null || a.maxSpeedMph <= r.maxSpeedMph) &&
       (r.minActivityKm == null || (a.distanceKm || 0) >= r.minActivityKm));
   }
@@ -538,6 +541,50 @@ class QuestRules {
     return `${who}: most ${metric.label.toLowerCase()} wins`;
   }
 
+  /**
+   * The quest's rules in plain words, for the quest card before joining: what's measured, how
+   * to win, what counts, entry and rewards
+   * @param {Object} options - { paymentsEnabled, categoryLabels: { id: label } }
+   * @returns {Array<string>}
+   */
+  static ruleText(rawQuest, options = {}) {
+    const quest = this.normalize(rawQuest);
+    const metric = QUEST_METRICS[quest.metric];
+    if (!metric) return [];
+    const r = quest.rules;
+    const u = QUEST_UNITS[quest.units];
+    const round = value => +value.toFixed(1);
+    const list = items => (items.length > 1 ? `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}` : items[0] || '');
+    const lines = [];
+    const when = d => new Date(d).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+    lines.push(`Runs from ${when(quest.startsAt)} to ${when(quest.endsAt)}.`);
+    lines.push(`${quest.participants === 'teams' ? 'Teams compete: everything members do counts for their team' : 'Players compete on their own'}. It measures ${metric.description.charAt(0).toLowerCase()}${metric.description.slice(1)}.`);
+    const target = this.target(quest);
+    if (quest.goal.kind === 'leaderboard') lines.push('Highest total when the quest ends wins.');
+    if (quest.goal.kind === 'target') lines.push(`Everyone who reaches ${this.formatValue(quest, target || 0)} completes it.`);
+    if (quest.goal.kind === 'race') lines.push(`First to reach ${this.formatValue(quest, target || 0)} wins${quest.goal.clock === 'personal' ? ', timed from your first activity for it' : ''}.`);
+    if (metric.uses === 'activities') {
+      const modeNames = { gps: 'live GPS recordings', gpx: 'uploaded activities (GPX, Strava)', click: 'test-mode drawings' };
+      lines.push(`Counts ${list(r.modes.map(m => modeNames[m] || m))}${(r.categories || []).length
+        ? `, and only these kinds of activity: ${list(r.categories.map(c => ((options.categoryLabels || {})[c] || c).toLowerCase()))}` : ' of any kind'}.`);
+      if (r.maxSpeedMph != null) lines.push(`Activities faster than ${round(this.toUnits(quest.units, 'speed', r.maxSpeedMph))} ${u.speed} at any point don't count.`);
+      if (r.minActivityKm != null) lines.push(`Only activities of at least ${round(this.toUnits(quest.units, 'distance', r.minActivityKm))} ${u.distance} count.`);
+    }
+    if (quest.metric === 'markers') lines.push(r.markerOrder === 'sequential' ? 'Reach the markers in order: a marker only counts once you\'ve reached the one before it.' : 'Reach the markers in any order.');
+    if (metric.uses === 'flags') lines.push('You hold a flag while it\'s inside your (or your team\'s) land; enclose it in a claim to take it.');
+    if (quest.map.area) lines.push('Only land inside the quest area (outlined on the map) counts.');
+    if (quest.entry.required) {
+      const fee = quest.entry.fee && quest.entry.fee.amount > 0 ? quest.entry.fee : null;
+      lines.push(`You need to join it: only what you do after joining counts${fee ? `. Entry costs ${fee.amount} ${fee.currency}${options.paymentsEnabled ? '' : ' (free while testing)'}` : ''}.`);
+    } else {
+      lines.push('No need to join: everyone\'s activities count.');
+    }
+    const places = quest.rewards.places.filter(Boolean);
+    if (places.length && quest.goal.kind !== 'target') lines.push(`Points: ${places.map((p, i) => `${p} for ${i + 1}${['st', 'nd', 'rd'][i] || 'th'}`).join(', ')}.`);
+    if (quest.rewards.completion) lines.push(`Completing it earns ${quest.rewards.completion} points.`);
+    return lines;
+  }
+
   // Short labels for the quest's rules, entry and rewards
   static ruleChips(rawQuest, options = {}) {
     const quest = this.normalize(rawQuest);
@@ -548,6 +595,7 @@ class QuestRules {
       const modeNames = { gps: 'live GPS', gpx: 'GPX uploads', click: 'test mode' };
       const usual = r.modes.length === 2 && r.modes.includes('gps') && r.modes.includes('gpx');
       if (!usual) chips.push(`Counts: ${r.modes.map(m => modeNames[m] || m).join(', ')}`);
+      if ((r.categories || []).length) chips.push(r.categories.map(c => (options.categoryLabels || {})[c] || c).join(' / '));
       const u = QUEST_UNITS[quest.units];
       const round = value => +value.toFixed(1);
       if (r.maxSpeedMph != null) chips.push(`Max ${round(this.toUnits(quest.units, 'speed', r.maxSpeedMph))} ${u.speed}`);

@@ -8,8 +8,10 @@
  * events (flag captures, GPS markers reached). Without hooks the game runs without quests.
  */
 
+import * as turf from '@turf/turf';
 import { RULES, TerritoryLib } from './territory-lib.js';
 import { ConflictResolver } from './conflict-resolver.js';
+import { DEFAULT_CATEGORIES, categoryOf } from './activity-categories.js';
 
 // No quests: claims and activities produce no quest events
 const NO_QUEST_HOOKS = {
@@ -31,20 +33,33 @@ const DIAGNOSTIC_FIELDS = {
 class ClaimEngine {
   /**
    * @param {Object} input
-   *   activity: { userId, userName, mode: 'gps'|'click'|'gpx', startedAt, finishedAt, points: [[lat, lng]],
+   *   activity: { userId, userName, mode: 'gps'|'click'|'gpx', category, startedAt, finishedAt, points: [[lat, lng]],
    *               times: [ms], gpx: { name, fileName, trackId } | null, diagnostics, autoFinished, sessionId }
-   *   territories: [{ id, userId, userName, teamId, feature }]
+   *   territories: [{ id, userId, userName, teamId, area, credit, feature }]   (credit: { userId: km² } shared with teammates)
    *   players: { [userId]: { name, teamId } }
    *   quests: [quest]
    *   questHooks: { claimEvents(quests, feature, ownerId, teamId, now), activityEvents(quests, activity, points, times) }
    *   duplicateGpx: true if this GPX track was already uploaded by the player
+   *   categories: the activity categories in use (activity-categories.js); the activity's category sets
+   *               its speed limit
+   *   privateZones: the player's privacy zones [{ lat, lng, radiusM }]: land claimed inside them
+   *                 counts for the player and their team but isn't shown to anyone else
+   *   privateLand: the player's private land so far [feature] (so it isn't counted twice)
+   *   rivalClaims: claims by players from other teams at the same time [{ userId, feature }]: the
+   *                ground they share is left for a runoff (writes.contested)
    *   newTerritoryId: ID to use for the new territory document
    *   now: ms
    * @returns {Object} { outcome, writes } where writes = {
-   *   territory: { id, data } | null, deleteTerritoryIds, updateTerritories: [{ id, geometry, area }],
+   *   territory: { id, data } | null, privateLand: { data } | null, playerTotals, claimRecord, deleteTerritoryIds, updateTerritories: [{ id, geometry, area }],
    *   conflict, ledger: [entry], teamScores: [{ teamId, delta }], questEvents, activity, event }
+   *
+   * What every player can read (territory, activity, ledger, quest events) holds only IDs and what the
+   * game shows or scores: no start times, durations, devices or sessions. Those go in the claim record
+   * (server only: disputes and the organisers' player review); nicknames come from the player record.
    */
-  static evaluate({ activity, territories, players, quests = [], questHooks = NO_QUEST_HOOKS, duplicateGpx = false, newTerritoryId, now = Date.now() }) {
+  static evaluate({ activity, territories, players, quests = [], questHooks = NO_QUEST_HOOKS, duplicateGpx = false,
+    categories = DEFAULT_CATEGORIES, privateZones = [], privateLand = [], rivalClaims = [], newTerritoryId, now = Date.now() }) {
+    const category = categoryOf(activity.category, categories);
     const { points, mode } = activity;
     const timed = mode !== 'click';
     const times = timed ? activity.times : null;
@@ -56,7 +71,7 @@ class ClaimEngine {
     };
 
     const writes = {
-      territory: null, deleteTerritoryIds: [], updateTerritories: [], conflict: null,
+      territory: null, privateLand: null, playerTotals: {}, claimRecord: null, contested: null, deleteTerritoryIds: [], updateTerritories: [], conflict: null,
       ledger: [], teamScores: [], questEvents: [], activity: null, event: null
     };
 
@@ -75,31 +90,27 @@ class ClaimEngine {
 
     // --- The claim ---
     if (!outcome) {
-      outcome = this.claim({ activity, times, territories, players, quests, questHooks, teamOf, teammatesOf, newTerritoryId, now, writes });
+      outcome = this.claim({ activity, times, territories, players, quests, questHooks, teamOf, teammatesOf, category, privateZones, privateLand, rivalClaims, newTerritoryId, now, writes });
     }
 
     // --- Activity record (distance for quests) and audit event ---
-    const speed = timed && points.length >= 2 ? TerritoryLib.checkSpeed(points, times) : null;
+    const speed = timed && points.length >= 2 ? TerritoryLib.checkSpeed(points, times, category.maxSpeedMph) : null;
     const stats = TerritoryLib.routeStats(points, times);
     const counted = outcome.result !== 'expired' && outcome.result !== 'too_fast';
 
     if (points.length >= 2) {
+      // Finish time and speed stay: quests count activities in their time window and can set a top speed
       writes.activity = {
         userId: playerId,
-        userName: activity.userName,
         teamId: teamOf(playerId),
         mode,
+        category: category.id,
         distanceKm: stats.distanceKm,
         maxSpeedMph: speed ? speed.maxSpeedMph : null,
-        durationS: Math.round(durationMs / 1000),
-        startTime: activity.startedAt,
         timestamp: activity.finishedAt,
         outcome: outcome.result,
         territoryId: outcome.territoryId || null,
         gpxTrackId: activity.gpx ? activity.gpx.trackId : null,
-        sessionId: activity.sessionId || null,
-        deviceId: activity.deviceId || null,
-        signature: activity.signature || 'unsigned',
         counted
       };
     }
@@ -108,7 +119,7 @@ class ClaimEngine {
     if (writes.activity && counted) {
       const markerTimes = times || points.map(() => activity.finishedAt);
       for (const event of questHooks.activityEvents(quests, writes.activity, points, markerTimes)) {
-        writes.questEvents.push({ ...event, sessionId: activity.sessionId || null, deviceId: activity.deviceId || null });
+        writes.questEvents.push(event);
       }
     }
     outcome.markersReached = writes.questEvents.filter(e => e.kind === 'marker').length;
@@ -126,6 +137,8 @@ class ClaimEngine {
       signature: activity.signature || 'unsigned',
       autoFinished: Boolean(activity.autoFinished),
       mode,
+      category: category.id,
+      maxSpeedLimitMph: category.maxSpeedMph,
       minPerimeterKm: RULES.MIN_PERIMETER_KM,
       ...outcome,
       points: points.length,
@@ -144,88 +157,93 @@ class ClaimEngine {
     return { outcome, writes };
   }
 
-  static claim({ activity, times, territories, players, quests, questHooks, teamOf, teammatesOf, newTerritoryId, now, writes }) {
+  static claim({ activity, times, territories, players, quests, questHooks, teamOf, teammatesOf, category, privateZones, privateLand, rivalClaims, newTerritoryId, now, writes }) {
     const playerId = activity.userId;
-    const plan = ConflictResolver.planClaim(activity.points, territories, playerId, teammatesOf(playerId), times);
+    const plan = ConflictResolver.planClaim(activity.points, territories, playerId, teammatesOf(playerId), times,
+      { maxSpeedMph: category.maxSpeedMph, category: category.label.toLowerCase() });
     if (!plan.valid) {
       return { result: plan.tooFast ? 'too_fast' : 'rejected', reason: plan.errors.join(' | ') };
     }
+
+    // Runoffs: ground a player from another team claimed at the same time is left as it was until a
+    // runoff decides it (runoffs.js)
+    const { rest, contested, rivals } = this.splitContested(plan.feature, rivalClaims);
+    const contestedArea = contested ? TerritoryLib.areaKm2(contested) : 0;
+    if (contested) writes.contested = { feature: contested, area: contestedArea, rivals };
+    const runoffNote = `${contestedArea.toFixed(2)} km² was claimed at the same time by a player from another team: a runoff decides who gets it`;
+
+    // Privacy zones: what falls inside the player's zones becomes their private land (counted, never
+    // shown, never taken); only the rest goes on the map
+    const { shown, hidden } = rest ? this.splitPrivate(rest, privateZones, privateLand) : { shown: null, hidden: null };
+    const privateArea = hidden ? TerritoryLib.areaKm2(hidden) : 0;
+    const privateTeam = teamOf(playerId);
+    const claimRecord = {
+      claimedBy: playerId,
+      kind: plan.kind,
+      claimedArea: plan.area,
+      privateArea,
+      contestedArea,
+      selfIntersecting: plan.selfIntersecting,
+      mode: activity.mode,
+      category: category.id,
+      startedAt: activity.startedAt,
+      finishedAt: activity.finishedAt,
+      sessionId: activity.sessionId || null,
+      // The device that recorded the claim, and whether its signature checked out
+      deviceId: activity.deviceId || null,
+      signature: activity.signature || 'unsigned',
+      timestamp: now
+    };
+    const privateNote = `${privateArea.toFixed(2)} km² in your privacy zone (it counts for you${privateTeam ? ' and your team' : ''}, but isn't shown on the map)`;
+    const keepPrivate = () => {
+      if (privateArea < MIN_LEFTOVER_KM2) return;
+      writes.privateLand = { data: { userId: playerId, teamId: privateTeam, geometry: TerritoryLib.serializeGeometry(hidden), area: privateArea, timestamp: now } };
+      writes.playerTotals[playerId] = { privateLandKm2: privateArea };
+      writes.ledger.push({ teamId: privateTeam, userId: playerId, delta: privateArea, reason: 'private_gain', territoryId: null, claimedBy: playerId, timestamp: now });
+      if (privateTeam) writes.teamScores.push({ teamId: privateTeam, delta: privateArea });
+    };
 
     const ownerId = plan.ownerId;
     const ownerName = ownerId === playerId
       ? activity.userName
       : ((players[ownerId] && players[ownerId].name) || plan.ownerName);
     const ownerTeam = teamOf(ownerId);
-    const result = ConflictResolver.resolveClaim(plan.feature, territories, ownerId, teammatesOf(ownerId), ownerTeam);
+    const result = shown
+      ? ConflictResolver.resolveClaim(shown, territories, ownerId, teammatesOf(ownerId), ownerTeam)
+      : { claimArea: 0 };
+    const nothingShown = { territoryId: null, kind: plan.kind, loopPerimeterKm: plan.perimeterKm, ownerId: playerId, ownerName: activity.userName,
+      creditTeamId: privateTeam, claimArea: 0, privateArea, contestedArea, territoryArea: 0, mergedIds: [], takenFrom: [], flagsCaptured: 0 };
     if (result.claimArea < MIN_LEFTOVER_KM2) {
-      return { result: 'rejected', reason: 'Nothing left to claim after excluding teammates\' land' };
-    }
-
-    const entries = ConflictResolver.ledgerEntries(result, ownerId, territories, ownerTeam);
-    const captures = questHooks.claimEvents(quests, result.feature, ownerId, ownerTeam, now);
-
-    writes.territory = {
-      id: newTerritoryId,
-      data: {
-        userId: ownerId,
-        userName: ownerName,
-        claimedBy: playerId,
-        teamId: ownerTeam,
-        geometry: TerritoryLib.serializeGeometry(result.feature),
-        area: result.area,
-        claimedArea: plan.area,
-        kind: plan.kind,
-        type: result.type,
-        selfIntersecting: plan.selfIntersecting,
-        mode: activity.mode,
-        startTime: activity.startedAt,
-        sessionId: activity.sessionId || null,
-        // The device that recorded the claim, and whether its signature checked out (for disputes)
-        deviceId: activity.deviceId || null,
-        signature: activity.signature || 'unsigned',
-        timestamp: now,
-        createdAt: new Date(now).toISOString()
+      if (privateArea < MIN_LEFTOVER_KM2) {
+        if (contested) {
+          writes.claimRecord = { ...claimRecord, territoryId: null, userId: playerId, teamId: privateTeam, type: 'runoff' };
+          return { ...nothingShown, result: 'runoff', reason: `[Runoff] ${runoffNote}`, claimType: 'runoff' };
+        }
+        return { result: 'rejected', reason: hidden || !shown ? 'Nothing new to claim: this ground is already your private land' : 'Nothing left to claim after excluding teammates\' land' };
       }
-    };
-    writes.deleteTerritoryIds.push(...result.mergedIds);
-    for (const change of result.changes) {
-      if (change.action === 'delete') {
-        writes.deleteTerritoryIds.push(change.id);
-      } else {
-        writes.updateTerritories.push({ id: change.id, geometry: TerritoryLib.serializeGeometry(change.feature), area: change.area });
-      }
+      // All of it inside the player's privacy zones
+      keepPrivate();
+      writes.claimRecord = { ...claimRecord, territoryId: null, userId: playerId, teamId: privateTeam, type: 'private' };
+      return { ...nothingShown, result: 'claimed', reason: `[Private] Claimed ${privateNote}${contested ? `; ${runoffNote}` : ''}`, claimType: 'private' };
     }
+    keepPrivate();
 
-    if (result.changes.length > 0 || result.mergedIds.length > 0) {
-      writes.conflict = {
-        territoryId: newTerritoryId,
-        userId: ownerId,
-        claimedBy: playerId,
-        type: result.type,
-        timestamp: now,
-        mergedIds: result.mergedIds,
-        actions: result.changes.map(c => ({ action: c.action, territoryId: c.id, from: c.userId, areaLost: c.areaLost }))
-      };
-    }
-
-    // Ledger: every gain and loss per player and the team the land counts for; team score is its running total
-    for (const entry of entries) {
-      writes.ledger.push({ ...entry, territoryId: entry.territoryId || newTerritoryId, claimedBy: playerId, timestamp: now });
-      if (entry.teamId) writes.teamScores.push({ teamId: entry.teamId, delta: entry.delta });
-    }
-    for (const capture of captures) {
-      writes.questEvents.push({ ...capture, territoryId: newTerritoryId, claimedBy: playerId, deviceId: activity.deviceId || null });
-    }
+    const sharedWith = plan.sharedWith && plan.sharedWith !== ownerId ? plan.sharedWith : null;
+    const { captures, sharedGain } = this.writeClaim({ result, ownerId, claimantId: playerId, ownerTeam, kind: plan.kind, sharedWith,
+      territories, quests, questHooks, newTerritoryId, now, writes });
+    writes.claimRecord = { ...claimRecord, territoryId: newTerritoryId, userId: ownerId, teamId: ownerTeam, type: result.type };
 
     const typeLabel = result.type.charAt(0).toUpperCase() + result.type.slice(1);
     let message = ownerId === playerId
       ? `[${typeLabel}] Claimed ${result.claimArea.toFixed(2)} km²`
-      : `[${typeLabel}] Added ${result.claimArea.toFixed(2)} km² to ${ownerName}'s territory`;
-    if (result.claimArea < plan.area - 0.005) message += ` (teammates' land excluded)`;
+      : `[${typeLabel}] Added ${result.claimArea.toFixed(2)} km² to ${ownerName}'s territory${sharedWith ? ` (you share the credit: ${sharedGain.toFixed(2)} km² counts for you)` : ''}`;
+    if (result.claimArea < TerritoryLib.areaKm2(shown) - 0.005) message += ` (teammates' land excluded)`;
     const taken = result.changes.reduce((sum, c) => sum + c.areaLost, 0);
     if (taken > 0) message += `, taking ${taken.toFixed(2)} km² from other teams' land`;
     if (result.mergedIds.length > 0) message += ` - territory now ${result.area.toFixed(2)} km²`;
     if (plan.selfIntersecting) message += ' (crossovers: every enclosed pocket counted)';
+    if (privateArea >= MIN_LEFTOVER_KM2) message += `, plus ${privateNote}`;
+    if (contested) message += `. ${runoffNote}`;
     if (captures.length > 0) message += ` 🚩 Holding ${captures.length} flag${captures.length > 1 ? 's' : ''}!`;
 
     return {
@@ -239,11 +257,132 @@ class ClaimEngine {
       ownerName,
       creditTeamId: ownerTeam,
       claimArea: result.claimArea,
+      sharedArea: sharedGain,
+      privateArea,
+      contestedArea,
       territoryArea: result.area,
       mergedIds: result.mergedIds,
       takenFrom: result.changes.map(c => ({ userId: c.userId, territoryId: c.id, action: c.action, areaLost: c.areaLost })),
       flagsCaptured: captures.length
     };
+  }
+
+  /**
+   * The writes for a resolved claim: the new territory (with any shared credit), merged and
+   * clipped territories, the conflict, ledger, team scores and flag captures
+   * @returns {Object} { captures, sharedGain }
+   */
+  static writeClaim({ result, ownerId, claimantId, ownerTeam, kind, sharedWith = null, territories, quests, questHooks, newTerritoryId, now, writes }) {
+    const entries = ConflictResolver.ledgerEntries(result, ownerId, territories, ownerTeam, sharedWith);
+    const captures = questHooks.claimEvents(quests, result.feature, ownerId, ownerTeam, now);
+
+    // Shared credit: what merged territories carried, plus the claimant's share of this expansion
+    const credit = {};
+    for (const t of territories.filter(x => result.mergedIds.includes(x.id))) {
+      for (const [id, km2] of Object.entries(t.credit || {})) credit[id] = (credit[id] || 0) + km2;
+    }
+    const sharedGain = entries.filter(e => e.shared).reduce((sum, e) => sum + e.delta, 0);
+    if (sharedWith && sharedGain > 0) credit[sharedWith] = (credit[sharedWith] || 0) + sharedGain;
+
+    writes.territory = {
+      id: newTerritoryId,
+      data: {
+        userId: ownerId,
+        claimedBy: claimantId,
+        teamId: ownerTeam,
+        geometry: TerritoryLib.serializeGeometry(result.feature),
+        area: result.area,
+        kind,
+        type: result.type,
+        timestamp: now,
+        ...(Object.keys(credit).length ? { credit, creditIds: Object.keys(credit) } : {})
+      }
+    };
+    writes.deleteTerritoryIds.push(...result.mergedIds);
+    for (const change of result.changes) {
+      if (change.action === 'delete') {
+        writes.deleteTerritoryIds.push(change.id);
+      } else {
+        // Shared credit shrinks with the land
+        const before = territories.find(t => t.id === change.id);
+        const scale = change.area / (change.area + change.areaLost);
+        const shrunk = before && before.credit ? Object.fromEntries(Object.entries(before.credit).map(([id, km2]) => [id, km2 * scale])) : null;
+        writes.updateTerritories.push({ id: change.id, geometry: TerritoryLib.serializeGeometry(change.feature), area: change.area, ...(shrunk ? { credit: shrunk } : {}) });
+      }
+    }
+
+    if (result.changes.length > 0 || result.mergedIds.length > 0) {
+      writes.conflict = {
+        territoryId: newTerritoryId,
+        userId: ownerId,
+        claimedBy: claimantId,
+        type: result.type,
+        timestamp: now,
+        mergedIds: result.mergedIds,
+        actions: result.changes.map(c => ({ action: c.action, territoryId: c.id, from: c.userId, areaLost: c.areaLost }))
+      };
+    }
+
+    // Ledger: every gain and loss per player and the team the land counts for; team score is its running total
+    for (const entry of entries) {
+      writes.ledger.push({ ...entry, territoryId: entry.territoryId || newTerritoryId, claimedBy: claimantId, timestamp: now });
+      if (entry.teamId) writes.teamScores.push({ teamId: entry.teamId, delta: entry.delta });
+    }
+    for (const capture of captures) {
+      writes.questEvents.push({ ...capture, territoryId: newTerritoryId, claimedBy: claimantId });
+    }
+    return { captures, sharedGain };
+  }
+
+  /**
+   * A runoff's winner gets the contested ground: claimed like any other land (taking it from
+   * whoever holds it now, except teammates), for the team they're on
+   * @returns {Object} { outcome: { result: 'claimed' | 'rejected', territoryId, claimArea }, writes }
+   */
+  static award({ feature, winnerId, territories, players, quests = [], questHooks = NO_QUEST_HOOKS, newTerritoryId, now = Date.now() }) {
+    const writes = {
+      territory: null, privateLand: null, playerTotals: {}, claimRecord: null, deleteTerritoryIds: [], updateTerritories: [], conflict: null,
+      ledger: [], teamScores: [], questEvents: [], activity: null, event: null
+    };
+    const team = (players[winnerId] && players[winnerId].teamId) || null;
+    const teammates = team ? Object.keys(players).filter(id => id !== winnerId && players[id].teamId === team) : [];
+    const result = ConflictResolver.resolveClaim(feature, territories, winnerId, teammates, team);
+    if (result.claimArea < MIN_LEFTOVER_KM2) return { outcome: { result: 'rejected', territoryId: null, claimArea: 0 }, writes };
+    this.writeClaim({ result, ownerId: winnerId, claimantId: winnerId, ownerTeam: team, kind: 'runoff', territories, quests, questHooks, newTerritoryId, now, writes });
+    return { outcome: { result: 'claimed', territoryId: newTerritoryId, claimArea: result.claimArea, teamId: team }, writes };
+  }
+
+  /**
+   * Take out of a claim the ground rival players (other teams) claimed at the same time
+   * @param {Array} rivalClaims - [{ userId, sessionId, feature }]
+   * @returns {Object} { rest: the claim without it (or null), contested: the shared ground (or null),
+   *   rivals: [{ userId, sessionId }] whose claims overlap it }
+   */
+  static splitContested(feature, rivalClaims = []) {
+    const overlaps = rivalClaims.map(r => ({ rival: r, shared: r.feature && TerritoryLib.intersect(feature, r.feature) }))
+      .filter(o => o.shared && TerritoryLib.areaKm2(o.shared) >= MIN_LEFTOVER_KM2);
+    if (!overlaps.length) return { rest: feature, contested: null, rivals: [] };
+    const contested = TerritoryLib.unionAll(overlaps.map(o => o.shared));
+    const rest = TerritoryLib.difference(feature, contested);
+    return {
+      rest: rest && TerritoryLib.areaKm2(rest) >= MIN_LEFTOVER_KM2 ? rest : null,
+      contested,
+      rivals: overlaps.map(o => ({ userId: o.rival.userId, sessionId: o.rival.sessionId || null }))
+    };
+  }
+
+  /**
+   * Split a claim by the player's privacy zones
+   * @returns {Object} { shown: the part outside every zone (or null), hidden: the new private land
+   *   inside them, less what's already the player's private land (or null) }
+   */
+  static splitPrivate(feature, zones = [], privateLand = []) {
+    if (!zones.length) return { shown: feature, hidden: null };
+    const area = TerritoryLib.unionAll(zones.map(z => turf.circle([z.lng, z.lat], z.radiusM, { units: 'meters', steps: 64 })));
+    if (!TerritoryLib.intersect(feature, area)) return { shown: feature, hidden: null };
+    let hidden = TerritoryLib.intersect(feature, area);
+    if (hidden && privateLand.length) hidden = TerritoryLib.difference(hidden, TerritoryLib.unionAll(privateLand));
+    return { shown: TerritoryLib.difference(feature, area), hidden };
   }
 
   /**

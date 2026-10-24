@@ -10,6 +10,7 @@ import { createQuestService } from '@questconquer/quest-engine/server';
 import { createTerritoryService, createStravaService } from '@questconquer/territory/server';
 import { installTerritoryQuests } from '@questconquer/territory';
 import { createChangeAuditor } from './change-audit.js';
+import { createMigrations } from './migrations.js';
 
 /**
  * @param {Object} deps
@@ -19,9 +20,10 @@ import { createChangeAuditor } from './change-audit.js';
  *   webauthn: { origins } the site addresses passkeys may be used from
  *   strava: { config: () => ({ clientId, clientSecret, origins }), fetch } for Strava import (optional)
  *   authAdmin: Firebase Auth (admin) { deleteUser(uid) }, for account deletion
- * @returns {Object} { identity, quests, territory, audit, alerts, changes, strava }
+ *   sleep, random: for tests (the territory service waits for simultaneous finishes, and picks runoff events)
+ * @returns {Object} { identity, quests, territory, audit, alerts, changes, strava, feedback, migrations }
  */
-export function createGameServer({ db, FieldValue, logger = console, vault, bucket = null, webauthn = {}, strava = null, authAdmin = null }) {
+export function createGameServer({ db, FieldValue, logger = console, vault, bucket = null, webauthn = {}, strava = null, authAdmin = null, sleep, random }) {
   // The game's quest metrics (land, flags) are a plugin to the generic quest engine
   installTerritoryQuests();
 
@@ -39,7 +41,7 @@ export function createGameServer({ db, FieldValue, logger = console, vault, buck
       return doc.exists ? doc.data() : {};
     }
   });
-  const territory = createTerritoryService({ db, FieldValue, identity, quests, audit, logger });
+  const territory = createTerritoryService({ db, FieldValue, identity, quests, audit, logger, ...(sleep ? { sleep } : {}), ...(random ? { random } : {}) });
   Object.assign(questSources, territory.questRecordSources);
   const changes = createChangeAuditor({ audit, alerts });
   const feedback = createFeedbackService({ db, vault, audit, alerts });
@@ -66,5 +68,7 @@ export function createGameServer({ db, FieldValue, logger = console, vault, buck
   }
   audit.piiApi = guardApi(audit.piiApi, active);
 
-  return { identity, quests, territory, audit, alerts, changes, strava: stravaService, feedback };
+  const migrations = createMigrations({ db, FieldValue, logger });
+
+  return { identity, quests, territory, audit, alerts, changes, strava: stravaService, feedback, migrations };
 }

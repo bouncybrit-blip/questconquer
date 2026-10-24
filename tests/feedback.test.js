@@ -13,7 +13,7 @@ const AUTH_TIME = Date.now() - 60e3;
 function world() {
   const fake = createFakeFirestore();
   const vault = createLocalVault();
-  const server = createGameServer({ db: fake.db, FieldValue: fake.FieldValue, logger: quiet, vault, webauthn: fakeWebauthn });
+  const server = createGameServer({ db: fake.db, FieldValue: fake.FieldValue, logger: quiet, sleep: async () => {}, vault, webauthn: fakeWebauthn });
   const ctx = (uid, extra = {}) => ({ uid, signInProvider: uid ? 'google.com' : null, ip: '198.51.100.7', userAgent: 'Test', origin: ORIGIN, token: uid ? { authTime: AUTH_TIME } : null, ...extra });
   return {
     ...fake, ...server, vault,

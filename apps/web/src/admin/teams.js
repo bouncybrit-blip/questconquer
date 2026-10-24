@@ -67,7 +67,7 @@ export function renderTeams() {
 
         const memberRows = members.map(([uid, p]) => `
             <tr>
-                <td>${isQuestingNow(p, now) ? '<span class="live-dot" title="Questing now"></span>' : ''}<a href="#" data-open-player="${escapeHtml(uid)}" title="Open in Players">${escapeHtml(playerLabel(uid))}</a>${flag(p.name)}</td>
+                <td>${isQuestingNow(uid, now) ? '<span class="live-dot" title="Questing now"></span>' : ''}<a href="#" data-open-player="${escapeHtml(uid)}" title="Open in Players">${escapeHtml(playerLabel(uid))}</a>${flag(p.name)}</td>
                 <td>${uid === captain ? '👑 Captain' : 'Member'}</td>
                 <td>${escapeHtml(date(p.teamJoinedAt))}</td>
                 <td>${landHeld(uid).toFixed(2)}</td>
@@ -107,7 +107,7 @@ export function renderTeams() {
         .filter(([uid]) => !search || playerLabel(uid).toLowerCase().includes(search));
     $('teamlessCount').textContent = `(${teamless.length})`;
     $('teamlessPlayers').innerHTML = teamless.length
-        ? teamless.map(([uid, p]) => `<span class="teamless" data-open-player="${escapeHtml(uid)}" title="Open in Players">${isQuestingNow(p, now) ? '<span class="live-dot"></span>' : ''}${escapeHtml(playerLabel(uid))}${flag(p.name)}${p.questPoints ? ` <small>${Math.round(p.questPoints)} pts</small>` : ''}</span>`).join('')
+        ? teamless.map(([uid, p]) => `<span class="teamless" data-open-player="${escapeHtml(uid)}" title="Open in Players">${isQuestingNow(uid, now) ? '<span class="live-dot"></span>' : ''}${escapeHtml(playerLabel(uid))}${flag(p.name)}${p.questPoints ? ` <small>${Math.round(p.questPoints)} pts</small>` : ''}</span>`).join('')
         : '<div class="empty">Everyone is in a team</div>';
 }
 

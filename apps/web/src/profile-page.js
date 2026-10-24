@@ -7,9 +7,11 @@
  * - Private details (identity PRIVATE_FIELDS): encrypted on this device with the player's
  *   passphrase. Each is kept to themselves, shared with their teammates (encrypted for each
  *   teammate), or shared with all players (public). Organisers see only which ones exist.
+ * - Location privacy: privacy zones (land claimed inside counts but is never shown to others) and
+ *   who sees by name that the player is out now (identity privacy.js).
  */
 
-import { PUBLIC_FIELDS, PRIVATE_FIELDS, SHARE_LEVELS, SHARE_LABELS, ageFrom, displayName } from '@questconquer/identity';
+import { PUBLIC_FIELDS, PRIVATE_FIELDS, SHARE_LEVELS, SHARE_LABELS, ageFrom, displayName, MAX_ZONES, ZONE_RADII_M } from '@questconquer/identity';
 
 const $ = id => document.getElementById(id);
 
@@ -25,6 +27,7 @@ const PROVIDERS = { 'google.com': 'Google', 'apple.com': 'Apple', password: 'Ema
  * @param {Object} ctx
  *   identity: the identity client
  *   userId(), players() { uid: player }, teamOf(uid)
+ *   mapCenter() → { lat, lng }, zonesChanged(zones)   for privacy zones on the map
  */
 export function startProfile(ctx) {
     const { identity } = ctx;
@@ -138,6 +141,93 @@ export function startProfile(ctx) {
     const valuesText = values => Object.entries(values)
         .map(([key, value]) => `${escapeHtml((PRIVATE_FIELDS.find(f => f.key === key) || { label: key }).label)}: ${escapeHtml(value)}`).join(' · ');
 
+    // --- Location privacy ---
+
+    const VISIBILITY_LABELS = { nobody: 'Nobody (others just see how many are out)', team: 'My teammates', everyone: 'All players' };
+    let zones = [];
+
+    function renderLocation() {
+        const p = ctx.players()[me()] || {};
+        const visibility = p.questingVisibility || 'nobody';
+        $('profileLocation').innerHTML = `
+            <label class="field">Who sees by name that you're out now
+                <select id="questingVisibility">${Object.entries(VISIBILITY_LABELS).map(([v, label]) =>
+                    `<option value="${v}" ${v === visibility ? 'selected' : ''}>${escapeHtml(label)}</option>`).join('')}</select>
+            </label>
+            <p class="quest-meta">Privacy zones: land you claim inside one (e.g. around home or work) counts for you and your team,
+                but nobody else ever sees it on the map. Only you can see your zones. The way to your first loop
+                and back from your last is never claimed, so your land doesn't lead home. Land you claimed in a
+                zone before you set it stays on the map.</p>
+            ${zones.map((z, i) => `
+                <div class="team-row">
+                    <span><b>${escapeHtml(z.label || `Zone ${i + 1}`)}</b><br><small>${z.radiusM} m around ${z.lat.toFixed(4)}, ${z.lng.toFixed(4)}</small></span>
+                    <span><button type="button" class="small cancel" data-zone-remove="${i}">Remove</button></span>
+                </div>`).join('') || '<div class="quest-meta">No privacy zones yet.</div>'}
+            ${zones.length < MAX_ZONES ? `
+                <div class="zone-add">
+                    <input type="text" id="zoneLabel" maxlength="40" placeholder="Name (e.g. Home), only you see it" />
+                    <select id="zoneRadius" aria-label="Size">${ZONE_RADII_M.map(r => `<option value="${r}" ${r === 200 ? 'selected' : ''}>${r} m around</option>`).join('')}</select>
+                    <button type="button" class="small secondary" id="zoneHereBtn">Add where I am now</button>
+                    <button type="button" class="small secondary" id="zoneMapBtn">Add at the middle of the map</button>
+                </div>` : ''}
+            <div id="zoneMessage" class="message"></div>`;
+    }
+
+    async function loadZones() {
+        try {
+            zones = await identity.privacy.zones();
+        } catch (error) {
+            zones = [];
+        }
+        renderLocation();
+    }
+
+    async function saveZones(next) {
+        zones = await identity.privacy.setZones(next);
+        ctx.zonesChanged(zones);
+        renderLocation();
+    }
+
+    const here = () => new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(
+        pos => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+        () => reject(new Error('Couldn\'t get your location: allow location access, or use the middle of the map')),
+        { enableHighAccuracy: true, timeout: 15000 }
+    ));
+
+    $('profileLocation').addEventListener('change', async (e) => {
+        if (e.target.id !== 'questingVisibility') return;
+        try {
+            await identity.presence.setVisibility(e.target.value);
+            message('Saved: who sees you\'re out now.', 'success');
+        } catch (error) {
+            message(error.message, 'error');
+        }
+    });
+
+    $('profileLocation').addEventListener('click', async (e) => {
+        const remove = e.target.closest('[data-zone-remove]');
+        const button = e.target.closest('button');
+        if (!button) return;
+        e.stopPropagation();   // the Profile tab's own button handler isn't for these
+        const zoneMessage = (text, type = '') => { const el = $('zoneMessage'); if (el) { el.textContent = text; el.className = `message ${type}`; } };
+        button.disabled = true;
+        try {
+            if (remove) {
+                if (!confirm('Remove this privacy zone? Land you claim there from now on will be shown on the map (your private land so far stays private).')) return;
+                await saveZones(zones.filter((z, i) => i !== Number(remove.dataset.zoneRemove)));
+            } else if (button.id === 'zoneHereBtn' || button.id === 'zoneMapBtn') {
+                zoneMessage(button.id === 'zoneHereBtn' ? 'Finding where you are…' : '');
+                const at = button.id === 'zoneHereBtn' ? await here() : ctx.mapCenter();
+                await saveZones([...zones, { lat: at.lat, lng: at.lng, radiusM: Number($('zoneRadius').value), label: $('zoneLabel').value }]);
+                zoneMessage('Privacy zone added.', 'success');
+            }
+        } catch (error) {
+            zoneMessage(error.message, 'error');
+        } finally {
+            button.disabled = false;
+        }
+    });
+
     // --- Devices ---
 
     const PLATFORM_NAMES = { 'ios-app': 'iPhone app', 'android-app': 'Android app', browser: 'Web browser' };
@@ -192,6 +282,7 @@ export function startProfile(ctx) {
         renderPublic();
         renderAccount();
         renderPrivate();
+        renderLocation();
         renderDevices();
         renderFromTeam();
     }
@@ -200,6 +291,7 @@ export function startProfile(ctx) {
         const uid = me();
         if (!uid) return;
         loadDevices();
+        loadZones();
         try {
             state = await identity.privateProfile.status(uid);
             if (state.unlocked) {

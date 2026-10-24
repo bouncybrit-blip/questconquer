@@ -17,10 +17,12 @@ export const state = {
     players: {},       // userId -> { name, teamId }
     teams: {},         // teamId -> { name, ... }
     entries: [],       // quest entries [{ questId, userId, teamId, enteredAt, status }]
-    invites: []        // team invitations
+    invites: [],       // team invitations
+    settings: {},      // settings/game
+    presence: {}       // userId -> { activeSince, lastActiveAt } for players out now who chose to be shown
 };
 
-const PRESENCE_TIMEOUT_MS = 3 * 60000;
+import { PRESENCE_TIMEOUT_MS } from '@questconquer/identity';
 
 // A player's nickname, or a short tag for players who haven't chosen one
 export function playerLabel(id) {
@@ -32,8 +34,10 @@ export function teamLabel(id) {
     return (state.teams[id] && state.teams[id].name) || 'Unknown team';
 }
 
-export function isQuestingNow(player, now = Date.now()) {
-    return Boolean(player && player.activeSince) && now - (player.lastActiveAt || 0) < PRESENCE_TIMEOUT_MS;
+// Out now: only players who chose to be shown (to their team or everyone) have a presence record
+export function isQuestingNow(userId, now = Date.now()) {
+    const p = state.presence[userId];
+    return Boolean(p && p.activeSince) && now - (p.lastActiveAt || 0) < PRESENCE_TIMEOUT_MS;
 }
 
 export const $ = id => document.getElementById(id);

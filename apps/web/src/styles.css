@@ -1711,6 +1711,62 @@ ol.dry-run li span {
     color: #1e40af;
 }
 
+/* Admin settings tables (activity categories, runoff events) */
+.settings-table input[type="text"],
+.settings-table input[type="number"],
+.settings-table select {
+    width: 100%;
+}
+
+/* Quest cards: the rules in plain words */
+.quest-rules {
+    margin: 6px 0;
+    font-size: 13px;
+}
+
+.quest-rules summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: #1e40af;
+}
+
+.quest-rules ul {
+    margin: 4px 0 0;
+    padding-left: 18px;
+}
+
+/* Play: what kind of activity */
+.category-row select {
+    width: 100%;
+}
+
+/* Runoffs */
+.runoff-card {
+    border: 2px solid #f59e0b;
+    border-radius: 8px;
+    padding: 8px 10px;
+    margin: 8px 0;
+    background: #fffbeb;
+    font-size: 13px;
+}
+
+.runoff-card h4 {
+    margin: 0 0 4px;
+}
+
+/* Profile: adding a privacy zone */
+.zone-add {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+}
+
+.zone-add input,
+.zone-add select {
+    flex: 1 1 140px;
+}
+
 .team-row small {
     color: #777;
 }

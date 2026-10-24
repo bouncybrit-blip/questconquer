@@ -24,6 +24,7 @@
 import crypto from 'node:crypto';
 import { ApiError, defineApi, clean } from '@questconquer/platform';
 import { RULES } from './territory-lib.js';
+import { categoryFromStrava } from './activity-categories.js';
 
 const STRAVA = 'https://www.strava.com';
 const STATE_TTL_MS = 10 * 60 * 1000;
@@ -251,6 +252,8 @@ function createStravaService({ db, audit, config, fetch: http = globalThis.fetch
           userName: player.name || null,
           teamId: player.teamId || null,
           mode: 'gpx',
+          // The category Strava recorded sets the speed limit (unknown sports: the default)
+          category: categoryFromStrava(activity.sport_type || activity.type),
           status: 'finished',
           startedAt: times[0],
           finishedAt: times[times.length - 1],
