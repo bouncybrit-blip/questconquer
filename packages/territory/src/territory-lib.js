@@ -12,7 +12,7 @@ const RULES = {
   SIMPLIFY_TOLERANCE_M: 10,  // Douglas-Peucker tolerance
   DRIFT_TOLERANCE_M: 10,     // Border variation accepted as GPS drift
   TIME_LIMIT_HOURS: 8,       // Activity must finish within 8 hours
-  MIN_REMNANT_KM2: 0,        // Opponent leftovers smaller than this are deleted (0 = keep all; plan question 6)
+  MIN_REMNANT_KM2: 0,        // Rival leftovers smaller than this are deleted (0 = keep all; plan question 6)
   MAX_SPEED_MPH: 15,         // No motorised assistance: sustained speed above this voids the activity
   SPEED_WINDOW_S: 60,        // Speed is averaged over this long, so single GPS jumps don't count
   PATH_WIDTH_M: 3,           // Ground covered by walking a path (out-and-backs count as a strip this wide)

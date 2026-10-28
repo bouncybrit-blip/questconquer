@@ -1,5 +1,5 @@
 /**
- * Territory Conquest app: login, recording, claims, teams, ranks and quests.
+ * QuestClaim app: login, recording, claims, teams, ranks and quests.
  * The app is a front end over three engines (see services.js): identity (players, teams), quests
  * and territory (the game). It never reads or writes the database except through them.
  */
@@ -782,14 +782,14 @@ startBtn.addEventListener('click', async () => {
 });
 
 // Android: Samsung (and some other) phones stop background apps to save battery, which can cut a
-// recording short. The first time, explain and offer to let QuestConquer run in the background.
+// recording short. The first time, explain and offer to let QuestClaim run in the background.
 async function offerBatteryException() {
     if (storageGet('tc.batteryAsked')) return;
     const battery = await batteryStatus();
     if (!battery || !battery.batteryOptimized) return;
     storageSet('tc.batteryAsked', '1');
     const brand = /samsung/i.test(battery.manufacturer || '') ? 'Samsung phones' : 'Some phones';
-    if (confirm(`${brand} stop apps in the background to save battery, which can cut your recording short when the screen is off.\n\nLet QuestConquer keep running in the background while you record? (You can change this later in Settings → Apps → QuestConquer → Battery.)`)) {
+    if (confirm(`${brand} stop apps in the background to save battery, which can cut your recording short when the screen is off.\n\nLet QuestClaim keep running in the background while you record? (You can change this later in Settings → Apps → QuestClaim → Battery.)`)) {
         await openBatterySettings();
     }
 }
@@ -882,7 +882,7 @@ function startGpsWatch({ resume = false } = {}) {
             trace(`GPS error: ${error.message}`);
             if (gpsStats.errors === 1) {
                 showMessage(error.code === 1 && isNative()
-                    ? 'QuestConquer can\'t use your location: allow it for QuestConquer in your phone\'s Settings.'
+                    ? 'QuestClaim can\'t use your location: allow it for QuestClaim in your phone\'s Settings.'
                     : 'GPS error: ' + error.message, 'error');
             }
         },

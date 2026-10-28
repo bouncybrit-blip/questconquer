@@ -71,7 +71,7 @@ public class RouteRecorderPlugin extends Plugin {
     @PermissionCallback
     private void afterLocationPermission(PluginCall call) {
         if (getPermissionState("location") != PermissionState.GRANTED) {
-            call.reject("Location is off for QuestConquer", "NOT_AUTHORIZED");
+            call.reject("Location is off for QuestClaim", "NOT_AUTHORIZED");
             return;
         }
         // Android 13+: the recording notification needs permission to show (recording works either way)

@@ -438,7 +438,7 @@ function renderDetail(e) {
             ${field('Claim', e.result === 'claimed' ? `${escapeHtml(e.kind)} · ${escapeHtml(e.claimType)} · ${e.claimArea.toFixed(2)} km² (territory now ${e.territoryArea.toFixed(2)} km²)` : null)}
             ${field('Credited to', e.ownerId && e.ownerId !== e.userId ? escapeHtml(playerName(e.ownerId)) : null)}
             ${field('Won for team', e.result === 'claimed' ? escapeHtml(teamName(e.creditTeamId)) : null)}
-            ${field('Took land from', taken || null)}
+            ${field('Claimed land from', taken || null)}
             ${field('Merged', e.mergedIds && e.mergedIds.length ? `${e.mergedIds.length} of their territories` : null)}
             ${field('Flags captured', e.flagsCaptured || null)}
             ${field('Territory', e.territoryId ? `<code>${escapeHtml(e.territoryId)}</code>` : null)}

@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-        <string>QuestConquer</string>
+        <string>QuestClaim</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -68,9 +68,9 @@
 	<true/>
 	<!-- Location: recording routes, including with the screen off (background-geolocation plugin) -->
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>QuestConquer records your route while you run, walk or ride, to claim the land you loop around.</string>
+	<string>QuestClaim records your route while you run, walk or ride, to claim the land you loop around.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>QuestConquer records your route while you run, walk or ride, including with your phone locked in your pocket. It only uses your location while you are recording an activity.</string>
+	<string>QuestClaim records your route while you run, walk or ride, including with your phone locked in your pocket. It only uses your location while you are recording an activity.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>location</string>
