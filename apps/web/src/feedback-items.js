@@ -32,16 +32,27 @@ const FEEDBACK_GROUPS = [
       { id: 'location-permission', label: 'Allowing location access' },
       { id: 'battery-prompt', label: 'Battery question (let the app keep running)', hint: 'Shown on the first recording on Samsung and some other phones', platforms: ['android-app'] },
       { id: 'record-notification', label: '"Recording your route" notification while recording', platforms: ['android-app'] },
+      { id: 'record-category', label: 'Choosing what you\'re doing (walk, run, cycle…) before you start', hint: 'And the speed warning matching it if you go too fast' },
       { id: 'record-start', label: 'Starting a recording' },
       { id: 'record-route', label: 'Your route draws on the map as you go' },
       { id: 'record-screen-off', label: 'Recording with the phone locked or in a pocket', hint: 'Lock the phone for 15+ minutes, then check the whole route was kept', platforms: APPS },
       { id: 'record-page-open', label: 'Recording with the page kept open on screen', platforms: ['web-phone'] },
       { id: 'record-stop', label: 'The Stop button' },
-      { id: 'claim-result', label: 'The result after stopping', hint: 'Land claimed, or a clear reason why not' },
+      { id: 'claim-result', label: 'The result after stopping', hint: 'Takes about a minute. Land claimed, or a clear reason why not' },
       { id: 'claim-loop', label: 'Claiming land with a loop (3 km or more around)' },
+      { id: 'claim-no-tail', label: 'The way to your first loop and home from your last isn\'t claimed', hint: 'Start from home, run to a loop and back: only the loop becomes land' },
       { id: 'claim-expansion', label: 'Expanding your land from its edge' },
+      { id: 'claim-shared', label: 'Expanding a teammate\'s land (shared credit)', hint: 'Works even with no land of your own: half the area counts for you, half for them' },
       { id: 'resume', label: 'Unfinished activity after closing the app: Resume or Finish now' },
-      { id: 'gpx-upload', label: 'Uploading a GPX file from Strava, Garmin or similar' }
+      { id: 'gpx-upload', label: 'Uploading a GPX file from Strava, Garmin or similar', hint: 'Including the kind of activity it picks (you can change it)' }
+    ]
+  },
+  {
+    title: 'Runoffs',
+    items: [
+      { id: 'runoff-start', label: 'A runoff starting', hint: 'You and a player from another team finish the same loop within a minute of each other' },
+      { id: 'runoff-card', label: 'The runoff card on Play, and its orange outline on the map', hint: 'The event, the deadline and each player\'s best so far' },
+      { id: 'runoff-result', label: 'The runoff result', hint: 'The prompt when you next open the game, and the land going to the winner' }
     ]
   },
   {
@@ -49,6 +60,8 @@ const FEEDBACK_GROUPS = [
     items: [
       { id: 'map', label: 'The map loads and moves smoothly' },
       { id: 'map-land', label: 'Seeing your land and other players\' land' },
+      { id: 'land-popup', label: 'Tapping land: owner, team, date and shared credit' },
+      { id: 'since-last-visit', label: '"Since your last visit": land won and lost, and who took it', hint: 'Shown when you open the game after land changed hands; try the "show" links' },
       { id: 'ranks', label: 'Rankings for players and teams' }
     ]
   },
@@ -67,8 +80,10 @@ const FEEDBACK_GROUPS = [
     title: 'Quests',
     items: [
       { id: 'quests-available', label: 'Seeing available quests and what they involve' },
+      { id: 'quest-rules', label: '"How this quest works": the rules in plain words before you join' },
       { id: 'quest-join', label: 'Joining a quest' },
       { id: 'quest-standings', label: 'Live standings for quests you\'re in' },
+      { id: 'quest-flag', label: 'Capture the flag: holding a flag (holds longest, or holds last)' },
       { id: 'quest-results', label: 'Past results (hiding and showing them)' }
     ]
   },
@@ -79,9 +94,11 @@ const FEEDBACK_GROUPS = [
       { id: 'private-setup', label: 'Setting up private details (passphrase and recovery code)' },
       { id: 'private-unlock', label: 'Unlocking private details again (another device, or after signing out)' },
       { id: 'private-share', label: 'Sharing a private detail with teammates or all players' },
+      { id: 'privacy-zones', label: 'Privacy zones (Profile → Location privacy)', hint: 'Land you claim inside one shows only to you (dashed); it still counts in your total' },
+      { id: 'questing-visibility', label: 'Choosing who sees you\'re out now', hint: 'Off by default: others only see how many are out' },
       { id: 'devices', label: 'Your devices list (rename, retire)' },
-      { id: 'help', label: 'The Help tab and privacy policy' },
-      { id: 'delete-account', label: 'Deleting an account', hint: 'Please only try this with a spare account!' }
+      { id: 'help', label: 'The Help tab (How to play, and the questions) and the privacy policy' },
+      { id: 'delete-account', label: 'Deleting an account (bottom of Profile)', hint: 'Please only try this with a spare account!' }
     ]
   }
 ];
