@@ -90,6 +90,8 @@ const FEEDBACK_GROUPS = [
   {
     title: 'Profile and privacy',
     items: [
+      { id: 'patches', label: 'Earning patches, and seeing them on your Profile and other players\' cards', hint: 'First loop, a 3K or 5K loop, a quest; new ones also show in "Since your last visit"' },
+      { id: 'team-patches', label: 'Team patches on the team page', hint: 'The team\'s first land, land milestones and team quests' },
       { id: 'profile-public', label: 'About me and pronouns' },
       { id: 'private-setup', label: 'Setting up private details (passphrase and recovery code)' },
       { id: 'private-unlock', label: 'Unlocking private details again (another device, or after signing out)' },

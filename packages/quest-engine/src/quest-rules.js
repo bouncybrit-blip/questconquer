@@ -627,6 +627,7 @@ class QuestRules {
     // Players see the title and description: the same wording rules as nicknames and team names
     if (quest.title && !checkContent(quest.title).ok) problems.push('The title isn\'t allowed: no swearing, slurs or sexual wording');
     if (quest.description && !checkContent(quest.description).ok) problems.push('The description isn\'t allowed: no swearing, slurs or sexual wording');
+    if (quest.patch && quest.patch.label && !checkContent(quest.patch.label).ok) problems.push('The patch name isn\'t allowed: no swearing, slurs or sexual wording');
     if (!metric) problems.push('Choose what the quest measures');
     if (!QUEST_GOALS[quest.goal.kind]) problems.push('Choose a goal');
     if (!(quest.endsAt > quest.startsAt)) problems.push('The end must be after the start');

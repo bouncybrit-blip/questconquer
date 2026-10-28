@@ -19,7 +19,8 @@ export const state = {
     entries: [],       // quest entries [{ questId, userId, teamId, enteredAt, status }]
     invites: [],       // team invitations
     settings: {},      // settings/game
-    presence: {}       // userId -> { activeSince, lastActiveAt } for players out now who chose to be shown
+    presence: {},      // userId -> { activeSince, lastActiveAt } for players out now who chose to be shown
+    patches: []        // every player's and team's patches (public)
 };
 
 import { PRESENCE_TIMEOUT_MS } from '@questconquer/identity';
