@@ -5,6 +5,8 @@
  * - Responses: newest first; each in full. A tester's email is sealed: revealing it needs a reason
  *   and a passkey check (pii_v1), and it's audited.
  * - Download as CSV (one row per response and function). Junk or test responses can be deleted.
+ * - Test runs: a response from a run's email link shows the run (its session ID) and when it started.
+ * - Signed-up testers (tester-signup.html): phone, system, runs and responses.
  * Responses are read live (database rules: organisers with an organiser session).
  */
 
@@ -12,6 +14,7 @@ import { services, $, escapeHtml, showFormMessage } from './context.js';
 import { FEEDBACK_ITEMS, FEEDBACK_PLATFORMS, platformLabel } from '../feedback-items.js';
 
 let responses = [];
+let testers = [];
 let selected = null;
 const emails = {};   // response ID -> revealed email (this page view only)
 
@@ -27,7 +30,28 @@ export function startFeedback() {
     }, (error) => {
         $('feedbackSummary').innerHTML = `<div class="message error">Could not load feedback: ${escapeHtml(error.message)}</div>`;
     });
+    services.db.collection('testers').orderBy('signedUpAt', 'desc').onSnapshot((snap) => {
+        testers = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+        renderTesters();
+    }, (error) => {
+        $('feedbackTesters').innerHTML = `<div class="message error">Could not load testers: ${escapeHtml(error.message)}</div>`;
+    });
     $('feedbackPlatform').addEventListener('change', render);
+}
+
+function renderTesters() {
+    $('feedbackTesters').innerHTML = testers.length ? `
+        <div class="audit-scroll"><table class="audit-table">
+            <thead><tr><th>Tester</th><th>Phone</th><th>System</th><th>Runs</th><th>Responses</th><th>Signed up</th></tr></thead>
+            <tbody>${testers.map(t => `<tr>
+                <td><b>${escapeHtml(t.name)}</b></td>
+                <td>${escapeHtml([t.brand, t.model].filter(Boolean).join(' '))}</td>
+                <td>${escapeHtml(`${t.os === 'iphone' ? 'iOS' : 'Android'} ${t.osVersion || ''}`)}</td>
+                <td>${t.runs || 0}${t.lastRunAt ? `<br><small>last ${escapeHtml(new Date(t.lastRunAt).toLocaleDateString())}</small>` : ''}</td>
+                <td>${responses.filter(r => r.emailHash === t.id).length}</td>
+                <td>${escapeHtml(new Date(t.signedUpAt).toLocaleDateString())}</td>
+            </tr>`).join('')}</tbody>
+        </table></div>` : '<div class="empty">No testers yet. They sign up on /tester-signup.html</div>';
 }
 
 // Open one response (e.g. from an alert)
@@ -48,6 +72,7 @@ function render() {
     renderSummary(list);
     renderList(list);
     renderDetail();
+    renderTesters();
 }
 
 function renderSummary(list) {
@@ -94,6 +119,7 @@ function renderDetail() {
                 <span>Platform</span><span>${escapeHtml(platformLabel(r.platform))}</span>
                 <span>Device</span><span>${escapeHtml([r.deviceModel, r.osVersion].filter(Boolean).join(' · ') || '-')}</span>
                 <span>App version</span><span>${escapeHtml(r.appVersion || '-')}</span>
+                <span>Test run</span><span>${r.runId ? `${escapeHtml(day(r.runStartedAt))}<br><small>Session <code>${escapeHtml(r.runId)}</code></small>` : '-'}</span>
                 <span>Sent</span><span>${escapeHtml(day(r.submittedAt))}</span>
                 <span>Responses from this tester</span><span>${responses.filter(x => x.emailHash === r.emailHash).length}</span>
             </div>
@@ -143,9 +169,10 @@ $('feedbackDetail').addEventListener('click', async (e) => {
 // One row per response and function, for a spreadsheet (emails stay out: they're sealed)
 $('feedbackCsv').addEventListener('click', () => {
     const quote = v => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
-    const lines = [['Sent', 'Tester', 'Platform', 'Device', 'System', 'App version', 'Group', 'Function', 'Result', 'Comment'].map(quote).join(',')];
+    const lines = [['Sent', 'Tester', 'Platform', 'Device', 'System', 'App version', 'Run started', 'Session', 'Group', 'Function', 'Result', 'Comment'].map(quote).join(',')];
     for (const r of shown()) {
-        const base = [new Date(r.submittedAt).toISOString(), r.name, platformLabel(r.platform), r.deviceModel, r.osVersion, r.appVersion];
+        const base = [new Date(r.submittedAt).toISOString(), r.name, platformLabel(r.platform), r.deviceModel, r.osVersion, r.appVersion,
+            r.runStartedAt ? new Date(r.runStartedAt).toISOString() : '', r.runId || ''];
         for (const [id, a] of Object.entries(r.results || {})) {
             const item = FEEDBACK_ITEMS.find(i => i.id === id) || { group: '', label: id };
             lines.push([...base, item.group, item.label, a.status, a.comment].map(quote).join(','));

@@ -12,7 +12,8 @@
  *   strava_v1            connect Strava and import runs: only in projects with a      callable
  *                        STRAVA_CLIENT_ID (functions/.env.<project>) and the
  *                        STRAVA_CLIENT_SECRET secret; dev only for now
- *   processSession       finished activity → territory claim                          on sessions/{id} write
+ *   processSession       finished activity → territory claim; a tester's new run →    on sessions/{id} write
+ *                        its feedback email (only with MAIL_FROM and SMTP_URL set)
  *   finishStaleSessions  abandoned and unprocessed activities                         every 15 minutes
  *   evaluateQuests       quest standings, points and outcomes                         every 5 minutes
  *   sealAuditLog         hash-chain new audit events and copy them to the audit bucket every 5 minutes
@@ -34,6 +35,7 @@ import { defineSecret, defineString } from 'firebase-functions/params';
 
 import { functionName } from '@questconquer/platform';
 import { toCallable, createKmsVault } from '@questconquer/platform/server';
+import nodemailer from 'nodemailer';
 import { createGameServer } from './server.js';
 
 initializeApp();
@@ -46,6 +48,19 @@ const SITE_ORIGINS = [`https://${PROJECT}.web.app`, `https://${PROJECT}.firebase
 const STRAVA_ENABLED = Boolean(process.env.STRAVA_CLIENT_ID);
 const STRAVA_CLIENT_ID = STRAVA_ENABLED ? defineString('STRAVA_CLIENT_ID') : null;
 const STRAVA_CLIENT_SECRET = STRAVA_ENABLED ? defineSecret('STRAVA_CLIENT_SECRET') : null;
+
+// Testers' per-run feedback emails: the sender is a setting (MAIL_FROM in functions/.env.<project>),
+// the SMTP server and its login are a secret (firebase functions:secrets:set SMTP_URL, e.g.
+// smtps://user:password@smtp.example.com:465). Without MAIL_FROM no email is sent; runs are still recorded.
+const MAIL_ENABLED = Boolean(process.env.MAIL_FROM);
+const SMTP_URL = MAIL_ENABLED ? defineSecret('SMTP_URL') : null;
+let transport = null;
+const mailer = MAIL_ENABLED ? {
+  send: (message) => {
+    transport = transport || nodemailer.createTransport(SMTP_URL.value());
+    return transport.sendMail({ from: process.env.MAIL_FROM, ...message });
+  }
+} : null;
 
 // Personal data is sealed with the KMS key; only the pii-reveal account can open it
 const vault = createKmsVault({
@@ -61,6 +76,8 @@ const { identity, quests, territory, audit, alerts, changes, strava, feedback, m
   bucket: PROJECT ? getStorage().bucket(`${PROJECT}-audit-log`) : null,
   webauthn: { rpName: 'QuestConquer', origins: SITE_ORIGINS },
   authAdmin: getAuth(),
+  mailer,
+  siteUrl: SITE_ORIGINS[0],
   strava: STRAVA_ENABLED ? {
     config: () => ({ clientId: STRAVA_CLIENT_ID.value(), clientSecret: STRAVA_CLIENT_SECRET.value(), origins: SITE_ORIGINS })
   } : null
@@ -79,12 +96,13 @@ export const strava_v1 = STRAVA_ENABLED ? toCallable(strava.api, firebase, { sec
 export const pii_v1 = toCallable(audit.piiApi, firebase, { serviceAccount: 'pii-reveal@' });
 
 // Waits up to ~75 s for anyone finishing at the same time (runoffs), so it gets longer than the default minute
-export const processSession = onDocumentWritten({ document: 'sessions/{sessionId}', retry: false, timeoutSeconds: 300 }, (event) =>
-  territory.onSessionWritten(
-    event.params.sessionId,
-    event.data.before.exists ? event.data.before.data() : null,
-    event.data.after.exists ? event.data.after.data() : null
-  ));
+// A new session by a signed-up tester also gets its feedback email (never holds up the claim)
+export const processSession = onDocumentWritten({ document: 'sessions/{sessionId}', retry: false, timeoutSeconds: 300, ...(MAIL_ENABLED ? { secrets: [SMTP_URL] } : {}) }, async (event) => {
+  const before = event.data.before.exists ? event.data.before.data() : null;
+  const after = event.data.after.exists ? event.data.after.data() : null;
+  await feedback.onSessionWritten(event.params.sessionId, before, after);
+  await territory.onSessionWritten(event.params.sessionId, before, after);
+});
 
 // Also runs any one-off data changes not yet done (functions/src/migrations.js)
 export const finishStaleSessions = onSchedule('every 15 minutes', async () => {

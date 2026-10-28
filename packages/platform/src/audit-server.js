@@ -279,8 +279,8 @@ function createAuditService({ db, FieldValue, vault, bucket = null, logger = con
           if (envelope) fields = await vault.open(envelope, `identityPrivate/${playerId}`);
         } else if (feedbackId && feedback) {
           target = { feedbackId: String(feedbackId) };
-          const envelope = await feedback.envelopeOf(String(feedbackId));
-          if (envelope) fields = await vault.open(envelope, `testerFeedback/${feedbackId}`);
+          const sealed = await feedback.envelopeOf(String(feedbackId));
+          if (sealed) fields = await vault.open(sealed.envelope, sealed.aad);
         } else {
           throw new ApiError('invalid-argument', 'Which event or player?');
         }

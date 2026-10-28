@@ -169,6 +169,11 @@ service cloud.firestore {
     match /testerFeedback/{id} {
       allow read, delete: if organiserNow();   // delete: junk or test responses
     }
+    // Signed-up testers (feedback_v1 writes them; the email is sealed): organisers read them.
+    // testerRuns (each run's secret feedback link) has no rule: server only.
+    match /testers/{id} {
+      allow read, delete: if organiserNow();
+    }
     // Alerts for organisers: raised and updated by the server (alerts_v1)
     match /alerts/{id} {
       allow read: if organiserNow();

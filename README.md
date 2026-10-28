@@ -230,6 +230,35 @@ logged too, with the verdict and reasons.
 Events are kept on the player's device until Firebase confirms them, so activities recorded offline
 or just before the app closed are sent the next time the player opens the game.
 
+## Testers: sign-up and per-run feedback
+
+- **Sign-up:** testers fill in `tester-signup.html` with their name, email, iPhone or Android, system
+  version, phone brand and (optionally) model. Signing up again with the same email updates the
+  details. They must use **the email they sign in to the app with**: that's how a run is matched to them.
+- **A link for each run:** when a signed-up tester starts a GPS recording, `processSession` creates a
+  run (`testerRuns/{sessionId}`) and emails them a link to `feedback.html?run=<token>`. The form opens
+  with their details filled in, and the response is saved with the run's session ID. The organisers'
+  Feedback tab and CSV show which run each response is about, so a report can be matched with that
+  activity in the audit log. GPX uploads and Click drawings get no email.
+- `feedback.html` without a link still works as before, and links to the sign-up page.
+- Organisers see signed-up testers at the bottom of the Feedback tab.
+
+**Email setup (per project, one time).** Without it, runs are still recorded but no email is sent:
+
+```bash
+echo "MAIL_FROM=QuestConquer testing <testing@your-domain>" >> functions/.env.questconquer-dev
+firebase functions:secrets:set SMTP_URL    # e.g. smtps://user:app-password@smtp.gmail.com:465
+cd functions && npm install && cd ..       # installs nodemailer
+npm run deploy -- --only functions
+```
+
+Any SMTP service works (Gmail with an app password, SendGrid, Mailgun, Amazon SES and others). For
+QA, add `MAIL_FROM` to `functions/.env.territory-conquest-a668b` and set the secret with `--project qa`.
+Testers who sign in with Apple's "Hide my email" get a relay address, which only forwards mail from
+senders registered with Apple. They should sign up with that relay address, and the sender domain
+must be added in Apple's developer settings (Certificates, Identifiers & Profiles → Services → Sign in
+with Apple for Email Communication).
+
 ## Data (Firestore collections)
 
 | Collection | What it holds |
@@ -249,6 +278,9 @@ or just before the app closed are sent the next time the player opens the game.
 | `entries` | Quest entries (`{questId}_{userId}`), written by the quests API (`entry.enter` / `entry.withdraw`) |
 | `points` | Quest points awarded (once each), per player and the team they were on |
 | `questOutcomes` | Quest results: won / completed / failed per participant |
+| `testers` | Signed-up testers (ID: hash of their email): name, phone system, version, brand, model, run count; the email is sealed. Written by `feedback_v1`; organisers read |
+| `testerRuns` | Each tester's run (ID: the session ID): the secret token in its feedback link, tester, player, when emailed and answered. Server only |
+| `testerFeedback` | Tester feedback responses, with `runId` (the session) when sent from a run's link. Organisers read |
 | `admins` | Player IDs allowed to publish quests, change settings and read the audit log (managed in the console) |
 
 ## Files
