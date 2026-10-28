@@ -181,6 +181,8 @@ body.feedback-page {
     margin-top: 8px;
 }
 
+/* Hidden means hidden, whatever display the element's own rule gives it (e.g. .fb label) */
+.fb [hidden],
 .fb-comment[hidden] {
     display: none !important;
 }
