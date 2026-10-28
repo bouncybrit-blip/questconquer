@@ -32,6 +32,7 @@
 
 import { ApiError, defineApi, clean } from '@questconquer/platform';
 import { QuestRules, QUEST_METRICS, QUEST_SETTLE_GRACE_MS } from './quest-rules.js';
+import { questPatch } from './patches.js';
 
 /**
  * @param {Object} deps
@@ -40,9 +41,10 @@ import { QuestRules, QUEST_METRICS, QUEST_SETTLE_GRACE_MS } from './quest-rules.
  *   audit: { log(event, context) }
  *   settings: async () => ({ paymentsEnabled })
  *   sources: { name: async (quest) => [records] } from the game
+ *   patches: the patch service (patches.js), for "Took part in <quest>" patches, or null
  *   logger: { info, error } (optional)
  */
-function createQuestService({ db, identity, audit, settings = async () => ({}), sources = {}, logger = console }) {
+function createQuestService({ db, identity, audit, settings = async () => ({}), sources = {}, patches = null, logger = console }) {
   const quests = () => db.collection('quests');
 
   async function loadQuest(questId) {
@@ -178,6 +180,19 @@ function createQuestService({ db, identity, audit, settings = async () => ({}), 
       const batch = db.batch();
       for (const [id, data] of rows.slice(i, i + 400)) batch.set(db.collection('questResults').doc(id), data, { merge: true });
       await batch.commit();
+    }
+    // Patches: everyone who took part (upgraded for completing or winning), and teams in team quests
+    if (patches) {
+      for (const [, data] of rows) {
+        await patches.award('player', data.userId, questPatch(quest, data.outcome));
+        await patches.award('player', data.userId, { id: 'first-quest', label: 'First quest', icon: '🏁', colour: '#2563eb', detail: 'Took part in a quest', level: 1 });
+      }
+      if (quest.participants === 'teams') {
+        for (const row of standings) {
+          const teamId = QuestRules.teamFromKey(row.key);
+          if (teamId) await patches.award('team', teamId, questPatch(quest, cancelled ? 'cancelled' : outcomeOf[row.key] || 'took_part'));
+        }
+      }
     }
     return rows.length;
   }
@@ -336,3 +351,4 @@ function createQuestService({ db, identity, audit, settings = async () => ({}), 
 }
 
 export { createQuestService };
+export { createPatchService } from './patches.js';

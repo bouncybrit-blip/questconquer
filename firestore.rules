@@ -83,6 +83,10 @@ service cloud.firestore {
     match /stats/{id} {
       allow read: if signedIn();
     }
+    // Patches players and teams earn (written by the server): everyone can see them
+    match /patches/{id} {
+      allow read: if signedIn();
+    }
     // Runoffs (written by the server): ground two teams claimed at the same time, and the event that
     // decides it. Only the players in it (and organisers) can read it
     match /runoffs/{id} {

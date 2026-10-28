@@ -147,6 +147,7 @@ const millis = value => (value && typeof value.toMillis === 'function' ? value.t
  */
 function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, alerts = null, authAdmin = null }) {
   const deleteHooks = [];
+  const teamJoinHooks = [];   // async (userId, teamId) => …, e.g. the "first team" patch
   const fileSources = [];   // [name, async uid => section] for player.review
   const players = () => db.collection('players');
   const teams = () => db.collection('teams');
@@ -453,6 +454,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
 
   async function joinTeam(userId, team) {
     await players().doc(userId).set({ teamId: team.id, teamJoinedAt: Date.now() }, { merge: true });
+    for (const hook of teamJoinHooks) await hook(userId, team.id).catch(() => {});
     // A team set up by an organiser without a captain: the first to join leads it
     if (team.name && !captainOf(team)) await teams().doc(team.id).update({ captainId: userId, founder: userId });
     // Any other pending invitations to this team are no longer needed
@@ -1151,6 +1153,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
   return {
     api, getPlayer, getPlayers, teamOf, membersOf, addTotals, isAdmin, requireOrganiser, checkGrant, privateEnvelope,
     onAccountDelete(hook) { deleteHooks.push(hook); },
+    onTeamJoined(hook) { teamJoinHooks.push(hook); },
     onPlayerFile(name, load) { fileSources.push([name, load]); },
     verifyActivitySignature,
     privacyZones,

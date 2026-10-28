@@ -6,7 +6,8 @@
 import { createAuditService, createAlertService, createFeedbackService } from '@questconquer/platform/server';
 import { guardApi } from '@questconquer/platform';
 import { createIdentityService } from '@questconquer/identity/server';
-import { createQuestService } from '@questconquer/quest-engine/server';
+import { createQuestService, createPatchService } from '@questconquer/quest-engine/server';
+import { firstPatch } from '@questconquer/territory';
 import { createTerritoryService, createStravaService } from '@questconquer/territory/server';
 import { installTerritoryQuests } from '@questconquer/territory';
 import { createChangeAuditor } from './change-audit.js';
@@ -36,15 +37,17 @@ export function createGameServer({ db, FieldValue, logger = console, vault, buck
   audit.useIdentity(identity);
   audit.useAlerts(alerts);
   alerts.useAudit(audit);
+  // Patches players and teams earn and keep (quest-engine patches.js; the game's own in territory patches.js)
+  const patches = createPatchService({ db, audit, requireOrganiser: context => identity.requireOrganiser(context) });
   const questSources = {};   // filled in by the game below (quests read its activities, ledger and territories)
   const quests = createQuestService({
-    db, identity, audit, logger, sources: questSources,
+    db, identity, audit, logger, sources: questSources, patches,
     settings: async () => {
       const doc = await db.collection('settings').doc('game').get();
       return doc.exists ? doc.data() : {};
     }
   });
-  const territory = createTerritoryService({ db, FieldValue, identity, quests, audit, logger, ...(sleep ? { sleep } : {}), ...(random ? { random } : {}) });
+  const territory = createTerritoryService({ db, FieldValue, identity, quests, audit, patches, logger, ...(sleep ? { sleep } : {}), ...(random ? { random } : {}) });
   Object.assign(questSources, territory.questRecordSources);
   const changes = createChangeAuditor({ audit, alerts });
   // A tester is matched to a player by the email they sign in with (Firebase Auth, not the sealed copy)
@@ -59,6 +62,8 @@ export function createGameServer({ db, FieldValue, logger = console, vault, buck
   // Deleting an account: each engine removes its part of the player's data
   identity.onAccountDelete(uid => territory.forgetPlayer(uid));
   identity.onAccountDelete(uid => quests.forgetPlayer(uid));
+  identity.onAccountDelete(uid => patches.forget('player', uid));
+  identity.onTeamJoined(uid => patches.award('player', uid, firstPatch('first-team')));
   if (stravaService) identity.onAccountDelete(uid => stravaService.forgetPlayer(uid));
 
   // An organiser reviewing a player: each engine adds its part of the record
@@ -70,12 +75,12 @@ export function createGameServer({ db, FieldValue, logger = console, vault, buck
 
   // A suspended player: every API refuses them before any operation runs, except seeing why and appealing
   const active = (context, op) => identity.assertActive(context, op);
-  for (const service of [identity, quests, audit, alerts, stravaService, feedback]) {
+  for (const service of [identity, quests, audit, alerts, stravaService, feedback, patches]) {
     if (service) service.api = guardApi(service.api, active);
   }
   audit.piiApi = guardApi(audit.piiApi, active);
 
   const migrations = createMigrations({ db, FieldValue, logger });
 
-  return { identity, quests, territory, audit, alerts, changes, strava: stravaService, feedback, migrations };
+  return { identity, quests, territory, audit, alerts, changes, strava: stravaService, feedback, migrations, patches };
 }
