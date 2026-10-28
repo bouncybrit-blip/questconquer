@@ -546,6 +546,41 @@ a {
     margin-left: 18px;
 }
 
+/* How to play: short numbered steps */
+.help .how-to {
+    margin: 0 0 8px 20px;
+    padding: 0;
+}
+
+/* Questions: grouped, each answer folds out */
+.help h4 {
+    margin: 14px 0 4px;
+    font-size: 13px;
+    color: #1e40af;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+
+.help details {
+    border-bottom: 1px solid #e5e7eb;
+}
+
+.help summary {
+    cursor: pointer;
+    padding: 9px 2px;
+    font-size: 14px;
+    font-weight: 600;
+    list-style-position: outside;
+}
+
+.help details[open] summary {
+    color: #1e40af;
+}
+
+.help details p {
+    padding: 0 2px 6px;
+}
+
 .help code {
     font-size: 11px;
     background: #f3f4f6;

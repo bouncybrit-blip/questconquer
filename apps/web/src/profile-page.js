@@ -329,7 +329,8 @@ export function startProfile(ctx) {
 
     $('tab-profile').addEventListener('click', async (e) => {
         const button = e.target.closest('button');
-        if (!button || !button.id) return;
+        // Only this page's own buttons (Delete my account has its own handler in app.js)
+        if (!button || !/^(savePublicBtn|vault|accountInfoBtn)/.test(button.id)) return;
         const uid = me();
         button.disabled = true;
         try {
