@@ -18,12 +18,15 @@
             </div>
         </header>
 
+        <p id="fbSignupLink" class="fb-signup-link">Testing regularly? <a href="tester-signup.html">Sign up as a tester</a> and you'll get a link to this form by email each time you start a run.</p>
+        <div id="fbRun" class="fb-run" role="status" hidden></div>
+
         <form id="feedbackForm" novalidate>
             <section class="fb-card">
                 <h2>About you</h2>
                 <label>Your name <input type="text" id="fbName" maxlength="80" autocomplete="name" required /></label>
                 <label>Your email <input type="email" id="fbEmail" maxlength="200" autocomplete="email" required />
-                    <small>So we can follow up. Stored encrypted; only the organisers can see it.</small></label>
+                    <small id="fbEmailHint">So we can follow up. Stored encrypted; only the organisers can see it.</small></label>
                 <label>What are you testing on?
                     <select id="fbPlatform" required></select></label>
                 <div class="fb-two">

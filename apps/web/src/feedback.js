@@ -3,6 +3,10 @@
  * works / doesn't work / not tried with a comment, then general comments. No sign-in: answers go to
  * feedback_v1 (platform feedback-server.js), which checks and limits them. A draft is kept on this
  * device until it's sent. The list of functions is feedback-items.js.
+ *
+ * From a run's email link (feedback.html?run=<token>, sent when a signed-up tester starts a
+ * recording; see tester-signup.html) the tester's details are filled in, the email may be left out,
+ * and the response is tied to that run. Each run keeps its own draft.
  */
 
 import './feedback.css';
@@ -16,7 +20,9 @@ const app = firebase.initializeApp(firebaseConfig);
 const feedback = createApiClient(firebaseCallable(app))('feedback', 1);
 
 const $ = id => document.getElementById(id);
-const DRAFT_KEY = 'qc.feedbackDraft';
+const RUN = (new URLSearchParams(location.search).get('run') || '').trim().toLowerCase() || null;
+const DRAFT_KEY = RUN ? `qc.feedbackDraft.${RUN.slice(0, 12)}` : 'qc.feedbackDraft';
+let runOk = false;   // the run link was checked by the server
 const STATUSES = [
     { id: 'works', label: 'Works' },
     { id: 'broken', label: 'Doesn\'t work' },
@@ -113,7 +119,8 @@ function collect() {
         osVersion: $('fbOs').value,
         appVersion: $('fbAppVersion').value,
         results,
-        comments: $('fbComments').value
+        comments: $('fbComments').value,
+        run: runOk ? RUN : null
     };
 }
 
@@ -123,6 +130,33 @@ function message(text, type = '') {
 }
 
 // --- Start ---
+
+// A run's link: show which run, and fill in who and what from the tester's sign-up
+async function loadRun(draft) {
+    if (!RUN) return;
+    const banner = $('fbRun');
+    banner.hidden = false;
+    banner.textContent = 'Loading your run…';
+    try {
+        if (!/^[a-f0-9]{48}$/.test(RUN)) throw new Error('This feedback link isn\'t complete: open it straight from the email.');
+        const run = await feedback('run.get', { run: RUN });
+        runOk = true;
+        banner.className = 'fb-run';
+        const when = run.startedAt ? new Date(run.startedAt).toLocaleString() : 'recently';
+        banner.textContent = `Feedback for your run started ${when}.${run.responded ? ' You\'ve already sent feedback for it; anything more is welcome.' : ''}`;
+        $('fbSignupLink').hidden = true;
+        $('fbEmail').required = false;
+        $('fbEmailHint').textContent = 'Optional: we already have the email you signed up with.';
+        if (!draft.name) $('fbName').value = run.name;
+        if (!draft.platform) $('fbPlatform').value = run.platform;
+        if (!draft.deviceModel) $('fbDevice').value = run.deviceModel;
+        if (!draft.osVersion) $('fbOs').value = run.osVersion;
+        renderItems(collect().results);
+    } catch (error) {
+        banner.className = 'fb-run error';
+        banner.textContent = `${error.message || 'Could not load this run.'} Your feedback can still be sent, but it won't be linked to the run.`;
+    }
+}
 
 function start() {
     $('fbPlatform').innerHTML = FEEDBACK_PLATFORMS.map(p => `<option value="${p.id}">${escapeHtml(p.label)}</option>`).join('');
@@ -135,6 +169,7 @@ function start() {
     $('fbAppVersion').value = draft.appVersion || '';
     $('fbComments').value = draft.comments || '';
     renderItems(draft.results || {});
+    loadRun(draft);
 }
 
 $('fbPlatform').addEventListener('change', () => {
@@ -160,7 +195,7 @@ $('feedbackForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const answers = collect();
     if (answers.name.trim().length < 2) return message('Please give your name.', 'error');
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(answers.email.trim())) return message('Please give a valid email address.', 'error');
+    if ((answers.email.trim() || !runOk) && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(answers.email.trim())) return message('Please give a valid email address.', 'error');
     if (!Object.keys(answers.results).length && !answers.comments.trim()) return message('Mark at least one function, or leave a comment.', 'error');
     const broken = Object.entries(answers.results).filter(([, a]) => a.status === 'broken' && !a.comment);
     if (broken.length && !confirm(`${broken.length} thing${broken.length === 1 ? '' : 's'} marked "Doesn't work" ${broken.length === 1 ? 'has' : 'have'} no comment. A short description helps a lot. Send anyway?`)) return;

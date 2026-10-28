@@ -164,6 +164,8 @@ function startAdmin() {
         if (kind === 'feedback') {
             showFeedback(id);
             showSection('feedback');
+        } else if (kind === 'tester') {
+            showSection('feedback');
         } else if (kind === 'team') {
             showTeam(id);
             showSection('teams');

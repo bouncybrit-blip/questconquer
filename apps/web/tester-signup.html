@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>QuestConquer tester sign-up</title>
+    <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="theme-color" content="#1e3a8a" />
+</head>
+<body class="feedback-page">
+    <main class="fb">
+        <header class="fb-head">
+            <img src="/icons/icon.svg" alt="" width="48" height="48" />
+            <div>
+                <h1>Become a QuestConquer tester</h1>
+                <p>Sign up, then play. Each time you start a recording in the app we'll email you a link to the
+                    <a href="feedback.html">feedback form</a> for that run, so we can match what you tell us with what the app recorded.</p>
+            </div>
+        </header>
+
+        <form id="signupForm" novalidate>
+            <section class="fb-card">
+                <h2>About you</h2>
+                <label>Your name <input type="text" id="suName" maxlength="80" autocomplete="name" required /></label>
+                <label>Your email <input type="email" id="suEmail" maxlength="200" autocomplete="email" required />
+                    <small>Use the <b>same email you sign in to the app with</b>: that's how we know a run is yours. Stored encrypted; only the organisers can see it.</small></label>
+            </section>
+
+            <section class="fb-card">
+                <h2>Your phone</h2>
+                <fieldset class="fb-os">
+                    <legend>Phone system</legend>
+                    <label class="fb-choice pick"><input type="radio" name="suOs" value="iphone" /> <span>iPhone</span></label>
+                    <label class="fb-choice pick"><input type="radio" name="suOs" value="android" /> <span>Android</span></label>
+                </fieldset>
+                <div class="fb-two">
+                    <label><span id="suVersionLabel">System version</span> <input type="text" id="suOsVersion" maxlength="40" inputmode="decimal" placeholder="e.g. 18.1" required />
+                        <small id="suVersionHint">Settings → General → About</small></label>
+                    <label>Phone brand <input type="text" id="suBrand" maxlength="40" list="suBrands" placeholder="e.g. Samsung" required />
+                        <datalist id="suBrands">
+                            <option value="Samsung"></option><option value="Google Pixel"></option><option value="OnePlus"></option>
+                            <option value="Motorola"></option><option value="Xiaomi"></option><option value="Nothing"></option><option value="Sony"></option>
+                        </datalist></label>
+                </div>
+                <label>Phone model (optional) <input type="text" id="suModel" maxlength="80" placeholder="e.g. Galaxy S23, iPhone 15" /></label>
+            </section>
+
+            <div id="suMessage" class="fb-message" role="status"></div>
+            <button type="submit" id="suSubmit" class="fb-submit">Sign up</button>
+        </form>
+
+        <section id="suThanks" class="fb-card fb-thanks" hidden>
+            <h2>You're signed up!</h2>
+            <p>Sign in to the app with <b id="suThanksEmail"></b> and start a recording. A link to the feedback form for that run will arrive by email. Fill one in after each run.</p>
+            <p>Got a phone change or new system version? Sign up again with the same email to update your details.</p>
+            <p><a class="fb-secondary" href="feedback.html">Open the feedback form now</a></p>
+        </section>
+    </main>
+    <script type="module" src="/src/tester-signup.js"></script>
+</body>
+</html>

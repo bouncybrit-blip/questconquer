@@ -1,4 +1,4 @@
-/* The tester feedback page (feedback.html): phone first, big tap targets */
+/* The tester feedback and sign-up pages (feedback.html, tester-signup.html): phone first, big tap targets */
 
 :root {
     --fb-bg: #f3f4f6;
@@ -219,6 +219,53 @@ body.feedback-page {
 .fb-secondary {
     background: #e5e7eb;
     color: var(--fb-ink);
+}
+
+a.fb-secondary {
+    text-align: center;
+    text-decoration: none;
+}
+
+/* Sign-up: iPhone or Android */
+.fb-os {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    border: none;
+    margin: 0 0 12px;
+    padding: 0;
+}
+
+.fb-os legend {
+    padding: 0;
+    margin-bottom: 6px;
+    font-weight: 600;
+}
+
+.fb-choice.pick input:checked + span {
+    background: var(--fb-accent);
+    border-color: var(--fb-accent);
+    color: #fff;
+}
+
+/* Feedback from a run's email link */
+.fb-run {
+    margin: 0 0 16px;
+    padding: 12px 14px;
+    border-left: 4px solid var(--fb-accent);
+    border-radius: 8px;
+    background: #e0e7ff;
+}
+
+.fb-run.error {
+    border-left-color: var(--fb-broken);
+    background: #fee2e2;
+}
+
+.fb-signup-link {
+    margin: 4px 0 16px;
+    color: var(--fb-muted);
+    font-size: 14px;
 }
 
 @media (max-width: 480px) {
