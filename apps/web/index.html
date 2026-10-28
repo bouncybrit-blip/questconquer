@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <title>Territory Conquest</title>
+    <title>QuestClaim</title>
     <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
     <link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png" />
     <link rel="alternate icon" href="/icons/favicon.ico" />
@@ -158,6 +158,10 @@
 
         <!-- Profile: profile-page.js -->
         <section id="tab-profile" class="tab">
+            <h3>Your patches</h3>
+            <p class="quest-meta">Earned for firsts, loops at race distances, your biggest loop and quests. Other players see them when they tap your name.</p>
+            <div id="profilePatches"></div>
+
             <h3>Public profile</h3>
             <p class="quest-meta">Anyone signed in to the game can see these.</p>
             <div id="profilePublic"></div>
@@ -179,6 +183,11 @@
             <h3>Shared with you by teammates</h3>
             <div id="profileFromTeam"></div>
             <div id="profileMessage" class="message"></div>
+
+            <h3>Delete your account</h3>
+            <p class="quest-meta">This removes your nickname, your email and real name, your routes, your land (it goes back on the map), your private land and privacy zones, your quest results and any Strava connection. Scores other players' results depend on stay, without your name. Security records are kept, encrypted, as the privacy policy explains. It can't be undone. Captains hand their team over first.</p>
+            <button type="button" id="deleteAccountBtn" class="cancel">Delete my account</button>
+            <div id="deleteAccountMessage" class="message"></div>
         </section>
 
         <section id="tab-quests" class="tab">
@@ -193,75 +202,117 @@
 
         <section id="tab-help" class="tab help">
             <h3>How to play</h3>
-            <p>Move under your own power (walk, run, cycle, swim, skate, paddle, wheel…) and claim the land your loops enclose, plus the 3 m wide path you travelled between them.</p>
+            <ol class="how-to">
+                <li><b>Pick a nickname</b> (not your real name) on Play, and join or start a team on Team if you like.</li>
+                <li><b>Choose what you're doing</b> (walk, run, cycle…), press <b>Start</b> and go. Walking, running, riding, paddling: anything under your own power.</li>
+                <li><b>Make a loop.</b> Come back to where you've been, and the land inside your loop becomes yours. Loops must measure at least <span class="rule-min-perimeter">3</span> km around. Finish wherever you like.</li>
+                <li><b>Grow your land:</b> leave your boundary (or a teammate's) and come back to it. Everything in between is added.</li>
+                <li><b>Claim land from rival teams</b> by looping through theirs. Teammates' land is always safe.</li>
+                <li><b>Join quests</b> on the Quests tab for points: most land, most distance, capture the flag and more.</li>
+            </ol>
+            <p>Your score is the land you hold now. Your team's score is all the land its members have won for it, minus what rivals have claimed back.</p>
 
-            <h3>Claiming land</h3>
-            <ul>
-                <li><b>Loops:</b> every loop counts, whenever your route crosses itself or comes back within 10 m of where it has been. You can finish anywhere, so loop the park and carry on to the café.</li>
-                <li><b>Your first territory</b> must include a loop.</li>
-                <li><b>Crossovers:</b> if your route crosses itself along intersecting streets or trails, every pocket it encloses counts.</li>
-                <li><b>Out-and-backs</b> (like a dead-end street) between your loops count as a 3 m wide strip. A walk that is only out-and-back never claims land on its own, because it has no loop; it only adds to a loop or expansion.</li>
-                <li><b>Getting there doesn't count:</b> the way to your first loop and back from your last isn't claimed, so your land never leads to where you started or finished (often home).</li>
-                <li><b>Privacy zones:</b> set up to three in Profile → Location privacy (e.g. around home). Land you claim inside one counts for you and your team, but nobody else sees it on the map, and it can't be taken.</li>
-                <li><b>Expansion:</b> leave your (or a teammate's) boundary and come back to it anywhere. You get everything enclosed between your route and the boundary. New players with no land of their own can expand a teammate's.</li>
-                <li><b>Shared credit:</b> an expansion that touches only a teammate's land joins their territory, and you share the credit: half its area counts for you, half for them, and all of it for the team. If that land is taken, you both lose your share.</li>
-                <li><b>Minimum loop:</b> the loops you make in one activity must measure at least <span class="rule-min-perimeter">3</span> km around in total, measured along your path. Several smaller loops joined by out-and-back stretches add up, but the out-and-back stretches themselves don't count towards it.</li>
-                <li><b>Expansions</b> must be at least <span class="rule-min-perimeter">3</span> km walked. A shorter walk doesn't count, even if it would add land.</li>
-                <li><b>Scoring:</b> what you capture is the area inside your loops (plus the path itself), not the distance you walked.</li>
-                <li><b>Merging:</b> your touching territories won for the same team join into one.</li>
-            </ul>
+            <h3>Questions</h3>
 
-            <h3>Taking land</h3>
-            <ul>
-                <li><b>Newest claim wins:</b> a claim takes all the ground it covers from other teams.</li>
-                <li><b>Runoffs:</b> if a player from another team claims the same ground at the same time as you (finishing within a minute of each other), neither of you gets it straight away. A runoff decides, for example the fastest 100 m in the next 48 hours, and the winner gets it for their team. Until then the ground stays as it was. A tie, or nobody completing the runoff, gives it to the first claim. Teammates never have a runoff: the team gets the ground.</li>
-                <li><b>Breakthrough:</b> a loop that crosses another team's border takes the part inside your loop; they keep the rest.</li>
-                <li><b>Resistance:</b> a loop entirely inside another team's land cuts out an enclave for you.</li>
-                <li><b>GPS wobble:</b> overlaps of 10 m or less along a border don't count as an attack.</li>
-            </ul>
+            <h4>Claiming land</h4>
+            <details><summary>What counts as a loop?</summary>
+                <p>Every loop counts: whenever your route crosses itself or comes back within 10 m of where it has been. You can finish anywhere, so loop the park and carry on to the café. If your route crosses itself along intersecting streets or trails, every pocket it encloses counts. Your first land must include a loop, unless you're expanding a teammate's land.</p>
+            </details>
+            <details><summary>How big does a loop have to be?</summary>
+                <p>The loops in one activity must measure at least <span class="rule-min-perimeter">3</span> km around in total, measured along your path. Several smaller loops joined by out-and-back stretches add up (the out-and-back stretches themselves don't count). What you capture is the area inside your loops plus the 3 m wide path, not the distance you walked.</p>
+            </details>
+            <details><summary>How do I expand my land?</summary>
+                <p>Leave your (or a teammate's) boundary and come back to it anywhere: you get everything enclosed between your route and the boundary. The walk must be at least <span class="rule-min-perimeter">3</span> km. Your touching pieces of land won for the same team join into one.</p>
+            </details>
+            <details><summary>I'm new and have no land. Can I help my team?</summary>
+                <p>Yes. Expand a teammate's land: it joins their territory and you share the credit. Half its area counts for you, half for them, and all of it for the team. If a rival claims that land, you both lose your share.</p>
+            </details>
+            <details><summary>Does the way to my loop count?</summary>
+                <p>No. The way to your first loop and back from your last isn't claimed, so your land never leads to where you started or finished (often home). Out-and-backs between your loops (like a dead-end street) count as a 3 m wide strip. A walk that's only out-and-back never claims land on its own.</p>
+            </details>
 
-            <h3>Teams and scoring</h3>
-            <ul>
-                <li><b>Teammates are safe:</b> you can't take a teammate's land. To attack them, leave the team first.</li>
-                <li><b>Land belongs to the team first:</b> every territory counts for the team it was won for, even if the player later leaves. When it's taken, both the player and that team lose it.</li>
-                <li><b>Your score</b> is the land you hold now. <b>Team score</b> is all the land members have won for the team, minus what's been taken.</li>
-            </ul>
+            <h4>Claiming from rivals</h4>
+            <details><summary>How do I claim land from a rival team?</summary>
+                <p>The newest claim wins: a claim gathers all the ground it covers from rival teams. A loop that crosses a rival's border claims the part inside your loop, and they keep the rest. A loop entirely inside their land cuts out a resistance enclave for you. Overlaps of 10 m or less along a border are GPS wobble, not a claim.</p>
+            </details>
+            <details><summary>What's a runoff?</summary>
+                <p>If a player from another team claims the same ground at the same time as you (finishing within a minute of each other), neither of you gets it straight away. A runoff decides, for example the fastest 100 m in the next 48 hours, and the winner gets it for their team. Until then the ground stays as it was. A tie, or nobody completing the runoff, gives it to the first claim. Teammates never have a runoff: the team gets the ground. You'll see your runoffs on Play, and the result when you next open the game.</p>
+            </details>
 
-            <h3>Fair play</h3>
-            <ul>
-                <li><b>Human power only:</b> choose what you're doing when you start. Each kind of activity has its own top speed (<span class="rule-categories">Walk or hike 8 mph, Run 15 mph, Cycle 30 mph…</span>); going faster for a minute voids the activity, so it won't claim land or count for quests. Imports from Strava or GPX files use the kind of activity they recorded.</li>
-                <li><b>Time limit:</b> finish within 8 hours of starting.</li>
-                <li><b>Nothing gets lost:</b> your route is saved to the server as you go. If the app closes or your phone loses signal, you can resume when you reopen it. An activity that stops sending data for an hour is finished automatically with the route received so far.</li>
-                <li><b>GPX uploads:</b> activities recorded with another app or device can be uploaded and claimed within 48 hours of finishing, once per file. The file must include timestamps so the speed and time limits can be checked.</li>
-                <li><b>Strava:</b> connect your Strava account (read-only) and claim runs, walks and rides from your recent activities, with the same rules as GPX uploads. Motor-assisted activities (e-bikes) can't claim land. You can disconnect at any time.</li>
-            </ul>
+            <h4>Teams and scoring</h4>
+            <details><summary>Can I lose land to my teammates?</summary>
+                <p>No. You can't claim a teammate's land. To go after it, leave the team first: betrayal is allowed.</p>
+            </details>
+            <details><summary>What happens to my land if I change team?</summary>
+                <p>Land belongs to the team it was won for. It keeps counting for that team after you leave. When a rival claims it, both you and that team lose it.</p>
+            </details>
 
-            <h3>Recording with GPS</h3>
-            <ul>
-                <li><b>Keep this page open on screen</b> while you move. Phones pause web pages when the screen is off or another app is open, and GPS stops with them. The app keeps the screen awake while recording (you can dim it) and tells you if recording was paused. A pause is joined with a straight line from where it stopped to where it picked up again.</li>
-                <li><b>For long activities</b>, or if you want your phone in your pocket, record with Strava, Garmin or another tracker and upload the GPX file afterwards. Those apps can keep recording in the background.</li>
-            </ul>
+            <h4>Fair play</h4>
+            <details><summary>Is there a speed limit?</summary>
+                <p>Human power only: choose what you're doing when you start, and each kind of activity has its own top speed (<span class="rule-categories">Walk or hike 8 mph, Run 15 mph, Cycle 30 mph…</span>). Going faster for a minute voids the activity, so it won't claim land or count for quests.</p>
+            </details>
+            <details><summary>Is there a time limit?</summary>
+                <p>Finish within 8 hours of starting.</p>
+            </details>
+            <details><summary>What if the app closes or I lose signal?</summary>
+                <p>Nothing gets lost: your route is saved to the server as you go. If the app closes, you can resume when you reopen it. An activity that stops sending data is finished automatically with the route received so far.</p>
+            </details>
 
-            <h3>Quests</h3>
-            <p>Organisers publish time-limited quests: most territory gained, most distance, capture the flag. In capture the flag, enclose a 🚩 in your territory to hold it: depending on the quest, the longest total hold wins, or whoever holds it when the quest ends. Each quest card explains its rules under "How this quest works". Distance counts from every valid activity, whether or not it claimed land.</p>
+            <h4>Using other apps</h4>
+            <details><summary>Can I upload a GPX file?</summary>
+                <p>Yes, on Play. Activities recorded with another app or device can be claimed within 48 hours of finishing, once per file. The file must include timestamps, so the speed and time limits can be checked. It's checked first, and you choose whether to claim. The kind of activity comes from the file (you can change it before claiming).</p>
+            </details>
+            <details><summary>Can I use Strava?</summary>
+                <p>Connect your Strava account (read-only) on Play and claim recent runs, walks and rides, with the same rules as GPX uploads and the kind of activity Strava recorded. Motor-assisted activities (e-bikes) can't claim land. You can disconnect at any time.</p>
+            </details>
+
+            <h4>Playing in a web browser</h4>
+            <details><summary>How do I record with GPS in a browser?</summary>
+                <p><b>Keep the page open on screen</b> while you move. Phones pause web pages when the screen is off or another app is open, and GPS stops with them. The page keeps the screen awake while recording (you can dim it) and tells you if recording was paused. A pause is joined with a straight line from where it stopped to where it picked up again.</p>
+                <p>The iPhone and Android apps keep recording with the screen off. In a browser, for long activities or with your phone in your pocket, record with Strava, Garmin or another tracker and upload the GPX file afterwards.</p>
+            </details>
+
+            <h4>Quests</h4>
+            <details><summary>How do quests work?</summary>
+                <p>Organisers publish time-limited quests: most territory gained, most distance, markers reached, capture the flag. Each quest card explains its rules under "How this quest works". Distance counts from every valid activity, whether or not it claimed land.</p>
+            </details>
+            <details><summary>How does capture the flag work?</summary>
+                <p>Enclose a 🚩 in your (or your team's) land to hold it. Depending on the quest, the longest total hold wins, or whoever holds it when the quest ends.</p>
+            </details>
+
+            <h4>Patches</h4>
+            <details><summary>How do I earn patches?</summary>
+                <p>Patches are yours to keep, even if a rival later claims the land behind them. You earn them for your first loop, expansion, team and quest; for loops at race distances (3K, 5K, 10K, 15K, 10 mile, half marathon, 25K, 30K, marathon, 50K, 50 mile and 100K, measured around the loop); for your biggest loop; and for every quest you take part in, upgraded when you complete or win it. Loops over 20 km only count when recorded in the app on your own phone (its signature proves the route). Teams earn patches too: their first land, land milestones and team quests.</p>
+            </details>
+            <details><summary>Who can see my patches?</summary>
+                <p>Every player: they're on your Profile, and on your player card when someone taps your name. Each shows the month you earned it, never the day or time.</p>
+            </details>
+
+            <h4>Privacy</h4>
+            <details><summary>What can other players see?</summary>
+                <p>Your nickname, your team, your land on the map, and your scores and quest results. Not your email, your real name, your routes, when you started or which device you used. Whether you're out right now is shown by name only if you choose (Profile → Location privacy). Otherwise others just see how many players are out.</p>
+            </details>
+            <details><summary>Can I keep land near my home private?</summary>
+                <p>Yes: set up to three privacy zones in Profile → Location privacy. Land you claim inside one counts for you and your team, but nobody else sees it on the map, and rivals can't claim it. Only you can see your zones.</p>
+            </details>
+            <details><summary>Who can see my email and other private details?</summary>
+                <p>Your email, your real name, the device and network you play from, and the copies of your routes kept for checking disputes are stored encrypted. Organisers can only see them for a stated reason, after confirming with their passkey, and every time they do it's recorded. Nicknames and team names can't contain swearing, slurs or sexual terms. <a href="privacy.html" id="privacyLink">Read the privacy policy</a>.</p>
+            </details>
+            <details><summary>How do I delete my account?</summary>
+                <p>On Profile, at the bottom: Delete my account.</p>
+            </details>
 
             <div id="helpTesting" hidden>
-            <h3>Testing (organisers)</h3>
-            <p><b>Click (test)</b> mode (organisers, on desktop) lets you draw a route by clicking the map. Clicks near your start point or your boundary snap onto it. The speed limit isn't checked in test mode, and each quest chooses whether test-mode activities count.</p>
+            <h4>Testing (organisers)</h4>
+            <details><summary>What's Click (test) mode?</summary>
+                <p>Organisers, on desktop, can draw a route by clicking the map. Clicks near your start point or your boundary snap onto it. The speed limit isn't checked in test mode, and each quest chooses whether test-mode activities count.</p>
+            </details>
             </div>
 
-            <h3>Your privacy</h3>
-            <p>Other players see your nickname, your territory and scores, and that you're out right now. Pick a nickname that isn't your real name. Nicknames and team names can't contain swearing, slurs or sexual terms. Your email, your real name, the device and network you play from, and the copies of your routes kept for checking disputes are stored encrypted. Organisers can only see them for a stated reason, after confirming with their passkey, and every time they do it's recorded. Your raw recordings can only be read by you and the game's server.</p>
-
-            <p><a href="privacy.html" id="privacyLink">Privacy policy</a></p>
-
-            <h3>Delete your account</h3>
-            <p>This removes your nickname, your email and real name, your routes, your land (it goes back on the map), your quest results and any Strava connection. Scores other players' results depend on stay, without your name. Security records are kept, encrypted, as the privacy policy explains. It can't be undone. Captains hand their team over first.</p>
-            <button type="button" id="deleteAccountBtn" class="cancel">Delete my account</button>
-            <div id="deleteAccountMessage" class="message"></div>
-
-            <h3>Organisers</h3>
-            <p>Organisers run quests and settings from the admin page. To make someone an organiser, add a document to the <code>admins</code> collection in the Firebase console with their player ID. Yours is <code id="myUid">-</code></p>
+            <h4>Organisers</h4>
+            <details><summary>How do I become an organiser?</summary>
+                <p>Organisers run quests and settings from the admin page. To make someone an organiser, add a document to the <code>admins</code> collection in the Firebase console with their player ID. Yours is <code id="myUid">-</code></p>
+            </details>
         </section>
     </aside>
 

@@ -11,6 +11,7 @@
  *   who sees by name that the player is out now (identity privacy.js).
  */
 
+import { patchGrid } from './patches-view.js';
 import { PUBLIC_FIELDS, PRIVATE_FIELDS, SHARE_LEVELS, SHARE_LABELS, ageFrom, displayName, MAX_ZONES, ZONE_RADII_M } from '@questconquer/identity';
 
 const $ = id => document.getElementById(id);
@@ -28,6 +29,7 @@ const PROVIDERS = { 'google.com': 'Google', 'apple.com': 'Apple', password: 'Ema
  *   identity: the identity client
  *   userId(), players() { uid: player }, teamOf(uid)
  *   mapCenter() → { lat, lng }, zonesChanged(zones)   for privacy zones on the map
+ *   patchesOf(ownerType, id) → [patch]   for the player card
  */
 export function startProfile(ctx) {
     const { identity } = ctx;
@@ -329,7 +331,8 @@ export function startProfile(ctx) {
 
     $('tab-profile').addEventListener('click', async (e) => {
         const button = e.target.closest('button');
-        if (!button || !button.id) return;
+        // Only this page's own buttons (Delete my account has its own handler in app.js)
+        if (!button || !/^(savePublicBtn|vault|accountInfoBtn)/.test(button.id)) return;
         const uid = me();
         button.disabled = true;
         try {
@@ -405,7 +408,9 @@ export function startProfile(ctx) {
             ${p.description ? `<p>${escapeHtml(p.description)}</p>` : '<p class="quest-meta">No description yet.</p>'}
             ${Object.keys(shared).length ? `<div class="team-note">${valuesText(shared)}</div>` : ''}
             ${teamValues ? `<div class="team-note"><small>Shared with teammates:</small><br>${valuesText(teamValues)}</div>` : ''}
-            ${uid !== mine && team && team === ctx.teamOf(mine) && !state.unlocked ? '<div class="quest-meta">Unlock your private details (Profile) to see what they share with teammates.</div>' : ''}`;
+            ${uid !== mine && team && team === ctx.teamOf(mine) && !state.unlocked ? '<div class="quest-meta">Unlock your private details (Profile) to see what they share with teammates.</div>' : ''}
+            <h4>Patches</h4>
+            ${patchGrid(ctx.patchesOf('player', uid))}`;
         $('playerCard').showModal();
     }
     $('playerCardCloseBtn').addEventListener('click', () => $('playerCard').close());

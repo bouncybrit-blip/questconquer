@@ -46,6 +46,7 @@ operation, its input and output.
   |---|---|---|
   | identity v1 | `identity_v1` | `profile.checkIn`, `team.*` (create, join, leave, invite, cancelInvite, respond, remove, makeCaptain, setPolicy, dissolve), `passkey.*` (list, registerOptions, register, remove), `stepUp.options`, `stepUp.verify` |
   | quests v1 | `quests_v1` | `entry.enter`, `entry.withdraw` |
+  | feedback v1 | `feedback_v1` | `tester.signUp`, `run.get`, `response.submit` (all public: tester sign-up and feedback pages) |
   | audit v1 | `audit_v1` | `log.page` (organisers), `client.report` (any player) |
   | pii v1 | `pii_v1` | `reveal` (organisers, with a passkey grant and a reason) |
   | alerts v1 | `alerts_v1` | `alert.update` (organisers: acknowledge, resolve, reopen) |

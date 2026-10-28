@@ -1,6 +1,6 @@
 {
-  "name": "Territory Conquest",
-  "short_name": "Conquest",
+  "name": "QuestClaim",
+  "short_name": "QuestClaim",
   "description": "Move under your own power in loops to claim land, with your team and in time-limited quests.",
   "start_url": "/",
   "display": "standalone",

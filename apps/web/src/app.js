@@ -1,5 +1,5 @@
 /**
- * Territory Conquest app: login, recording, claims, teams, ranks and quests.
+ * QuestClaim app: login, recording, claims, teams, ranks and quests.
  * The app is a front end over three engines (see services.js): identity (players, teams), quests
  * and territory (the game). It never reads or writes the database except through them.
  */
@@ -17,6 +17,7 @@ import { createServices } from './services.js';
 import { isNative, watchLocation, openExternal, recorderStatus, recordedReadings, clearRecorder, devicePlatform, batteryStatus, openBatterySettings } from './native.js';
 import { SITE_URL } from './firebase-config.js';
 import { startProfile } from './profile-page.js';
+import { patchGrid } from './patches-view.js';
 
 const { identity, quests: questClient, territory: territoryClient, audit, strava } = createServices({ offline: true });
 
@@ -26,6 +27,7 @@ const profile = startProfile({
     userId: () => userId,
     players: () => players,
     teamOf: id => teamOf(id),
+    patchesOf: (ownerType, id) => allPatches.filter(p => p.ownerType === ownerType && p.ownerId === id),
     mapCenter: () => map.getCenter(),
     zonesChanged: (zones) => {
         myZones = zones;
@@ -77,6 +79,8 @@ let userId = null;
 let allTerritories = [];         // [{ id, userId, teamId, area, type, timestamp, feature }]
 let myPrivateLand = [];          // [{ id, area, feature }] this player's land in their privacy zones (only they see it)
 let myZones = [];                // [{ lat, lng, radiusM, label }] this player's privacy zones
+let allPatches = [];             // every player's and team's patches (they're public)
+let patchesLoaded = false;
 let summarySince;                // the player's previous visit (from check-in), for "since your last visit"
 let ledgerLoaded = false;
 let summaryShown = false;
@@ -312,6 +316,8 @@ function invalidate(...parts) {
         if (parts.has('flags')) renderFlags();
         if (parts.has('panel')) {
             renderRunoffs();
+            $('profilePatches').innerHTML = patchGrid(allPatches.filter(p => p.ownerType === 'player' && p.ownerId === userId),
+                'No patches yet: claim your first loop to earn one.');
             renderBanner();
             renderMyStats();
             renderQuests();
@@ -586,6 +592,19 @@ function loadData() {
         invalidate('flags', 'panel');
     });
 
+    questClient.subscribePatches((list) => {
+        const before = patchesLoaded ? new Set(myPatches(allPatches).map(p => p.id)) : null;
+        allPatches = list;
+        patchesLoaded = true;
+        invalidate('panel');
+        // Earned while the game is open: a quick note (the rest show in "Since your last visit")
+        const fresh = before ? myPatches(list).filter(p => !before.has(p.id)) : [];
+        if (fresh.length) {
+            showToast(`🎉 New patch${fresh.length > 1 ? 'es' : ''}: ${fresh.map(p => p.label).join(', ')}`, 'profile');
+            markPatchesSeen();
+        }
+        showChangesSince();
+    });
     territoryClient.subscribeRunoffs(userId, (list) => {
         runoffs = list;
         invalidate('map', 'panel');
@@ -782,14 +801,14 @@ startBtn.addEventListener('click', async () => {
 });
 
 // Android: Samsung (and some other) phones stop background apps to save battery, which can cut a
-// recording short. The first time, explain and offer to let QuestConquer run in the background.
+// recording short. The first time, explain and offer to let QuestClaim run in the background.
 async function offerBatteryException() {
     if (storageGet('tc.batteryAsked')) return;
     const battery = await batteryStatus();
     if (!battery || !battery.batteryOptimized) return;
     storageSet('tc.batteryAsked', '1');
     const brand = /samsung/i.test(battery.manufacturer || '') ? 'Samsung phones' : 'Some phones';
-    if (confirm(`${brand} stop apps in the background to save battery, which can cut your recording short when the screen is off.\n\nLet QuestConquer keep running in the background while you record? (You can change this later in Settings → Apps → QuestConquer → Battery.)`)) {
+    if (confirm(`${brand} stop apps in the background to save battery, which can cut your recording short when the screen is off.\n\nLet QuestClaim keep running in the background while you record? (You can change this later in Settings → Apps → QuestClaim → Battery.)`)) {
         await openBatterySettings();
     }
 }
@@ -882,7 +901,7 @@ function startGpsWatch({ resume = false } = {}) {
             trace(`GPS error: ${error.message}`);
             if (gpsStats.errors === 1) {
                 showMessage(error.code === 1 && isNative()
-                    ? 'QuestConquer can\'t use your location: allow it for QuestConquer in your phone\'s Settings.'
+                    ? 'QuestClaim can\'t use your location: allow it for QuestClaim in your phone\'s Settings.'
                     : 'GPS error: ' + error.message, 'error');
             }
         },
@@ -1792,10 +1811,29 @@ function changesSince(since) {
     return { team, mine: part(mine), teamPart: part(teammates) };
 }
 
-// Once per visit, when the check-in and the ledger are both in
+// This player's and their team's patches
+const myPatches = list => list.filter(p => (p.ownerType === 'player' && p.ownerId === userId)
+    || (p.ownerType === 'team' && p.ownerId === teamOf(userId)));
+
+// Which patches this device has shown already (patches show the month earned, not the time)
+function markPatchesSeen() {
+    storageSet(`tc.patchesSeen.${userId}`, JSON.stringify(myPatches(allPatches).map(p => p.id + ':' + (p.level || '') + ':' + (p.value ?? ''))));
+}
+
+function unseenPatches() {
+    let seen = null;
+    try { seen = JSON.parse(storageGet(`tc.patchesSeen.${userId}`) || 'null'); } catch (error) { seen = null; }
+    if (!seen) return [];   // first time on this device: nothing is "new"
+    const known = new Set(seen);
+    return myPatches(allPatches).filter(p => !known.has(p.id + ':' + (p.level || '') + ':' + (p.value ?? '')));
+}
+
+// Once per visit, when the check-in, the ledger and the patches are all in
 function showChangesSince() {
-    if (summaryShown || !ledgerLoaded || summarySince === undefined) return;
+    if (summaryShown || !ledgerLoaded || !patchesLoaded || summarySince === undefined) return;
     summaryShown = true;
+    const newPatches = unseenPatches();
+    markPatchesSeen();
     if (!summarySince) return;   // first visit
     const { team, mine, teamPart } = changesSince(summarySince);
     const km2 = n => `${n.toFixed(2)} km²`;
@@ -1804,7 +1842,8 @@ function showChangesSince() {
         <h4>${title}</h4>
         <p>${p.won ? `🟢 Won ${km2(p.won)}` : ''}${p.won && p.lost ? ' · ' : ''}${p.lost ? `🔴 Lost ${km2(p.lost)}` : ''}</p>
         ${p.takers.length ? `<ul>${takerRows(p.takers)}</ul>` : ''}` : '');
-    const body = section('You', mine) + (team ? section(`Your team, ${escapeHtml(teamName(team))} (your teammates)`, teamPart) : '');
+    const body = section('You', mine) + (team ? section(`Your team, ${escapeHtml(teamName(team))} (your teammates)`, teamPart) : '')
+        + (newPatches.length ? `<h4>New patches</h4>${patchGrid(newPatches)}` : '');
     if (!body) return;
     $('sinceTitle').textContent = `Since your last visit (${new Date(summarySince).toLocaleString()})`;
     $('sinceBody').innerHTML = body;
@@ -2437,6 +2476,8 @@ function teamView(team) {
             <div class="stat"><div class="value">${Math.round(team.questPoints || 0)}</div><div class="label">Quest points</div></div>
             <div class="stat"><div class="value">${team.questsWon || 0} / ${team.questsFailed || 0}</div><div class="label">Quests won / failed</div></div>
         </div>
+        <h3>Team patches</h3>
+        ${patchGrid(allPatches.filter(p => p.ownerType === 'team' && p.ownerId === team.id), 'No team patches yet: the team\'s first land earns one.')}
         <h3>Members</h3>
         ${memberRows}
         <h3>Team quests</h3>

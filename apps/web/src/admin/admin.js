@@ -10,7 +10,7 @@ import { QUEST_METRICS, QuestRules } from '@questconquer/quest-engine';
 import { RULES, DEFAULT_CATEGORIES, activityCategories, RUNOFF_KINDS, runoffEvents } from '@questconquer/territory';
 import { services, state, $, escapeHtml, showFormMessage, playerLabel, teamLabel, openPlayer } from './context.js';
 import { renderTeams, showTeam } from './teams.js';
-import { renderPlayers } from './players.js';
+import { renderPlayers, patchesChanged } from './players.js';
 import { startFeedback, showFeedback } from './feedback.js';
 import { startAlerts, alertsPeopleChanged } from './alerts.js';
 import { builderDataChanged, builderShown, builderNew, builderLoad } from './quest-builder.js';
@@ -144,6 +144,7 @@ function startAdmin() {
         renderRunoffEventSettings();
         builderDataChanged();
     });
+    questClient.subscribePatches((list) => { state.patches = list; patchesChanged(); });
     // Players out now who chose to be shown by name (organisers can read all of those)
     services.db.collection('presence').onSnapshot((snapshot) => {
         const shown = {};
@@ -163,6 +164,8 @@ function startAdmin() {
         }
         if (kind === 'feedback') {
             showFeedback(id);
+            showSection('feedback');
+        } else if (kind === 'tester') {
             showSection('feedback');
         } else if (kind === 'team') {
             showTeam(id);

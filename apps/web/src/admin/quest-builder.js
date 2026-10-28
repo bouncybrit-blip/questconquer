@@ -39,7 +39,7 @@ const BUILDER_TEMPLATES = {
   },
   ctfRace: {
     name: 'Capture the flag (race)',
-    quest: { title: 'Capture the flag', description: 'First team to take the flags three times.', metric: 'flagCaptures', participants: 'teams', goal: { kind: 'race', target: 3 }, rewards: { places: [150, 75] } }
+    quest: { title: 'Capture the flag', description: 'First team to capture the flags three times.', metric: 'flagCaptures', participants: 'teams', goal: { kind: 'race', target: 3 }, rewards: { places: [150, 75] } }
   },
   kingOfHill: {
     name: 'Capture the flag: holds longest',
@@ -242,6 +242,10 @@ function readDraft() {
       split: $('bSplit').value
     },
     entry: { required, fee: required && fee > 0 ? { amount: fee, currency: ($('bCurrency').value || 'USD').toUpperCase() } : null },
+    // The quest's own patch for everyone who takes part (patches.js); none = "Took part in <quest>"
+    patch: $('bPatchLabel').value.trim() || $('bPatchIcon').value.trim()
+      ? { label: $('bPatchLabel').value.trim() || null, icon: $('bPatchIcon').value.trim() || null, colour: $('bPatchColour').value }
+      : null,
     units: builderUnits(),
     startsAt: new Date($('bStart').value).getTime(),
     endsAt: new Date($('bEnd').value).getTime()
@@ -261,6 +265,9 @@ function fillForm(raw) {
   showStored('bTarget', q.goal.target === 'all' ? null : q.goal.target);
   $('bClock').value = q.goal.clock || 'quest';
   document.querySelectorAll('#bModes input').forEach(i => { i.checked = q.rules.modes.includes(i.value); });
+  $('bPatchLabel').value = (q.patch && q.patch.label) || '';
+  $('bPatchIcon').value = (q.patch && q.patch.icon) || '';
+  $('bPatchColour').value = (q.patch && q.patch.colour) || '#7c3aed';
   renderCategoryChecks(q.rules.categories || []);
   showStored('bMaxSpeed', q.rules.maxSpeedMph);
   showStored('bMinKm', q.rules.minActivityKm);

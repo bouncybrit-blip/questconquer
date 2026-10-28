@@ -571,7 +571,7 @@ class QuestRules {
       if (r.minActivityKm != null) lines.push(`Only activities of at least ${round(this.toUnits(quest.units, 'distance', r.minActivityKm))} ${u.distance} count.`);
     }
     if (quest.metric === 'markers') lines.push(r.markerOrder === 'sequential' ? 'Reach the markers in order: a marker only counts once you\'ve reached the one before it.' : 'Reach the markers in any order.');
-    if (metric.uses === 'flags') lines.push('You hold a flag while it\'s inside your (or your team\'s) land; enclose it in a claim to take it.');
+    if (metric.uses === 'flags') lines.push('You hold a flag while it\'s inside your (or your team\'s) land; enclose it in a claim to hold it.');
     if (quest.map.area) lines.push('Only land inside the quest area (outlined on the map) counts.');
     if (quest.entry.required) {
       const fee = quest.entry.fee && quest.entry.fee.amount > 0 ? quest.entry.fee : null;
@@ -627,6 +627,7 @@ class QuestRules {
     // Players see the title and description: the same wording rules as nicknames and team names
     if (quest.title && !checkContent(quest.title).ok) problems.push('The title isn\'t allowed: no swearing, slurs or sexual wording');
     if (quest.description && !checkContent(quest.description).ok) problems.push('The description isn\'t allowed: no swearing, slurs or sexual wording');
+    if (quest.patch && quest.patch.label && !checkContent(quest.patch.label).ok) problems.push('The patch name isn\'t allowed: no swearing, slurs or sexual wording');
     if (!metric) problems.push('Choose what the quest measures');
     if (!QUEST_GOALS[quest.goal.kind]) problems.push('Choose a goal');
     if (!(quest.endsAt > quest.startsAt)) problems.push('The end must be after the start');

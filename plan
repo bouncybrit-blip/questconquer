@@ -138,8 +138,8 @@ Rules
   already choose which activity types count.)
 
 Quests and rewards
-- Quest rewards beyond points and won/completed/failed: badges, titles, map
-  decorations?
+- Quest rewards beyond points and won/completed/failed: answered by patches
+  (see Patches under FUTURE ENHANCEMENTS)
 - Paid entry and prizes: in the iPhone app Apple requires in-app purchase for
   paid digital entry; a contest with prizes needs legal advice. Build it, and how?
 
@@ -295,6 +295,26 @@ land and flags, with time limits, speed limits and live standings).
   count. To decide: whether a loop must be complete and in order, partial
   loops at the end, a minimum time per loop (so GPS drift can't add loops),
   and whether loops across several sessions add up
+
+Patches (answers "quest rewards beyond points", decided 28 Oct 2026)
+- Players and teams earn patches and keep them for good, even if the land behind
+  them is later claimed by a rival. Player patches show on their profile and the
+  player card (tap a name); team patches on the team page
+- Player patches:
+  - Firsts: first loop, first expansion, first team, first quest
+  - Loop distance, at typical race distances from 3K to 100K: 3K, 5K, 10K, 15K,
+    10 mile, half marathon, 25K, 30K, marathon, 50K, 50 mile, 100K (measured around
+    the loop, as for the minimum loop). Over 20 km needs the run signed by the
+    phone that recorded it (a verified device signature)
+  - Biggest loop: a personal best patch showing the biggest loop, updated as it's beaten
+  - Quests: "Took part in <quest>" for every quest, upgraded for completing or winning
+- Team patches: first land, land milestones, and quests the team took part in,
+  completed or won
+- Organisers can award a patch they design (name, icon, colour) to a player, with a
+  reason (audited), and give a quest its own patch in the quest builder
+- Patches are drawn by the app from a colour and an icon (no artwork needed), and
+  show the month they were earned, not the day or time (privacy)
+- New patches appear in the "Since your last visit" summary
 
 Player alerts: what changed since you last played (first version on dev 24 Oct: the
 sign-in summary of land won and lost, by you and your team, who took it, with "show"

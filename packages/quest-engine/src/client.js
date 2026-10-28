@@ -12,6 +12,9 @@
  *   quests.subscribeMyResults(userId, cb)  cb([result])  the player's lasting quest results (kept even
  *                                                     if a quest is deleted)
  *   quests.setResultHidden(resultId, hidden)          hide a result from the player's own list, or show it again
+ *   quests.subscribePatches(cb)  cb([patch])          live: every player's and team's patches (patches.js)
+ *   quests.patches.award({ ownerType, ownerId, label, icon, colour, reason }) / .remove({ ownerType, ownerId, patchId, reason })
+ *                                                     organisers (patches API)
  *   quests.admin.publish(definition) → id / .update(id, fields) / .end(id) / .remove(id)
  *                                                     organisers only (database rules check)
  *
@@ -19,9 +22,10 @@
  */
 
 /**
- * @param {Object} deps - { db (Firestore compat), api: (op, payload) => Promise for quests v1 }
+ * @param {Object} deps - { db (Firestore compat), api: (op, payload) => Promise for quests v1,
+ *   patchApi: (op, payload) => Promise for patches v1 (organiser pages) }
  */
-function createQuestClient({ db, api }) {
+function createQuestClient({ db, api, patchApi = null }) {
   const live = (name, cb) => db.collection(name).onSnapshot((snapshot) => {
     const docs = [];
     snapshot.forEach(doc => docs.push({ id: doc.id, ...doc.data() }));
@@ -33,6 +37,11 @@ function createQuestClient({ db, api }) {
     subscribeQuests: cb => live('quests', cb),
     subscribeEntries: cb => live('entries', cb),
     subscribeEvents: cb => live('questEvents', cb),
+    subscribePatches: cb => live('patches', cb),
+    patches: {
+      award: payload => patchApi('patch.award', payload),
+      remove: payload => patchApi('patch.remove', payload)
+    },
 
     subscribeMyResults: (userId, cb) => db.collection('questResults').where('userId', '==', userId).onSnapshot((snapshot) => {
       const results = [];

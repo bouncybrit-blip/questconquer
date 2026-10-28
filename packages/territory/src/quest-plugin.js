@@ -60,7 +60,7 @@ const TERRITORY_QUEST_METRICS = {
     label: 'Flag captures',
     integer: true, uses: 'flags', mapElements: ['flags'],
     unit: 'captures',
-    description: 'Times a flag was taken from someone else (re-enclosing your own flag does not count)',
+    description: 'Times a flag was captured from a rival (re-enclosing your own flag does not count)',
     contributions: (quest, records) => {
       const out = [];
       (quest.map.flags || []).forEach((flag, flagIndex) => {

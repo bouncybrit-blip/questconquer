@@ -1,10 +1,10 @@
 /**
  * Territory Conquest Conflict Resolution
  * A new claim is always the latest timestamp, so it wins the ground it covers:
- * - Opponents lose the overlap (edge breakthrough, or an enclave if fully inside)
+ * - Rivals lose the overlap (edge breakthrough, or an enclave if fully inside)
  * - The claimant's territories it touches merge with it into one territory
  * - Overlaps no deeper than GPS drift stay with the existing holder
- * - Teammates' land is protected; a player must leave the team to attack it
+ * - Teammates' land is protected; a player must leave the team to claim it
  * - Land belongs to the team it was won for (territory.teamId) first and the
  *   player second: only land credited to the same team merges, and a loss is
  *   debited from that team even if the holder has since changed teams

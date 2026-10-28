@@ -83,6 +83,10 @@ service cloud.firestore {
     match /stats/{id} {
       allow read: if signedIn();
     }
+    // Patches players and teams earn (written by the server): everyone can see them
+    match /patches/{id} {
+      allow read: if signedIn();
+    }
     // Runoffs (written by the server): ground two teams claimed at the same time, and the event that
     // decides it. Only the players in it (and organisers) can read it
     match /runoffs/{id} {
@@ -168,6 +172,11 @@ service cloud.firestore {
     // Tester feedback (feedback_v1 writes it; the email is sealed): organisers read it
     match /testerFeedback/{id} {
       allow read, delete: if organiserNow();   // delete: junk or test responses
+    }
+    // Signed-up testers (feedback_v1 writes them; the email is sealed): organisers read them.
+    // testerRuns (each run's secret feedback link) has no rule: server only.
+    match /testers/{id} {
+      allow read, delete: if organiserNow();
     }
     // Alerts for organisers: raised and updated by the server (alerts_v1)
     match /alerts/{id} {

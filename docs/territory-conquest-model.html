@@ -1,0 +1,537 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Territory Conquest Model</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=Patrick+Hand&family=Source+Serif+4:opsz,wght@8..60,400..700&display=swap">
+<!--
+  INTERACTIVE PRESENTATION TEMPLATE
+  ---------------------------------
+  Everything project-specific lives in the CONFIG block inside <script> (search "CONFIG START").
+  Change the <title> above, replace CONFIG, add any new comic scenes to SCENES, and leave the engine alone.
+  The diagram, wires, explanation panel, comic, keys and click rules are all built from CONFIG.
+-->
+<style>
+:root{
+  --paper:#F5F3EE; --surface:#FDFCF9; --ink:#14213D; --text:#1F2A44; --muted:#5B6478; --line:#D6D1C5;
+  --rust:#B5541C; --rust-tint:#F6E6D8; --blue:#2F5D8A; --blue-tint:#E3EAF3; --on-rust:#FFFFFF; --wire:#9AA0AC;
+  --display:'Source Serif 4', Georgia, 'Times New Roman', serif;
+  --body:'IBM Plex Sans', 'Segoe UI', Arial, sans-serif;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --paper:#0F1626; --surface:#172036; --ink:#EEF1F6; --text:#D6DCE6; --muted:#9CA6B8; --line:#2C3752;
+  --rust:#F0A35E; --rust-tint:#38261A; --blue:#8DB1DE; --blue-tint:#1B2A45; --on-rust:#14213D; --wire:#5E6A82; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --paper:#0F1626; --surface:#172036; --ink:#EEF1F6; --text:#D6DCE6; --muted:#9CA6B8; --line:#2C3752;
+  --rust:#F0A35E; --rust-tint:#38261A; --blue:#8DB1DE; --blue-tint:#1B2A45; --on-rust:#14213D; --wire:#5E6A82; color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--text);font-family:var(--body);font-size:16px;line-height:1.55;padding:0 16px}
+.wrap{max-width:1180px;margin:0 auto}
+h2,h3,h4{font-family:var(--display);color:var(--ink);margin:0;font-weight:600;text-wrap:balance}
+p{margin:0}
+button{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+section{padding-block:32px 40px}
+.eyebrow{font-size:12.5px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--rust)}
+.sec-head{display:flex;flex-wrap:wrap;gap:12px 32px;align-items:end;justify-content:space-between;margin-bottom:24px}
+.sec-head h2{font-size:clamp(26px,3.4vw,38px);line-height:1.15;margin-top:8px}
+.sec-head .note{color:var(--muted);max-width:56ch;font-size:15px;margin-top:10px}
+.modes{display:inline-flex;border:1px solid var(--line);border-radius:999px;padding:3px;background:var(--surface)}
+.modes button{border:0;background:none;padding:7px 16px;border-radius:999px;cursor:pointer;font-size:14px;color:var(--muted)}
+.modes button[aria-pressed="true"]{background:var(--ink);color:var(--paper)}
+
+/* explorer */
+.explorer{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:28px;align-items:start}
+.explorer.story{grid-template-columns:minmax(0,1fr) minmax(0,1.25fr)}
+.diagram{position:relative;padding:4px 30px 4px 0}
+.diagram svg.wires{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+.row{position:relative;display:grid;grid-template-columns:120px 1fr;gap:16px;align-items:center;margin-bottom:34px}
+.row:last-child{margin-bottom:0}
+.row .cells,.row .group{margin-left:18px}
+.rlabel{font-size:11.5px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+.cells{display:grid;gap:16px}
+.node{position:relative;z-index:1;text-align:left;cursor:pointer;border-radius:12px;padding:14px 16px;background:var(--surface);border:1.5px solid var(--line);display:flex;flex-direction:column;gap:3px;transition:transform .15s,border-color .15s,opacity .2s}
+.node:hover{transform:translateY(-2px);border-color:var(--blue)}
+.node .t{font-weight:600;color:var(--ink);font-size:15.5px;line-height:1.25}
+.node .s{font-size:13px;color:var(--muted);line-height:1.35}
+.node.hub{border:2px solid var(--blue)} .node.hub .t{color:var(--blue)}
+.node.spark{border-color:var(--blue);background:var(--blue-tint)}
+.node.key{background:var(--rust);border-color:var(--rust)} .node.key .t,.node.key .s{color:var(--on-rust)}
+.node.out{border-style:dashed}
+.node[aria-current="true"],.group[aria-current="true"]{box-shadow:0 0 0 3px var(--paper),0 0 0 6px var(--rust)}
+.diagram.dim .node:not([aria-current="true"]):not(.near){opacity:.45}
+.group{position:relative;z-index:1;border-radius:16px;border:2px solid var(--rust);background:var(--rust-tint);padding:12px;display:flex;flex-direction:column;gap:12px}
+.group .gh{all:unset;cursor:pointer;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;padding:4px 6px;border-radius:8px}
+.group .gh .t{font-weight:600;color:var(--ink);font-size:15.5px} .group .gh .s{font-size:13px;color:var(--muted)}
+.group .gh:focus-visible{outline:3px solid var(--blue)}
+.subs{display:grid;gap:22px} .subs .node{padding:11px 12px} .subs .node .t{font-size:14px} .subs .node .s{font-size:12px}
+.wires path{fill:none;stroke:var(--wire);stroke-width:1.5;transition:stroke .2s,opacity .2s}
+.wires path.on{stroke:var(--rust);stroke-width:2.5}
+.wires .loop{stroke-dasharray:5 5}
+.wires marker path{fill:var(--wire);stroke:none}
+.wires marker#ah-on path{fill:var(--rust)}
+.diagram.dim .wires path:not(.on){opacity:.35}
+
+/* panel */
+.panel{position:sticky;top:16px;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:24px;min-width:0}
+.panel .kind{font-size:12px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--blue)}
+.panel h3{font-size:28px;line-height:1.15;margin-top:6px}
+.panel .lede{margin-top:10px}
+.ptabs{display:flex;gap:4px;margin-top:14px;border-bottom:1px solid var(--line)}
+.ptabs button{border:0;background:none;padding:8px 12px;cursor:pointer;font-size:14px;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1px}
+.ptabs button[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--rust);font-weight:600}
+.facts{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin:16px 0 0;font-size:14px}
+.facts dt{color:var(--muted);font-weight:500} .facts dd{margin:0}
+.alone{margin-top:18px;padding:14px 16px;border-radius:10px;background:var(--rust-tint);border-left:3px solid var(--rust)}
+.alone h4,.together h4,.home h4,.where h4{font-family:var(--body);margin:0 0 4px;font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--rust)}
+.together{margin-top:14px} .together h4{color:var(--blue)}
+.home{margin-top:14px;padding:14px 16px;border-radius:10px;background:var(--blue-tint);border-left:3px solid var(--blue)} .home h4{color:var(--blue)}
+.where{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:14px;font-size:14px} .where h4{color:var(--blue)}
+.where ul{margin:0;padding-left:18px;display:grid;gap:4px}
+.wf{margin:16px 0 0;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--paper);font-size:11.5px;line-height:1.35}
+.wf-title{padding:6px 10px;font-weight:600;color:var(--on-rust);background:var(--blue)}
+.wf-body{padding:8px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.wf .z{border:1px solid var(--line);border-radius:6px;padding:5px 7px;background:var(--surface)}
+.wf .z b{display:block;color:var(--ink)} .wf .z small{color:var(--muted)}
+.wf .z.on{border:2px solid var(--rust);background:var(--rust-tint)}
+.links{margin-top:16px;display:grid;gap:8px;font-size:13px}
+.links .lrow{display:flex;flex-wrap:wrap;gap:6px;align-items:center} .links .lrow>span{color:var(--muted);min-width:82px}
+.chip{border:1px solid var(--line);background:var(--paper);border-radius:999px;padding:4px 11px;cursor:pointer;font-size:13px}
+.chip:hover{border-color:var(--blue);color:var(--blue)}
+.stepnav{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:20px}
+.stepnav button{border:1px solid var(--line);background:var(--paper);border-radius:999px;padding:8px 16px;cursor:pointer;font-size:14px}
+.stepnav button.primary{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.stepnav button:disabled{opacity:.4;cursor:default}
+.stepnav .count{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
+
+/* comic (fixed light look in both themes) */
+.comic .acts{display:flex;gap:6px;flex-wrap:wrap}
+.comic .acts button{border:1px solid var(--line);background:var(--paper);color:var(--text);border-radius:999px;padding:4px 12px;font-size:13px;font-weight:600;cursor:pointer}
+.comic .acts button[aria-pressed="true"]{background:var(--rust);border-color:var(--rust);color:var(--on-rust)}
+.comic .act-name{margin-top:12px;font-size:12px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--blue)}
+.comic .ctitle{font-size:24px;line-height:1.2;margin-top:4px}
+.frame{position:relative;margin-top:12px;border:3px solid #1B2236;border-radius:6px;overflow:hidden;background:#FFFDF7;box-shadow:5px 5px 0 #1B2236;container-type:inline-size}
+.frame svg{display:block;width:100%;height:auto}
+.frame .cap{position:absolute;left:0;bottom:0;background:#F2C14E;color:#1B2236;border-top:2px solid #1B2236;border-right:2px solid #1B2236;font:600 clamp(11px,2.6cqi,14px)/1.2 'IBM Plex Sans',sans-serif;padding:5px 10px;border-top-right-radius:6px}
+.bub{position:absolute;max-width:44%;background:#fff;color:#1B2236;border:2px solid #1B2236;border-radius:14px;padding:6px 10px;font-family:'Patrick Hand','Comic Sans MS',cursive;font-size:clamp(13px,3.6cqi,19px);line-height:1.15;animation:pop .35s ease-out both}
+.bub b{display:block;font:700 clamp(9px,2cqi,11px)/1.2 'IBM Plex Sans',sans-serif;letter-spacing:.08em;text-transform:uppercase;color:#C8602A;margin-bottom:2px}
+.bub:nth-of-type(3){animation-delay:.45s}
+.bub::after{content:"";position:absolute;bottom:-11px;width:16px;height:16px;background:#fff;border-right:2px solid #1B2236;border-bottom:2px solid #1B2236}
+.bub.bl::after{left:18px;transform:rotate(45deg) skew(12deg,12deg)}
+.bub.br::after{right:18px;transform:rotate(45deg) skew(12deg,12deg)}
+@keyframes pop{from{opacity:0;transform:scale(.85) translateY(6px)}to{opacity:1;transform:none}}
+.comic .narr{margin-top:16px;line-height:1.55}
+.comic .keyhint{margin-top:10px;font-size:12px;color:var(--muted)}
+
+@media (max-width:900px){.explorer,.explorer.story{grid-template-columns:1fr}.panel{position:static}.explorer.story .panel{order:-1}}
+@media (max-width:620px){.row{grid-template-columns:1fr;gap:8px}.subs{gap:12px}.diagram{padding-right:22px}.where{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}.bub{animation:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <section>
+    <div class="sec-head">
+      <div>
+        <p class="eyebrow" id="eyebrow"></p>
+        <h2 id="thesis"></h2>
+        <p class="note" id="note"></p>
+      </div>
+      <div class="modes" role="group" aria-label="View">
+        <button type="button" id="mode-explore" aria-pressed="false">Explore</button>
+        <button type="button" id="mode-story" aria-pressed="true">The story (comic)</button>
+      </div>
+    </div>
+    <div class="explorer story" id="explorer">
+      <div class="diagram" id="diagram">
+        <svg class="wires" id="wires" aria-hidden="true"><defs>
+          <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker>
+          <marker id="ah-on" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker>
+        </defs></svg>
+      </div>
+      <aside class="panel" id="panel" aria-live="polite"></aside>
+    </div>
+  </section>
+</div>
+
+<script>
+/* ======================= CONFIG START ======================= */
+const CONFIG = {
+  eyebrow: 'Territory Conquest · the model',
+  thesis: 'Move under your own power, and the land you loop is yours',
+  note: 'Click any part to see what it does, why it falls short on its own, and how it fits the rest. Or follow one weekend in Riverside Park through the comic.',
+  start: 'story',
+  homeLabel: 'Why players come back',
+  placeLabel: 'Where it lives',
+  wireframe: {
+    title: 'Territory Conquest · phone app and admin page',
+    zones: [ {id:'play',label:'Play tab',hint:'map, category, Start / Finish'}, {id:'quests',label:'Quests tab',hint:'participating, available, past'},
+             {id:'ranks',label:'Ranks',hint:'players, teams, quest points'}, {id:'team',label:'Team tab',hint:'members, invites, captain'},
+             {id:'profile',label:'Profile tab',hint:'privacy zones, devices, Strava'}, {id:'admin',label:'Admin page',hint:'quests, builder, settings, alerts'} ]
+  },
+  rows: [
+    {label:'Move', cells:['import','record']},
+    {label:'Claim', group:{id:'claim', title:'Claim engine', sub:'the server judges every activity', nodes:['rules','conflict','privacy']}},
+    {label:'Hold', cells:['ledger','map']},
+    {label:'Compete', cells:['teams','admin','quests']}
+  ],
+  nodes: {
+    record:{kind:'Move', title:'Record an activity', sub:'Walk, run, ride or roll with GPS', style:'spark',
+      lede:'The player picks an activity category and taps Start. The phone records GPS and uploads the route in batches as they go.',
+      facts:[['Uploads','Every 50 points or minute'],['Offline','Unsent batches wait on the phone'],['Recovery','Resume, Finish now or Discard after a reload']],
+      alone:'A GPS trace is just a line on a map. Nothing turns it into ground or a score.',
+      together:'Every finished session goes to the claim engine, which turns loops into land.',
+      home:'Every walk, run or ride you already do can win ground.',
+      place:{zones:['play'], lists:[{h:'In the app',items:['Play tab: category picker, Start, Finish & Submit','iPhone and Android apps (Capacitor) or the web']},{h:'Behind it',items:['sessions/{id} with route chunks','finishStaleSessions every 15 minutes']}]}},
+    import:{kind:'Move', title:'Import a route', sub:'GPX file or Strava', style:'spark',
+      lede:'Activities recorded with another app or device (Garmin, Strava…) can be uploaded and claimed under the same rules.',
+      facts:[['GPX','Timestamps required, within 48 hours'],['Once','Each file can be claimed one time'],['Strava','Read-only import (dev only for now)']],
+      alone:'Without a way in, anyone who forgot to open the app loses the ride.',
+      together:'Imports go through exactly the same claim engine as live recordings, so no route is treated differently.',
+      place:{zones:['play','profile'], lists:[{h:'In the app',items:['Upload GPX on the Play tab','Connect Strava from Profile']},{h:'Behind it',items:['strava_v1 API','Same session path as GPS']}]}},
+    claim:{kind:'Group', title:'Claim engine', lede:'Cloud Functions process every finished session in one transaction. Only the server may write territories and scores.',
+      facts:[['Runs','processSession on each finished activity'],['Writes','Territory, ledger, conflicts, activity, audit event'],['Shared code','The app previews with the same rules package']],
+      alone:'Rules that phones enforce themselves are rules anyone can bend.',
+      together:'One trusted judge means the map, the ledger and quest results always agree.'},
+    rules:{kind:'Claim', title:'Rule check', sub:'Loops, distance, speed, time',
+      lede:'Finds every loop in the route and checks it against the ruleset before any land changes hands.',
+      facts:[['Loop','Route crosses itself or comes within 10 m'],['Minimum','Loops total ≥ 3 km around (organisers can change)'],['Speed','Over the category top speed for 60 s voids it'],['Time','Done within 8 hours']],
+      alone:'A rule check with nothing to rule on is a referee without a match.',
+      together:'Only routes that pass become land, quest distance and points, so the whole game stays fair.'},
+    conflict:{kind:'Claim', title:'Conflicts', sub:'Breakthroughs, enclaves, runoffs',
+      lede:'Decides what happens when a new claim meets someone else’s land.',
+      facts:[['Breakthrough','Claim what is inside your loop; they keep the rest'],['Enclave','A loop inside rival land takes that pocket'],['GPS drift','Overlaps ≤ 10 m stay with the holder'],['Runoff','Same ground, same time, different teams: an event decides']],
+      alone:'Without conflict rules, the first claim wins forever and the map freezes.',
+      together:'Contested ground is what makes rivals, teams and quests matter.'},
+    privacy:{kind:'Claim', title:'Privacy zones', sub:'Home and work stay hidden',
+      lede:'Each player can set up to 3 circles (100–500 m). Land inside counts for them and their team but nobody else sees it.',
+      facts:[['Zones','Up to 3, stored server-only'],['Inside','Never shown, can’t be taken'],['Public','IDs and scores only; no start times']],
+      alone:'Privacy settings on their own just hide things.',
+      together:'Players can play from their front door without the map showing where they live.',
+      place:{zones:['profile'], lists:[{h:'In the app',items:['Profile → Location privacy','Questing now: name shown to team, everyone or nobody']},{h:'Behind it',items:['privacyZones (server only)','privateLand (owner only)']}]}},
+    map:{kind:'Hold', title:'Territory map', sub:'Who holds which ground', style:'hub',
+      lede:'Every claim becomes a territory: the 3 m path plus everything its loops enclose, held by the player and credited to the team it was won for.',
+      facts:[['Score','Area (km²), not distance'],['Merge','Touching land for the same team joins up'],['Decay','None: held until taken']],
+      alone:'A map nobody can change is a picture.',
+      together:'The map is where claims land and where quests look for flags and gains.',
+      home:'Players open the app to see what changed on their patch.',
+      place:{zones:['play'], lists:[{h:'In the app',items:['Play tab map, coloured by team','Since your last visit summary']},{h:'Behind it',items:['territories (public: IDs, shapes, area)']}]}},
+    ledger:{kind:'Hold', title:'Scores & ranks', sub:'Players, teams, the ledger',
+      lede:'A running ledger: teams gain the land members win for them and lose it when it is taken, whoever is on the team now.',
+      facts:[['Player','Current holdings'],['Team','Running ledger of gains and losses'],['Defectors','Land keeps counting for the team it was won for']],
+      alone:'Numbers with no rivals to compare against motivate nobody.',
+      together:'Rankings turn individual claims into team pride, and give quests a scoreboard.',
+      place:{zones:['ranks'], lists:[{h:'In the app',items:['Ranks: players, teams, quest points','Questing now']},{h:'Behind it',items:['ledger, players, teams']}]}},
+    admin:{kind:'Run the game', title:'Organisers', sub:'Admin page', style:'out',
+      lede:'Organisers publish quests, tune the game, manage teams and players, and watch alerts and tester feedback.',
+      facts:[['Settings','Minimum loop, activity categories, runoff events'],['Safety','Passkey checks, suspensions, audited reveals'],['Trail','Hash-chained audit log']],
+      alone:'Organisers with no players have nothing to run.',
+      together:'Settings shape every claim, and new quests give players a reason to go out again.',
+      place:{zones:['admin'], lists:[{h:'Admin page',items:['Quests, Quest builder, Teams, Players','Settings, Alerts, Feedback, Audit log']},{h:'Behind it',items:['alerts_v1, audit_v1, pii_v1']}]}},
+    quests:{kind:'Compete', title:'Quests', sub:'Time-limited events', style:'key',
+      lede:'Organiser-published events with live standings, winners and points: capture the flag, distance challenges, team land grabs.',
+      facts:[['Measures','Distance, land gained or held, flags, markers'],['Goals','Leaderboard, target or race'],['Results','Won, completed or failed; kept for good']],
+      alone:'A quest with no map, no ledger and no players is an empty leaderboard.',
+      together:'Quests read the land and activity records and send players back out to move the map.',
+      home:'There’s always something to win this week.',
+      place:{zones:['quests'], lists:[{h:'In the app',items:['Quests tab badge for new quests','Participating, Available, Past results']},{h:'Behind it',items:['quests_v1 API, evaluateQuests every 5 minutes','Generic quest engine with a territory plugin']}]}},
+    teams:{kind:'Compete', title:'Teams', sub:'Captains, invites, shared credit',
+      lede:'Players join one team at a time. Teammates never take each other’s land and can build on each other’s boundaries.',
+      facts:[['Expansion','A new player can extend a teammate’s land'],['Credit','50% each, 100% to the team'],['Betrayal','Leave the team first to attack it']],
+      alone:'A team with no ground to defend is a chat group.',
+      together:'Teams turn solo claims into alliances, and give team quests someone to enter.',
+      place:{zones:['team'], lists:[{h:'In the app',items:['Team tab: members, invites, captain','Share private details with teammates']},{h:'Behind it',items:['identity_v1 team.* operations']}]}}
+  },
+  edges: [ ['record','claim'], ['import','claim'], ['rules','conflict','h'], ['conflict','privacy','h'],
+           ['claim','map'], ['claim','ledger'], ['map','quests'], ['ledger','teams'], ['admin','quests','h'], ['quests','record','loop'] ],
+  cast: {
+    priya:{name:'Priya', role:'Runner · Riverside Rovers', skin:'#8D5524', hair:'#1B1B1B', shirt:'#2F5D8A', style:'bun'},
+    marcus:{name:'Marcus', role:'Cyclist · Hilltop Hares', skin:'#F1C27D', hair:'#A0522D', shirt:'#C8602A', style:'short'},
+    aiyana:{name:'Aiyana', role:'New player · Riverside Rovers', skin:'#C68642', hair:'#2B1B12', shirt:'#4A78A8', style:'long'},
+    sam:{name:'Sam', role:'Organiser', skin:'#FFDBAC', hair:'#8A8A8A', shirt:'#3E8A5E', style:'long'}
+  },
+  acts: [ {short:'I', name:'Act I · First loop'}, {short:'II', name:'Act II · Rivals'}, {short:'III', name:'Act III · The quest'}, {short:'Finale', name:'The full circle'} ],
+  comic: [
+    {act:0, node:'record', scene:'start', title:'Priya picks Run and taps Start', cap:'Saturday 8:02 · Riverside Park',
+     narr:'Priya chooses Run (top speed 15 mph) and taps Start. Her phone uploads the route in batches as she goes, so a lost signal or a closed app doesn’t lose it.',
+     bubbles:[{who:'priya', text:'One lap of the park. Then it’s mine.', x:3, y:4, tail:'bl'}], cast:['priya']},
+    {act:0, node:'rules', scene:'map', v:'loop', title:'The server checks her loop', cap:'8:31 · Finish & Submit',
+     narr:'When she finishes, the server checks every rule. The loop is 3.4 km around (the minimum is 3 km), she never went over 15 mph for a minute, and it took under 8 hours. The jog from home to the park isn’t claimed.',
+     bubbles:[{who:'priya', text:'3.4 km. Over the minimum!', x:3, y:4, tail:'bl'}], cast:['priya']},
+    {act:0, node:'map', scene:'map', v:'land', title:'The park turns Rovers blue', cap:'8:32',
+     narr:'The loop and everything inside it become Priya’s territory, credited to her team, the Riverside Rovers. It stays hers until someone takes it: no decay, no upkeep.',
+     bubbles:[{who:'priya', text:'0.21 km² on the board.', x:3, y:4, tail:'bl'}], cast:['priya']},
+    {act:1, node:'import', scene:'gpx', title:'Marcus uploads Sunday’s ride', cap:'Sunday evening',
+     narr:'Marcus, of the Hilltop Hares, recorded a ride on his Garmin. He uploads the GPX file. It has timestamps and is under 48 hours old, so it goes through the same rules as a live activity.',
+     bubbles:[{who:'marcus', text:'Forgot to open the app. Good thing GPX counts.', x:52, y:4, tail:'br'}], cast:['marcus']},
+    {act:1, node:'conflict', scene:'map', v:'break', title:'An edge breakthrough', cap:'Sunday · 19:40',
+     narr:'His loop crosses Priya’s boundary. Marcus claims what’s inside his loop and Priya keeps the rest. Overlaps of 10 m or less would count as GPS drift and stay with her.',
+     bubbles:[{who:'marcus', text:'Bandstand corner is Hares land now.', x:3, y:4, tail:'bl'}], cast:['marcus']},
+    {act:1, node:'privacy', scene:'privacy', title:'What Marcus can’t see', cap:'Around Priya’s house',
+     narr:'Priya set a privacy zone around home. Land she claims inside it counts for her and the Rovers, but nobody else sees it and it can’t be taken. Nobody sees her start times either.',
+     bubbles:[]},
+    {act:1, node:'ledger', scene:'board', title:'The ledger moves', cap:'Monday · since your last visit',
+     narr:'The team ledger records every gain and loss: the Hares gain the bandstand corner and the Rovers lose it. Priya sees it in her “Since your last visit” summary.',
+     bubbles:[{who:'priya', text:'They took the bandstand?!', x:56, y:4, tail:'br'}], cast:['priya']},
+    {act:2, node:'admin', scene:'builder', title:'Sam builds a quest', cap:'Tuesday · admin page',
+     narr:'Sam, an organiser, opens the quest builder: capture the flag at the bandstand, “holds last”, teams only, for a week. A dry run on current data shows how it would score. Then Sam publishes it.',
+     bubbles:[{who:'sam', text:'Let’s see who really owns that bandstand.', x:54, y:4, tail:'br'}], cast:['sam']},
+    {act:2, node:'quests', scene:'questsTab', title:'The Rovers enter', cap:'Tuesday night',
+     narr:'A badge appears on the Quests tab. Priya enters the Rovers and brings in Aiyana, who has just joined the team.',
+     bubbles:[{who:'priya', text:'Flag quest! Rovers are in.', x:2, y:4, tail:'bl'},{who:'aiyana', text:'I’ve never claimed anything…', x:62, y:4, tail:'br'}], cast:['priya','aiyana']},
+    {act:2, node:'teams', scene:'map', v:'expand', title:'Aiyana’s first claim', cap:'Thursday · lunch walk',
+     narr:'With no land of her own, Aiyana can still expand a teammate’s boundary. She walks out from Priya’s edge and back again. The land between joins Priya’s territory, and the credit is shared: 50% for Aiyana, 50% for Priya, all of it for the Rovers.',
+     bubbles:[{who:'aiyana', text:'Started and ended on Priya’s edge. It counts!', x:3, y:4, tail:'bl'}], cast:['aiyana']},
+    {act:2, node:'conflict', scene:'runoff', title:'A runoff', cap:'Saturday · 10:14',
+     narr:'Priya and Marcus both loop the flag and finish within a minute of each other. Different teams, same ground, same time: neither gets it yet. The server picks a runoff from the organisers’ list: fastest 100 m in the next 48 hours.',
+     bubbles:[{who:'priya', text:'Fastest 100 m? I’m a runner.', x:3, y:4, tail:'bl'},{who:'marcus', text:'And I’m on a bike…', x:60, y:4, tail:'br'}], cast:['priya','marcus']},
+    {act:2, node:'quests', scene:'podium', title:'The Rovers hold the flag', cap:'Sunday 18:00 · quest ends',
+     narr:'Priya wins the runoff, so the flag ground goes to the Rovers. When the quest ends they hold the flag, so the team wins and the points land on the scoreboard. Every player keeps a lasting result.',
+     bubbles:[{who:'priya', text:'Rovers hold the bandstand!', x:2, y:4, tail:'bl'},{who:'aiyana', text:'And I own land now.', x:64, y:4, tail:'br'}], cast:['priya','aiyana']},
+    {act:3, node:'map', scene:'flywheel', title:'Why the map keeps moving', cap:'The full circle', all:true,
+     narr:'Movement becomes land, land becomes rivalry, and quests send everyone back out. Next weekend, Marcus wants the bandstand back.', bubbles:[]}
+  ],
+  flyIds: ['record','rules','conflict','map','ledger','teams','quests','admin'],
+  finaleCenter: ['Territory','Conquest','move · claim · compete']
+};
+/* ======================= CONFIG END ======================= */
+
+/* ---------- comic drawing kit (480×300 SVG scenes) ---------- */
+const K = {ink:'#1B2236', paper:'#FFFDF7', wall:'#E9EFF5', floor:'#D8D1C2', rust:'#C8602A', rustT:'#F6E1D2', blue:'#2F5D8A', blueT:'#DCE6F2',
+  green:'#3E8A5E', greenT:'#DCEFE3', gray:'#CFC9BC', yellow:'#F2C14E', white:'#FFFFFF', desk:'#B89B74', mute:'#5B6478'};
+const CAST = CONFIG.cast, F = 'IBM Plex Sans, Arial, sans-serif';
+function tx(x,y,s,t,o={}){ return `<text x="${x}" y="${y}" font-size="${s}" font-family="${F}" fill="${o.fill||K.ink}" font-weight="${o.w||400}" text-anchor="${o.a||'start'}">${t}</text>`; }
+function rc(x,y,w,h,f,o={}){ return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${o.rx ?? 6}" fill="${f}" stroke="${o.st||K.ink}" stroke-width="${o.sw ?? 2}"${o.dash?` stroke-dasharray="${o.dash}"`:''}/>`; }
+function person(id,cx,by,s=1,o={}){
+  const p=CAST[id], hy=by-62*s; let g='';
+  if(p.style==='long') g+=`<rect x="${cx-22*s}" y="${hy-8*s}" width="${44*s}" height="${48*s}" rx="${12*s}" fill="${p.hair}"/>`;
+  g+=`<path d="M${cx-36*s} ${by} Q${cx-36*s} ${by-38*s} ${cx} ${by-40*s} Q${cx+36*s} ${by-38*s} ${cx+36*s} ${by} Z" fill="${p.shirt}" stroke="${K.ink}" stroke-width="2"/>`;
+  g+=`<circle cx="${cx}" cy="${hy-4*s}" r="${21*s}" fill="${p.hair}"/>`;
+  if(p.style==='bun') g+=`<circle cx="${cx}" cy="${hy-26*s}" r="${8*s}" fill="${p.hair}"/>`;
+  g+=`<circle cx="${cx}" cy="${hy+3*s}" r="${19*s}" fill="${p.skin}" stroke="${K.ink}" stroke-width="2"/>`;
+  g+=`<path d="M${cx-19*s} ${hy-2*s} Q${cx} ${hy-20*s} ${cx+19*s} ${hy-2*s} Q${cx} ${hy-10*s} ${cx-19*s} ${hy-2*s} Z" fill="${p.hair}"/>`;
+  g+=`<circle cx="${cx-7*s}" cy="${hy+3*s}" r="${2.3*s}" fill="${K.ink}"/><circle cx="${cx+7*s}" cy="${hy+3*s}" r="${2.3*s}" fill="${K.ink}"/>`;
+  g+= o.mouth==='o' ? `<circle cx="${cx}" cy="${hy+12*s}" r="${3*s}" fill="${K.ink}"/>` : `<path d="M${cx-6*s} ${hy+10*s} Q${cx} ${hy+15*s} ${cx+6*s} ${hy+10*s}" fill="none" stroke="${K.ink}" stroke-width="2" stroke-linecap="round"/>`;
+  if(o.headset) g+=`<path d="M${cx-21*s} ${hy+4*s} A${21*s} ${21*s} 0 0 1 ${cx+21*s} ${hy+4*s}" fill="none" stroke="${K.ink}" stroke-width="${3*s}"/>`;
+  return `<g>${g}</g>`;
+}
+function face(id,cx,cy,r){ const p=CAST[id];
+  return `<circle cx="${cx}" cy="${cy-r*0.15}" r="${r*1.08}" fill="${p.hair}"/><circle cx="${cx}" cy="${cy+r*0.12}" r="${r}" fill="${p.skin}" stroke="${K.ink}" stroke-width="1.5"/><circle cx="${cx-r*0.35}" cy="${cy+r*0.1}" r="${r*0.12}" fill="${K.ink}"/><circle cx="${cx+r*0.35}" cy="${cy+r*0.1}" r="${r*0.12}" fill="${K.ink}"/>`; }
+function back(cx,by,s,hair,shirt){ return `<path d="M${cx-30*s} ${by} Q${cx-30*s} ${by-32*s} ${cx} ${by-34*s} Q${cx+30*s} ${by-32*s} ${cx+30*s} ${by} Z" fill="${shirt}" stroke="${K.ink}" stroke-width="2"/><circle cx="${cx}" cy="${by-50*s}" r="${17*s}" fill="${hair}" stroke="${K.ink}" stroke-width="2"/>`; }
+function sticky(x,y,lines,f,rot=0,w=126){ const h=14+lines.length*14;
+  return `<g transform="rotate(${rot} ${x+w/2} ${y+h/2})">${rc(x,y,w,h,f,{rx:2,sw:1.5})}${lines.map((l,i)=>tx(x+8,y+18+i*14,11.5,l)).join('')}</g>`; }
+function wall(){ return `<rect width="480" height="300" fill="${K.wall}"/><rect y="252" width="480" height="48" fill="${K.floor}"/>`; }
+function screen(x,y,w,h,title,body){ return rc(x,y,w,h,K.white)+`<rect x="${x}" y="${y}" width="${w}" height="26" rx="6" fill="${K.blue}"/>`+tx(x+10,y+18,12,title,{fill:K.white,w:600})+body; }
+function badge(x,y,w,t,f,o={}){ return rc(x,y,w,28,f,{rx:14,sw:o.sw ?? 2})+tx(x+w/2,y+19,12.5,t,{a:'middle',w:600,fill:o.fill||K.ink}); }
+function castOf(c,n){ const ids=c.cast||Object.keys(CAST); return ids.slice(0,n); }
+
+/* Territory Conquest props: a top-down park map, land shapes, flags, houses, phones */
+const LOOP = 'M150 100 Q260 78 345 100 Q375 160 340 222 Q250 240 160 222 Q128 160 150 100 Z';
+const HARES = 'M300 130 Q385 108 440 140 Q452 200 405 232 Q330 242 300 200 Z';
+const EXPAND = 'M345 100 Q440 92 450 160 Q442 232 340 222 Q375 160 345 100 Z';
+function park(){ return `<rect width="480" height="300" fill="#EDE7D9"/>`
+  +`<path d="M0 64 H480 M0 262 H480 M106 0 V300 M462 0 V300" stroke="${K.white}" stroke-width="14"/>`
+  +rc(118,74,334,180,K.greenT,{rx:14,sw:1.5})
+  +`<ellipse cx="250" cy="165" rx="42" ry="22" fill="${K.blueT}" stroke="${K.ink}" stroke-width="1.5"/>`
+  +[[140,90],[420,90],[135,236],[425,240],[200,130],[310,205]].map(([x,y])=>`<circle cx="${x}" cy="${y}" r="9" fill="#9CC9A8" stroke="${K.ink}" stroke-width="1.2"/>`).join(''); }
+function land(d,f,st,o=.42){ return `<path d="${d}" fill="${f}" fill-opacity="${o}" stroke="${st}" stroke-width="3"/>`; }
+function route(d,st,dash){ return `<path d="${d}" fill="none" stroke="${st}" stroke-width="3.5" stroke-linecap="round"${dash?` stroke-dasharray="${dash}"`:''}/>`; }
+function flag(x,y,f){ return `<path d="M${x} ${y} V${y-34}" stroke="${K.ink}" stroke-width="2.5"/><path d="M${x} ${y-34} L${x+22} ${y-27} L${x} ${y-20} Z" fill="${f}" stroke="${K.ink}" stroke-width="1.5"/>`; }
+function house(x,y,f=K.white){ return `<path d="M${x-14} ${y-10} L${x} ${y-24} L${x+14} ${y-10} Z" fill="${K.rust}" stroke="${K.ink}" stroke-width="1.5"/>`+rc(x-11,y-10,22,18,f,{rx:1,sw:1.5}); }
+function tag(x,y,t,f=K.white,fill){ const w=t.length*6.4+16; return rc(x,y,w,22,f,{rx:11,sw:1.5})+tx(x+w/2,y+15,11,t,{a:'middle',w:600,fill}); }
+function phone(x,y,w,h,rot,body){ return `<g transform="rotate(${rot} ${x+w/2} ${y+h/2})">${rc(x,y,w,h,K.ink,{rx:16})}${rc(x+8,y+18,w-16,h-34,K.white,{rx:5,sw:1})}${body}</g>`; }
+
+const SCENES = {
+  start(c){ const [a]=castOf(c,1);
+    return `<rect width="480" height="300" fill="${K.blueT}"/><rect y="200" width="480" height="100" fill="#9CC9A8"/>`
+      +[[30,200],[250,196],[460,204]].map(([x,y])=>`<rect x="${x-3}" y="${y-30}" width="6" height="30" fill="${K.desk}"/><circle cx="${x}" cy="${y-40}" r="20" fill="#6FA982" stroke="${K.ink}" stroke-width="1.5"/>`).join('')
+      +person(a,130,300,1.35)
+      +phone(290,46,140,226,5,tx(360,84,12,'Play',{a:'middle',w:700})+tx(306,104,10,'Activity',{fill:K.mute})
+        +['Walk','Run','Cycle','Skate'].map((t,i)=>rc(306+(i%2)*56,110+Math.floor(i/2)*28,52,22,t==='Run'?K.rust:K.white,{rx:11,sw:1.2})+tx(332+(i%2)*56,125+Math.floor(i/2)*28,10,t,{a:'middle',w:600,fill:t==='Run'?K.white:K.ink})).join('')
+        +tx(306,180,10,'Top speed 15 mph',{fill:K.mute})+rc(306,198,108,34,K.green,{rx:17})+tx(360,220,14,'Start',{a:'middle',w:700,fill:K.white})); },
+  map(c){ const v=c.v; let g=park();
+    if(v==='loop'){ g+=route('M470 290 Q420 262 362 236 L340 222',K.mute,'3 6')+route(LOOP,K.blue)+tag(292,240,'not claimed')
+      +tag(196,152,'3.4 km loop ✓',K.white,K.green)+tag(180,180,'max 14 mph ✓')+tag(186,208,'29 min ✓'); }
+    if(v==='land'){ g+=land(LOOP,K.blue,K.blue)+tag(200,150,'Priya · 0.21 km²',K.white,K.blue)+tag(214,176,'Riverside Rovers'); }
+    if(v==='break'){ g+=`<clipPath id="cl"><path d="${LOOP}"/></clipPath>`+land(LOOP,K.blue,K.blue)
+      +land(HARES,K.rust,K.rust,.25)+`<path d="${HARES}" clip-path="url(#cl)" fill="${K.rust}" fill-opacity=".6"/>`+flag(330,178,K.yellow)
+      +tag(160,140,'Priya keeps this',K.white,K.blue)+tag(236,234,'Marcus takes the overlap',K.white,K.rust); }
+    if(v==='expand'){ g+=land(LOOP,K.blue,K.blue)+land(EXPAND,K.green,K.green,.38)+route('M345 100 Q440 92 450 160 Q442 232 340 222',K.green,'7 4')
+      +tag(170,140,'Priya’s land',K.white,K.blue)+tag(372,130,'50% Aiyana',K.white,K.green)+tag(372,156,'50% Priya',K.white,K.green)+tag(360,182,'100% Rovers',K.white,K.blue); }
+    const who=castOf(c,1)[0];
+    return g+`<circle cx="440" cy="262" r="28" fill="${K.paper}" stroke="${K.ink}" stroke-width="2"/>`+face(who,440,262,20); },
+  gpx(c){ const [a]=castOf(c,1);
+    return wall()+`<rect x="0" y="232" width="480" height="20" fill="${K.desk}" stroke="${K.ink}" stroke-width="2"/>`
+      +rc(24,46,268,176,K.ink,{rx:8})+`<path d="M10 232 L306 232 L292 222 L24 222 Z" fill="${K.gray}" stroke="${K.ink}" stroke-width="2"/>`
+      +screen(34,56,248,156,'Upload a GPX file',
+        rc(46,92,224,30,K.blueT,{rx:4,sw:1})+tx(56,112,11.5,'sunday-ride.gpx · Garmin · 41 km',{w:600})
+        +tx(50,140,11,'✓ Has timestamps',{fill:K.green,w:600})+tx(50,158,11,'✓ Finished 22 hours ago',{fill:K.green,w:600})+tx(50,176,11,'✓ Under 30 mph throughout',{fill:K.green,w:600})
+        +rc(192,174,78,26,K.green,{rx:13})+tx(231,191,12,'Claim',{a:'middle',w:700,fill:K.white}))
+      +person(a,392,252,1.25); },
+  privacy(c){ const pane=(x,title,mine)=>rc(x,40,220,214,'#EDE7D9',{rx:8})+`<rect x="${x}" y="40" width="220" height="26" rx="6" fill="${mine?K.blue:K.rust}"/>`+tx(x+110,58,12,title,{a:'middle',w:600,fill:K.white})
+        +`<path d="M${x} 150 H${x+220} M${x+150} 66 V254" stroke="${K.white}" stroke-width="10"/>`
+        +(mine?`<circle cx="${x+80}" cy="150" r="56" fill="${K.blue}" fill-opacity=".2" stroke="${K.blue}" stroke-width="2.5" stroke-dasharray="7 5"/>`
+          +`<path d="M${x+52} 128 Q${x+96} 112 ${x+112} 150 Q${x+100} 182 ${x+60} 176 Z" fill="${K.blue}" fill-opacity=".45" stroke="${K.blue}" stroke-width="2"/>`:'')
+        +house(x+80,158)+house(x+186,110)+house(x+190,210)
+        +(mine?tag(x+28,214,'Privacy zone · 300 m',K.white,K.blue):tag(x+16,214,'Nothing shown here',K.white,K.rust));
+    return `<rect width="480" height="300" fill="${K.paper}"/>`+pane(16,'What Priya sees',true)+pane(244,'What Marcus sees',false); },
+  board(c){ const [a]=castOf(c,1);
+    return wall()+screen(20,66,290,178,'Ranks · Teams (land won)',
+        tx(34,114,12,'Hilltop Hares',{w:600})+rc(34,120,196,14,K.rust,{rx:3,sw:1})+tx(238,132,11,'1.42 km² ▲',{w:600,fill:K.rust})
+        +tx(34,156,12,'Riverside Rovers',{w:600})+rc(34,162,168,14,K.blue,{rx:3,sw:1})+tx(210,174,11,'1.18 km² ▼',{w:600,fill:K.blue})
+        +rc(34,190,262,42,K.yellow,{rx:4,sw:1.2})+tx(44,206,10.5,'Since your last visit',{w:700})+tx(44,222,10.5,'Marcus took 0.06 km² at the bandstand'))
+      +person(a,400,252,1.3,{mouth:'o'}); },
+  builder(c){ const [a]=castOf(c,1); const row=(y,k,v)=>tx(36,y,11,k,{fill:K.mute})+rc(118,y-14,168,20,K.paper,{rx:3,sw:1})+tx(126,y,11,v,{w:600});
+    return wall()+screen(20,72,286,176,'Admin · Quest builder',
+        row(118,'Measure','Flag hold')+row(144,'Goal','Holds last')+row(170,'For','Teams · entry required')+row(196,'Length','1 week')
+        +rc(118,214,72,24,K.white,{rx:12,sw:1.5})+tx(154,230,11,'Dry run',{a:'middle',w:600})+rc(196,214,90,24,K.green,{rx:12})+tx(241,230,11,'Publish quest',{a:'middle',w:700,fill:K.white}))
+      +person(a,400,252,1.3); },
+  questsTab(c){ const [a,b]=castOf(c,2);
+    return wall()+person(a,82,300,1.2)+person(b,398,300,1.2)
+      +phone(176,92,128,200,0,tx(240,128,12,'Quests',{a:'middle',w:700})+`<circle cx="276" cy="122" r="9" fill="${K.rust}" stroke="${K.ink}" stroke-width="1.5"/>`+tx(276,126,10,'1',{a:'middle',w:700,fill:K.white})
+        +rc(190,140,100,84,K.yellow,{rx:5,sw:1.2})+flag(278,190,K.rust)+tx(198,158,10,'Bandstand flag',{w:700})+tx(198,173,9.5,'Holds last')+tx(198,188,9.5,'Teams · 1 week')
+        +rc(198,198,84,20,K.green,{rx:10,sw:1.2})+tx(240,212,10,'Enter as team',{a:'middle',w:700,fill:K.white})); },
+  runoff(c){ const [a,b]=castOf(c,2);
+    return `<rect width="480" height="300" fill="${K.paper}"/>`
+      +rc(16,74,206,168,K.white)+`<rect x="16" y="74" width="206" height="28" rx="6" fill="${K.rust}"/>`+tx(119,93,13,'RUNOFF',{a:'middle',w:700,fill:K.white})
+      +tx(28,124,11,'Bandstand flag ground',{w:700})+tx(28,144,11,'Priya (Rovers) v Marcus (Hares)')+tx(28,164,11,'Event: fastest 100 m',{w:600,fill:K.rust})
+      +tx(28,184,11,'Deadline: 48 hours')+tx(28,204,11,'Until then the ground stays')+tx(28,220,11,'as it was')
+      +rc(236,74,228,180,K.greenT,{rx:10,sw:1.5})+flag(350,168,K.yellow)
+      +route('M290 120 Q360 96 420 128 Q438 180 400 214 Q330 228 296 196 Q276 156 290 120 Z',K.blue,'8 5')
+      +route('M298 128 Q366 106 430 138 Q440 186 396 222 Q324 234 286 190 Q272 150 298 128 Z',K.rust,'8 5')
+      +tx(350,110,26,'?',{a:'middle',w:700,fill:K.ink})
+      +`<circle cx="404" cy="268" r="20" fill="${K.paper}" stroke="${K.ink}" stroke-width="2"/>`+face(a,404,268,14)
+      +`<circle cx="450" cy="268" r="20" fill="${K.paper}" stroke="${K.ink}" stroke-width="2"/>`+face(b,450,268,14); },
+  podium(c){ const [a,b]=castOf(c,2);
+    return wall()+`<path d="M240 214 V96" stroke="${K.ink}" stroke-width="3"/><path d="M240 96 L292 112 L240 128 Z" fill="${K.blue}" stroke="${K.ink}" stroke-width="2"/>`
+      +rc(150,214,180,52,K.yellow,{rx:3})+tx(240,246,15,'1',{a:'middle',w:700})
+      +person(a,196,214,0.95)+person(b,286,214,0.95)
+      +badge(352,150,104,'Quest won',K.green,{fill:K.white})+badge(352,186,104,'+50 points',K.yellow); },
+  flywheel(){ const ids=CONFIG.flyIds, cx=240, cy=146, R=108;
+    const items=ids.map((k,i)=>{const a=(-90+i*360/ids.length)*Math.PI/180; return [CONFIG.nodes[k].title,cx+R*1.32*Math.cos(a),cy+R*Math.sin(a)];});
+    return `<rect width="480" height="300" fill="${K.paper}"/><circle cx="${cx}" cy="${cy}" r="${R}" fill="none" stroke="${K.rust}" stroke-width="5" stroke-dasharray="14 8"/>`
+      +[40,130,220,310].map(a=>`<g transform="rotate(${a} ${cx} ${cy})"><path d="M${cx-8} ${cy-R-8} L${cx+8} ${cy-R} L${cx-8} ${cy-R+8} Z" fill="${K.rust}"/></g>`).join('')
+      +`<circle cx="${cx}" cy="${cy}" r="62" fill="${K.blue}" stroke="${K.ink}" stroke-width="2"/>`+tx(cx,cy-6,18,CONFIG.finaleCenter[0],{a:'middle',w:700,fill:K.white})+tx(cx,cy+14,18,CONFIG.finaleCenter[1],{a:'middle',w:700,fill:K.white})+tx(cx,cy+32,9.5,CONFIG.finaleCenter[2],{a:'middle',fill:K.white})
+      +items.map(([t,x,y])=>rc(x-t.length*3.6-12,y-14,t.length*7.2+24,28,K.white,{rx:14,sw:1.5})+tx(x,y+5,12,t,{a:'middle',w:600})).join(''); }
+};
+
+/* ======================= ENGINE (no edits needed) ======================= */
+const N = CONFIG.nodes, EDGES = CONFIG.edges, COMIC = CONFIG.comic, ACTS = CONFIG.acts;
+const GROUPS = {}; CONFIG.rows.forEach(r=>{ if(r.group) GROUPS[r.group.id]=r.group.nodes; });
+const groupOf = id => Object.keys(GROUPS).find(g=>GROUPS[g].includes(id));
+Object.keys(N).forEach(k=>{ N[k].from=[]; N[k].to=[]; });
+EDGES.forEach(([a,b,kind])=>{ if(kind==='h') return; N[a].to.push(b); N[b].from.push(a); });
+const esc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+document.getElementById('eyebrow').textContent = CONFIG.eyebrow;
+document.getElementById('thesis').textContent = CONFIG.thesis;
+document.getElementById('note').textContent = CONFIG.note;
+
+const diagram = document.getElementById('diagram'), wires = document.getElementById('wires'), panel = document.getElementById('panel');
+const btnExplore = document.getElementById('mode-explore'), btnStory = document.getElementById('mode-story');
+const nodeBtn = (id,tap=true) => { const n=N[id]; return `<button class="node ${n.style||''}" data-id="${id}" type="button"><span class="t">${esc(n.title)}</span>${n.sub?`<span class="s">${esc(n.sub)}</span>`:''}</button>`; };
+diagram.insertAdjacentHTML('beforeend', CONFIG.rows.map(r=>`<div class="row"><span class="rlabel">${esc(r.label)}</span>${
+  r.group ? `<div class="group" data-id="${r.group.id}" id="grp-${r.group.id}"><button class="gh" type="button" data-id="${r.group.id}"><span class="t">${esc(r.group.title)}</span><span class="s">${esc(r.group.sub||'')}</span></button>
+     <div class="subs" style="grid-template-columns:repeat(${r.group.nodes.length},minmax(0,1fr))">${r.group.nodes.map(i=>nodeBtn(i)).join('')}</div></div>`
+  : `<div class="cells" style="grid-template-columns:repeat(${r.cells.length},minmax(0,1fr))">${r.cells.map(i=>nodeBtn(i)).join('')}</div>`}</div>`).join(''));
+
+let selected = COMIC[0].node, mode = CONFIG.start, step = 0, ptab = 'how';
+function el(id){ return GROUPS[id] ? document.getElementById('grp-'+id) : diagram.querySelector('.node[data-id="'+id+'"]'); }
+
+function drawWires(){
+  wires.querySelectorAll('path.w').forEach(p=>p.remove());
+  const box = diagram.getBoundingClientRect(), W = box.width;
+  EDGES.forEach(([a,b,kind])=>{
+    const ra = el(a).getBoundingClientRect(), rb = el(b).getBoundingClientRect(); let d;
+    const y1 = ra.top+ra.height/2-box.top, y2 = rb.top+rb.height/2-box.top;
+    if(kind==='loopL'){ const x1=ra.left-box.left, x2=rb.left-box.left, xl=Math.min(x1,x2)-12;
+      d=`M${x1} ${y1} H${xl+8} Q${xl} ${y1} ${xl} ${y1-8} V${y2+8} Q${xl} ${y2} ${xl+8} ${y2} H${x2-4}`; }
+    else if(kind==='loop'){ const x1=ra.right-box.left, x2=rb.right-box.left, xl=W-6;
+      d=`M${x1} ${y1} H${xl-10} Q${xl} ${y1} ${xl} ${y1-10} V${y2+10} Q${xl} ${y2} ${xl-10} ${y2} H${x2+4}`; }
+    else if(kind==='h'){ d=`M${ra.right-box.left} ${y1} H${rb.left-box.left-3}`; }
+    else { const x1=(ra.left+ra.right)/2-box.left, t1=ra.bottom-box.top, t2=rb.top-box.top-3; let x2=(rb.left+rb.right)/2-box.left;
+      if(GROUPS[b]) x2=x1; const xa = GROUPS[a] ? x2 : x1; const my=(t1+t2)/2;
+      d=`M${xa} ${t1} C${xa} ${my} ${x2} ${my} ${x2} ${t2}`; }
+    const p=document.createElementNS('http://www.w3.org/2000/svg','path');
+    p.setAttribute('d',d); p.setAttribute('class','w'+(kind&&kind.startsWith('loop')?' loop':'')); p.dataset.a=a; p.dataset.b=b; wires.appendChild(p);
+  });
+  paintWires();
+}
+function paintWires(){
+  const s=selected, g=groupOf(s), all = mode==='story' && COMIC[step].all;
+  wires.querySelectorAll('path.w').forEach(p=>{
+    const on = all || p.dataset.a===s || p.dataset.b===s || (g && mode==='explore' && (p.dataset.a===g||p.dataset.b===g));
+    p.classList.toggle('on',on); p.setAttribute('marker-end', on?'url(#ah-on)':'url(#ah)');
+  });
+}
+function related(id){ return new Set([...(N[id].from||[]), ...(N[id].to||[])]); }
+function select(id){
+  selected=id; const rel = mode==='explore' ? related(id) : new Set();
+  diagram.querySelectorAll('.node[data-id],.group[data-id]').forEach(n=>{
+    const nid=n.dataset.id; n.toggleAttribute('aria-current',false); if(nid===id) n.setAttribute('aria-current','true');
+    n.classList.toggle('near', rel.has(nid) || (GROUPS[nid]&&GROUPS[nid].includes(id)) || (GROUPS[id]&&GROUPS[id].includes(nid)));
+  });
+  diagram.classList.add('dim'); paintWires(); render();
+}
+const chips = ids => ids.map(i=>`<button type="button" class="chip" data-go="${i}">${esc(N[i].title)}</button>`).join('');
+function comicHTML(i){
+  const c=COMIC[i], scene=(SCENES[c.scene]||SCENES.flywheel)(c);
+  const bub=(c.bubbles||[]).map(b=>`<div class="bub ${b.tail||'bl'}" style="left:${b.x}%;top:${b.y}%"><b>${esc(CAST[b.who].name)}</b>${esc(b.text)}</div>`).join('');
+  return `<div class="comic"><div class="acts" role="group" aria-label="Acts">${ACTS.map((a,k)=>`<button type="button" data-act="${k}" aria-pressed="${c.act===k}">${esc(a.short)}</button>`).join('')}</div>
+    <p class="act-name">${esc(ACTS[c.act].name)}</p><h3 class="ctitle">${esc(c.title)}</h3>
+    <div class="frame"><svg viewBox="0 0 480 300" role="img" aria-label="${esc(c.title)}">${scene}</svg>${c.cap?`<div class="cap">${esc(c.cap)}</div>`:''}${bub}</div>
+    <p class="narr">${esc(c.narr)}</p>
+    <div class="stepnav"><button type="button" id="prev" ${i===0?'disabled':''}>Back</button><span class="count">Panel ${i+1} of ${COMIC.length}</span>
+      <button type="button" class="primary" id="next">${i===COMIC.length-1?'Start over':'Next'}</button></div>
+    <p class="keyhint">Tip: use the ← → keys. The highlighted box in the model shows where each panel sits.</p></div>`;
+}
+function wireframe(z){ const W=CONFIG.wireframe; if(!W) return '';
+  return `<figure class="wf"><div class="wf-title">${esc(W.title)}</div><div class="wf-body">${W.zones.map(x=>`<div class="z${z.includes(x.id)?' on':''}"><b>${esc(x.label)}</b><small>${esc(x.hint||'')}</small></div>`).join('')}</div></figure>`; }
+function render(){
+  const n=N[selected]; let html;
+  if(mode==='story') html = comicHTML(step);
+  else {
+    html = `<p class="kind">${esc(n.kind)}</p><h3>${esc(n.title)}</h3>`;
+    if(n.place) html += `<div class="ptabs" role="tablist"><button type="button" role="tab" data-t="how" aria-selected="${ptab==='how'}">How it works</button><button type="button" role="tab" data-t="where" aria-selected="${ptab==='where'}">${esc(CONFIG.placeLabel)}</button></div>`;
+    if(ptab==='where' && n.place){
+      html += wireframe(n.place.zones||[]) + `<div class="where">${n.place.lists.map(l=>`<div><h4>${esc(l.h)}</h4><ul>${l.items.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>`).join('')}</div>`;
+    } else {
+      html += `<p class="lede">${esc(n.lede)}</p>${n.facts?`<dl class="facts">${n.facts.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>`:''}
+        ${n.alone?`<div class="alone"><h4>On its own</h4><p>${esc(n.alone)}</p></div>`:''}${n.together?`<div class="together"><h4>In the system</h4><p>${esc(n.together)}</p></div>`:''}`;
+    }
+    html += `${n.home?`<div class="home"><h4>${esc(CONFIG.homeLabel)}</h4><p>${esc(n.home)}</p></div>`:''}
+      <div class="links">${n.from.length?`<div class="lrow"><span>Draws from</span>${chips(n.from)}</div>`:''}${n.to.length?`<div class="lrow"><span>Feeds</span>${chips(n.to)}</div>`:''}</div>`;
+  }
+  panel.innerHTML = html;
+  panel.querySelectorAll('[data-t]').forEach(b=>b.addEventListener('click',()=>{ ptab=b.dataset.t; render(); }));
+  panel.querySelectorAll('[data-go]').forEach(b=>b.addEventListener('click',()=>{ ptab='how'; select(b.dataset.go); }));
+  panel.querySelectorAll('[data-act]').forEach(b=>b.addEventListener('click',()=>goStep(COMIC.findIndex(c=>c.act===+b.dataset.act))));
+  const prev=panel.querySelector('#prev'), next=panel.querySelector('#next');
+  if(prev) prev.addEventListener('click',()=>goStep(step-1));
+  if(next) next.addEventListener('click',()=>goStep(step===COMIC.length-1?0:step+1));
+}
+function goStep(i){ step=Math.max(0,Math.min(COMIC.length-1,i)); paintWires(); select(COMIC[step].node); }
+function setMode(m){
+  mode=m; btnExplore.setAttribute('aria-pressed',m==='explore'); btnStory.setAttribute('aria-pressed',m==='story');
+  document.getElementById('explorer').classList.toggle('story',m==='story');
+  if(m==='story'){ const i=COMIC.findIndex(c=>c.node===selected || (GROUPS[selected]&&GROUPS[selected].includes(c.node))); goStep(i<0?0:i); }
+  else { ptab='how'; select(selected); }
+  requestAnimationFrame(drawWires);
+}
+btnExplore.addEventListener('click',()=>{ if(mode!=='explore') setMode('explore'); });
+btnStory.addEventListener('click',()=>{ if(mode!=='story') setMode('story'); });
+diagram.querySelectorAll('button[data-id]').forEach(b=>b.addEventListener('click',()=>{
+  ptab='how'; if(mode==='story'){ selected=b.dataset.id; setMode('explore'); } else select(b.dataset.id);
+}));
+document.addEventListener('keydown',e=>{
+  if(mode!=='story' || e.target.closest('input,textarea')) return;
+  if(e.key==='ArrowRight'){ e.preventDefault(); goStep(step+1); }
+  if(e.key==='ArrowLeft'){ e.preventDefault(); goStep(step-1); }
+});
+window.addEventListener('resize',()=>requestAnimationFrame(drawWires));
+if(document.fonts && document.fonts.ready) document.fonts.ready.then(drawWires);
+setMode(CONFIG.start);
+drawWires();
+</script>
+</body>
+</html>

@@ -32,6 +32,7 @@ import { ClaimEngine, NO_QUEST_HOOKS } from './claim-engine.js';
 import { territoryQuestHooks } from './quest-plugin.js';
 import { routeText } from './route-signature.js';
 import { activityCategories, categoryOf } from './activity-categories.js';
+import { claimPatches, teamPatches } from './patches.js';
 import { ConflictResolver } from './conflict-resolver.js';
 import { RUNOFF_WINDOW_MS, runoffEvents, runoffResult, runoffWinner, isBetter } from './runoffs.js';
 
@@ -50,10 +51,11 @@ const STUCK_PROCESSING_MS = 15 * 60 * 1000; // Processing for 15 minutes means t
  *   identity: { getPlayer(userId), getPlayers(), addTotals(tx, totals), isSuspended(userId), privacyZones(userId) }
  *   quests: { allQuests(), recordEvents(tx, events) } or null to run without quests
  *   audit: { log(event) }
+ *   patches: the patch service (quest engine), for loop and team land patches, or null
  *   logger: { info, warn, error } (optional)
  *   sleep(ms), random(): replaceable in tests (waiting for simultaneous finishes; picking runoff events)
  */
-function createTerritoryService({ db, FieldValue, identity, quests = null, audit, logger = console,
+function createTerritoryService({ db, FieldValue, identity, quests = null, audit, patches = null, logger = console,
   sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), random = Math.random }) {
   const questHooks = quests ? territoryQuestHooks : NO_QUEST_HOOKS;
 
@@ -198,6 +200,8 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
         return outcome;
       });
 
+      await awardPatches(session.userId, outcome, signature);
+
       // This activity may count towards runoffs the player is in
       const counted = !['expired', 'too_fast'].includes(outcome.result);
       await recordRunoffResults(session.userId, { points, times: session.mode === 'click' ? null : times, counted, outcome,
@@ -214,6 +218,22 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
         type: 'activity_finish', sessionId, userId: session.userId, userName: player.name || null,
         teamId: player.teamId || null, mode: session.mode, ...result
       });
+    }
+  }
+
+  // --- Patches (patches.js): firsts, loop distances, biggest loop; the team's first land and milestones ---
+
+  async function awardPatches(userId, outcome, signature) {
+    if (!patches) return;
+    try {
+      for (const patch of claimPatches(outcome, signature)) await patches.award('player', userId, patch);
+      const teamId = outcome.result === 'claimed' ? outcome.creditTeamId : null;
+      if (teamId) {
+        const team = await db.collection('teams').doc(teamId).get();
+        for (const patch of teamPatches({ claimed: true, score: (team.exists && team.data().score) || 0 })) await patches.award('team', teamId, patch);
+      }
+    } catch (error) {
+      logger.error('Failed to award patches', { userId, error: error.message });
     }
   }
 

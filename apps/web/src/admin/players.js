@@ -12,6 +12,8 @@ import { services, state, $, escapeHtml, playerLabel, teamLabel, isQuestingNow, 
 import { describeEvent } from './audit.js';
 import { PRIVATE_FIELDS, SHARE_LABELS } from '@questconquer/identity';
 import { SIGNATURE_STATUS } from '@questconquer/territory';
+import { PATCH_COLOURS } from '@questconquer/quest-engine';
+import { patchGrid } from '../patches-view.js';
 
 let selected = null;      // the player shown
 let file = null;          // their record, once opened
@@ -99,7 +101,7 @@ function renderDetail() {
             </div>
         </div>`;
     if (!file) {
-        detail.innerHTML = `${header}
+        detail.innerHTML = `${header}${patchesCard()}
             <form id="openRecordForm" class="admin-card">
                 <h3>Full record</h3>
                 <p class="quest-meta">Their account, quests and payments, land and activities, audit trail and alerts. Opening it needs your passkey and a reason; it's recorded in the audit log and raises an alert.</p>
@@ -109,7 +111,7 @@ function renderDetail() {
             </form>`;
         return;
     }
-    detail.innerHTML = header + [account(), profileSection(), personal(), devicesSection(), quests(), land(), trail(), alertsAbout(), actions()].join('');
+    detail.innerHTML = header + [patchesCard(), account(), profileSection(), personal(), devicesSection(), quests(), land(), trail(), alertsAbout(), actions()].join('');
 }
 
 function account() {
@@ -336,6 +338,32 @@ function appeals() {
         </div>`;
 }
 
+// New or removed patches: show them, unless an organiser is typing in the award form
+export function patchesChanged() {
+    const form = $('patchAwardForm');
+    if (selected && !(form && form.contains(document.activeElement))) renderDetail();
+}
+
+// Patches are public: shown without opening the record; organisers can award one they design
+function patchesCard() {
+    const mine = (state.patches || []).filter(p => p.ownerType === 'player' && p.ownerId === selected);
+    return `<form id="patchAwardForm" class="admin-card">
+        <h3>Patches</h3>
+        ${patchGrid(mine)}
+        ${mine.some(p => p.patchId.startsWith('award-')) ? `<div class="quest-meta">Remove one you awarded: ${mine.filter(p => p.patchId.startsWith('award-')).map(p => `<a href="#" data-patch-remove="${escapeHtml(p.patchId)}">${escapeHtml(p.label)}</a>`).join(', ')}</div>` : ''}
+        <h4>Award a patch</h4>
+        <div class="inline-fields">
+            <label class="field">Name <input type="text" id="patchLabel" maxlength="40" placeholder="e.g. Club champion" /></label>
+            <label class="field">Icon <input type="text" id="patchIcon" maxlength="8" value="⭐" /></label>
+            <label class="field">Colour <select id="patchColour">${PATCH_COLOURS.map(c => `<option value="${c}" style="background:${c};color:#fff">${c}</option>`).join('')}</select></label>
+        </div>
+        <label class="field">What it's for (players see this) <input type="text" id="patchDetail" maxlength="120" placeholder="e.g. Won the club 10K, October 2026" /></label>
+        <label class="field">Reason (audit log) <input type="text" id="patchReason" maxlength="300" placeholder="e.g. Club race results" /></label>
+        <button type="submit" class="small finish">Award patch</button>
+        <div id="patchMessage" class="message"></div>
+    </form>`;
+}
+
 function actions() {
     if (file.organiser) {
         return '<div class="admin-card"><h3>Account actions</h3><p class="quest-meta">Organisers can\'t be suspended here: remove their organiser rights in the Firebase console first.</p></div>';
@@ -390,6 +418,20 @@ $('playerDetail').addEventListener('submit', async (e) => {
         return;
     }
 
+    if (form.id === 'patchAwardForm') {
+        button.disabled = true;
+        try {
+            await services.quests.patches.award({ ownerType: 'player', ownerId: selected, label: $('patchLabel').value, icon: $('patchIcon').value,
+                colour: $('patchColour').value, detail: $('patchDetail').value, reason: $('patchReason').value });
+            showFormMessage($('patchMessage'), 'Awarded.', 'success');
+        } catch (error) {
+            showFormMessage($('patchMessage'), error.message, 'error');
+        } finally {
+            button.disabled = false;
+        }
+        return;
+    }
+
     if (form.id === 'appealReplyForm') {
         const text = $('appealReplyText').value.trim();
         if (text.length < REASON_MIN) return showFormMessage($('appealReplyMessage'), 'Write a reply (at least a few words).', 'error');
@@ -422,6 +464,19 @@ $('playerDetail').addEventListener('submit', async (e) => {
             showFormMessage($('accountActionMessage'), passkeyError(error), 'error');
             button.disabled = false;
         }
+    }
+});
+
+$('playerDetail').addEventListener('click', async (e) => {
+    const remove = e.target.closest('[data-patch-remove]');
+    if (!remove) return;
+    e.preventDefault();
+    const why = prompt('Remove this patch? Say why (for the audit log):');
+    if (!why) return;
+    try {
+        await services.quests.patches.remove({ ownerType: 'player', ownerId: selected, patchId: remove.dataset.patchRemove, reason: why });
+    } catch (error) {
+        alert(error.message);
     }
 });
 
