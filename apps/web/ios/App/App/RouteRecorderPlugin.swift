@@ -130,7 +130,7 @@ public class RouteRecorderPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
                 self.pendingStart = call
                 manager.requestWhenInUseAuthorization()
             case .denied, .restricted:
-                call.reject("Location is off for QuestConquer", "NOT_AUTHORIZED")
+                call.reject("Location is off for QuestClaim", "NOT_AUTHORIZED")
             default:
                 self.beginUpdates()
                 call.resolve(["recording": true])
@@ -214,7 +214,7 @@ public class RouteRecorderPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
             return   // still asking
         case .denied, .restricted:
             pendingStart = nil
-            call.reject("Location is off for QuestConquer", "NOT_AUTHORIZED")
+            call.reject("Location is off for QuestClaim", "NOT_AUTHORIZED")
         default:
             pendingStart = nil
             beginUpdates()

@@ -39,7 +39,7 @@ const BUILDER_TEMPLATES = {
   },
   ctfRace: {
     name: 'Capture the flag (race)',
-    quest: { title: 'Capture the flag', description: 'First team to take the flags three times.', metric: 'flagCaptures', participants: 'teams', goal: { kind: 'race', target: 3 }, rewards: { places: [150, 75] } }
+    quest: { title: 'Capture the flag', description: 'First team to capture the flags three times.', metric: 'flagCaptures', participants: 'teams', goal: { kind: 'race', target: 3 }, rewards: { places: [150, 75] } }
   },
   kingOfHill: {
     name: 'Capture the flag: holds longest',

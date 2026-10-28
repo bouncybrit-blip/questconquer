@@ -1,5 +1,5 @@
 /**
- * Territory Conquest claim engine: turns a finished activity into its outcome and
+ * QuestClaim claim engine: turns a finished activity into its outcome and
  * every database write it causes. Pure (no database access), so the server
  * (functions/index.js) applies the writes in one transaction, and tests.html can
  * test it directly.
@@ -239,7 +239,7 @@ class ClaimEngine {
       : `[${typeLabel}] Added ${result.claimArea.toFixed(2)} km² to ${ownerName}'s territory${sharedWith ? ` (you share the credit: ${sharedGain.toFixed(2)} km² counts for you)` : ''}`;
     if (result.claimArea < TerritoryLib.areaKm2(shown) - 0.005) message += ` (teammates' land excluded)`;
     const taken = result.changes.reduce((sum, c) => sum + c.areaLost, 0);
-    if (taken > 0) message += `, taking ${taken.toFixed(2)} km² from other teams' land`;
+    if (taken > 0) message += `, claiming ${taken.toFixed(2)} km² from rival teams`;
     if (result.mergedIds.length > 0) message += ` - territory now ${result.area.toFixed(2)} km²`;
     if (plan.selfIntersecting) message += ' (crossovers: every enclosed pocket counted)';
     if (privateArea >= MIN_LEFTOVER_KM2) message += `, plus ${privateNote}`;

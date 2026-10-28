@@ -40,7 +40,7 @@ public class RouteRecorderService extends Service implements LocationListener {
         super.onCreate();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel channel = new NotificationChannel(CHANNEL_ID, "Recording an activity", NotificationManager.IMPORTANCE_LOW);
-            channel.setDescription("Shown while QuestConquer records your route");
+            channel.setDescription("Shown while QuestClaim records your route");
             getSystemService(NotificationManager.class).createNotificationChannel(channel);
         }
     }
@@ -63,7 +63,7 @@ public class RouteRecorderService extends Service implements LocationListener {
         PendingIntent tap = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification notification = new NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("Recording your route")
-            .setContentText("QuestConquer is recording your activity. Open the game to stop.")
+            .setContentText("QuestClaim is recording your activity. Open the game to stop.")
             .setSmallIcon(R.drawable.ic_stat_recording)
             .setOngoing(true)
             .setContentIntent(tap)
