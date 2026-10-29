@@ -857,7 +857,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         }
         const player = await getPlayer(context.uid);
         const options = await lib.generateRegistrationOptions({
-          rpName: webauthn.rpName || 'QuestClaim',
+          rpName: webauthn.rpName || 'Patch Quest',
           rpID,
           userName: (context.token && context.token.email) || player.name || context.uid,
           userDisplayName: player.name || 'Organiser',

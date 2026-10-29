@@ -7,6 +7,7 @@ import { createLocalVault } from '@questconquer/platform/server';
 import { claimPatches, teamPatches } from '@questconquer/territory';
 import { questPatch, patchMonth } from '@questconquer/quest-engine';
 import { createFakeFirestore } from './support/fake-firestore.js';
+import { assignFabrics } from '../apps/web/src/patches-view.js';
 
 const quiet = { info() {}, warn() {}, error() {} };
 const AUTH_TIME = Date.now() - 60e3;
@@ -80,6 +81,23 @@ describe('patch rules', () => {
     expect(questPatch(quest, 'won')).toMatchObject({ label: 'Won Weekend land grab', level: 3 });
     expect(questPatch({ ...quest, patch: { label: 'Land grabber', icon: '🗺️' } }, 'completed')).toMatchObject({ label: 'Land grabber (completed)', icon: '🗺️' });
     expect(patchMonth('2026-10')).toMatch(/2026/);
+  });
+});
+
+describe('quilts', () => {
+  const patch = (ownerId, patchId, earnedMonth = '2026-10') => ({ ownerType: 'player', ownerId, patchId, earnedMonth });
+
+  test('every patch in a quilt has its own fabric, and keeps it as the quilt grows', () => {
+    const many = Array.from({ length: 60 }, (_, i) => patch('pat', `award-${i}`, `2026-${String(1 + (i % 9)).padStart(2, '0')}`));
+    const fabrics = assignFabrics(many);
+    expect(new Set(many.map(p => fabrics.get(`player_pat_${p.patchId}`))).size).toBe(60);
+    const grown = assignFabrics([...many, patch('pat', 'loop-5k', '2026-11')]);
+    for (const p of many) expect(grown.get(`player_pat_${p.patchId}`)).toBe(fabrics.get(`player_pat_${p.patchId}`));
+  });
+
+  test('players and teams have quilts of their own', () => {
+    const fabrics = assignFabrics([patch('pat', 'first-loop'), { ...patch('t1', 'first-loop'), ownerType: 'team' }]);
+    expect([...fabrics.keys()].sort()).toEqual(['player_pat_first-loop', 'team_t1_first-loop']);
   });
 });
 

@@ -74,7 +74,7 @@ const { identity, quests, territory, audit, alerts, changes, strava, feedback, m
   logger,
   vault,
   bucket: PROJECT ? getStorage().bucket(`${PROJECT}-audit-log`) : null,
-  webauthn: { rpName: 'QuestClaim', origins: SITE_ORIGINS },
+  webauthn: { rpName: 'Patch Quest', origins: SITE_ORIGINS },
   authAdmin: getAuth(),
   mailer,
   siteUrl: SITE_ORIGINS[0],

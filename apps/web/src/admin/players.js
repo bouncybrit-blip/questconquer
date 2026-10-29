@@ -13,7 +13,7 @@ import { describeEvent } from './audit.js';
 import { PRIVATE_FIELDS, SHARE_LABELS } from '@questconquer/identity';
 import { SIGNATURE_STATUS } from '@questconquer/territory';
 import { PATCH_COLOURS } from '@questconquer/quest-engine';
-import { patchGrid } from '../patches-view.js';
+import { quiltHtml } from '../patches-view.js';
 
 let selected = null;      // the player shown
 let file = null;          // their record, once opened
@@ -349,7 +349,7 @@ function patchesCard() {
     const mine = (state.patches || []).filter(p => p.ownerType === 'player' && p.ownerId === selected);
     return `<form id="patchAwardForm" class="admin-card">
         <h3>Patches</h3>
-        ${patchGrid(mine)}
+        ${quiltHtml(mine)}
         ${mine.some(p => p.patchId.startsWith('award-')) ? `<div class="quest-meta">Remove one you awarded: ${mine.filter(p => p.patchId.startsWith('award-')).map(p => `<a href="#" data-patch-remove="${escapeHtml(p.patchId)}">${escapeHtml(p.label)}</a>`).join(', ')}</div>` : ''}
         <h4>Award a patch</h4>
         <div class="inline-fields">

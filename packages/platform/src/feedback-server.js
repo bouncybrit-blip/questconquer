@@ -211,9 +211,9 @@ function createFeedbackService({ db, vault, audit, alerts = null, now = () => Da
       const first = tester.data().name.split(/\s+/)[0];
       await mailer.send({
         to: email,
-        subject: 'QuestClaim: how did this run go?',
-        text: `Hi ${first},\n\nYou've just started a recording in QuestClaim (${when}). When you've finished, please tell us how it went:\n\n${link}\n\nThis link is for this run only, so we can match what you report with what the app recorded. Each run gets its own email.\n\nThanks for testing!`,
-        html: `<p>Hi ${escapeHtml(first)},</p><p>You've just started a recording in QuestClaim (${escapeHtml(when)}). When you've finished, please tell us how it went:</p><p><a href="${escapeHtml(link)}">Give feedback on this run</a></p><p>This link is for this run only, so we can match what you report with what the app recorded. Each run gets its own email.</p><p>Thanks for testing!</p>`
+        subject: 'Patch Quest: how did this run go?',
+        text: `Hi ${first},\n\nYou've just started a recording in Patch Quest (${when}). When you've finished, please tell us how it went:\n\n${link}\n\nThis link is for this run only, so we can match what you report with what the app recorded. Each run gets its own email.\n\nThanks for testing!`,
+        html: `<p>Hi ${escapeHtml(first)},</p><p>You've just started a recording in Patch Quest (${escapeHtml(when)}). When you've finished, please tell us how it went:</p><p><a href="${escapeHtml(link)}">Give feedback on this run</a></p><p>This link is for this run only, so we can match what you report with what the app recorded. Each run gets its own email.</p><p>Thanks for testing!</p>`
       });
       await ref.update({ emailedAt: now() });
     } catch (error) {

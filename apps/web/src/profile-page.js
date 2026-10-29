@@ -11,7 +11,7 @@
  *   who sees by name that the player is out now (identity privacy.js).
  */
 
-import { patchGrid } from './patches-view.js';
+import { quiltHtml } from './patches-view.js';
 import { PUBLIC_FIELDS, PRIVATE_FIELDS, SHARE_LEVELS, SHARE_LABELS, ageFrom, displayName, MAX_ZONES, ZONE_RADII_M } from '@questconquer/identity';
 
 const $ = id => document.getElementById(id);
@@ -409,8 +409,8 @@ export function startProfile(ctx) {
             ${Object.keys(shared).length ? `<div class="team-note">${valuesText(shared)}</div>` : ''}
             ${teamValues ? `<div class="team-note"><small>Shared with teammates:</small><br>${valuesText(teamValues)}</div>` : ''}
             ${uid !== mine && team && team === ctx.teamOf(mine) && !state.unlocked ? '<div class="quest-meta">Unlock your private details (Profile) to see what they share with teammates.</div>' : ''}
-            <h4>Patches</h4>
-            ${patchGrid(ctx.patchesOf('player', uid))}`;
+            <h4>Quilt</h4>
+            ${quiltHtml(ctx.patchesOf('player', uid))}`;
         $('playerCard').showModal();
     }
     $('playerCardCloseBtn').addEventListener('click', () => $('playerCard').close());
