@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <title>QuestClaim</title>
+    <title>Patch Quest</title>
     <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
     <link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png" />
     <link rel="alternate icon" href="/icons/favicon.ico" />
@@ -93,6 +93,7 @@
             <button data-tab="team">Team <span id="teamBadge" class="badge"></span></button>
             <button data-tab="ranks" class="mobile-only">Ranks</button>
             <button data-tab="quests">Quests <span id="questBadge" class="badge"></span></button>
+            <button data-tab="quilts">Quilts</button>
             <button data-tab="profile">Profile</button>
             <button data-tab="help">Help</button>
         </nav>
@@ -158,10 +159,6 @@
 
         <!-- Profile: profile-page.js -->
         <section id="tab-profile" class="tab">
-            <h3>Your patches</h3>
-            <p class="quest-meta">Earned for firsts, loops at race distances, your biggest loop and quests. Other players see them when they tap your name.</p>
-            <div id="profilePatches"></div>
-
             <h3>Public profile</h3>
             <p class="quest-meta">Anyone signed in to the game can see these.</p>
             <div id="profilePublic"></div>
@@ -188,6 +185,14 @@
             <p class="quest-meta">This removes your nickname, your email and real name, your routes, your land (it goes back on the map), your private land and privacy zones, your quest results and any Strava connection. Scores other players' results depend on stay, without your name. Security records are kept, encrypted, as the privacy policy explains. It can't be undone. Captains hand their team over first.</p>
             <button type="button" id="deleteAccountBtn" class="cancel">Delete my account</button>
             <div id="deleteAccountMessage" class="message"></div>
+        </section>
+
+        <!-- Quilts: your patches and your team's, sewn into quilts (patches-view.js) -->
+        <section id="tab-quilts" class="tab">
+            <h3>Your quilt</h3>
+            <p class="quest-meta">Every patch you earn is sewn in: firsts, loops at race distances, your biggest loop and quests. Other players see it when they tap your name.</p>
+            <div id="playerQuilt"></div>
+            <div id="teamQuilt"></div>
         </section>
 
         <section id="tab-quests" class="tab">
@@ -282,10 +287,10 @@
 
             <h4>Patches</h4>
             <details><summary>How do I earn patches?</summary>
-                <p>Patches are yours to keep, even if a rival later claims the land behind them. You earn them for your first loop, expansion, team and quest; for loops at race distances (3K, 5K, 10K, 15K, 10 mile, half marathon, 25K, 30K, marathon, 50K, 50 mile and 100K, measured around the loop); for your biggest loop; and for every quest you take part in, upgraded when you complete or win it. Loops over 20 km only count when recorded in the app on your own phone (its signature proves the route). Teams earn patches too: their first land, land milestones and team quests.</p>
+                <p>Patches are yours to keep, even if a rival later claims the land behind them. Each one is a square of its own fabric, sewn into your quilt (the Quilts tab); your team has its own quilt. You earn them for your first loop, expansion, team and quest; for loops at race distances (3K, 5K, 10K, 15K, 10 mile, half marathon, 25K, 30K, marathon, 50K, 50 mile and 100K, measured around the loop); for your biggest loop; and for every quest you take part in, upgraded when you complete or win it. Loops over 20 km only count when recorded in the app on your own phone (its signature proves the route). Teams earn patches too: their first land, land milestones and team quests.</p>
             </details>
             <details><summary>Who can see my patches?</summary>
-                <p>Every player: they're on your Profile, and on your player card when someone taps your name. Each shows the month you earned it, never the day or time.</p>
+                <p>Every player: your quilt is on your player card when someone taps your name. Each shows the month you earned it, never the day or time.</p>
             </details>
 
             <h4>Privacy</h4>

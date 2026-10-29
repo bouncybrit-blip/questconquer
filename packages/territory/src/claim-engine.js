@@ -1,5 +1,5 @@
 /**
- * QuestClaim claim engine: turns a finished activity into its outcome and
+ * Patch Quest claim engine: turns a finished activity into its outcome and
  * every database write it causes. Pure (no database access), so the server
  * (functions/index.js) applies the writes in one transaction, and tests.html can
  * test it directly.

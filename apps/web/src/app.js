@@ -1,5 +1,5 @@
 /**
- * QuestClaim app: login, recording, claims, teams, ranks and quests.
+ * Patch Quest app: login, recording, claims, teams, ranks and quests.
  * The app is a front end over three engines (see services.js): identity (players, teams), quests
  * and territory (the game). It never reads or writes the database except through them.
  */
@@ -17,7 +17,7 @@ import { createServices } from './services.js';
 import { isNative, watchLocation, openExternal, recorderStatus, recordedReadings, clearRecorder, devicePlatform, batteryStatus, openBatterySettings } from './native.js';
 import { SITE_URL } from './firebase-config.js';
 import { startProfile } from './profile-page.js';
-import { patchGrid } from './patches-view.js';
+import { quiltHtml } from './patches-view.js';
 
 const { identity, quests: questClient, territory: territoryClient, audit, strava } = createServices({ offline: true });
 
@@ -316,8 +316,7 @@ function invalidate(...parts) {
         if (parts.has('flags')) renderFlags();
         if (parts.has('panel')) {
             renderRunoffs();
-            $('profilePatches').innerHTML = patchGrid(allPatches.filter(p => p.ownerType === 'player' && p.ownerId === userId),
-                'No patches yet: claim your first loop to earn one.');
+            renderQuilts();
             renderBanner();
             renderMyStats();
             renderQuests();
@@ -600,7 +599,7 @@ function loadData() {
         // Earned while the game is open: a quick note (the rest show in "Since your last visit")
         const fresh = before ? myPatches(list).filter(p => !before.has(p.id)) : [];
         if (fresh.length) {
-            showToast(`🎉 New patch${fresh.length > 1 ? 'es' : ''}: ${fresh.map(p => p.label).join(', ')}`, 'profile');
+            showToast(`🎉 New patch${fresh.length > 1 ? 'es' : ''}: ${fresh.map(p => p.label).join(', ')}`, 'quilts');
             markPatchesSeen();
         }
         showChangesSince();
@@ -801,14 +800,14 @@ startBtn.addEventListener('click', async () => {
 });
 
 // Android: Samsung (and some other) phones stop background apps to save battery, which can cut a
-// recording short. The first time, explain and offer to let QuestClaim run in the background.
+// recording short. The first time, explain and offer to let Patch Quest run in the background.
 async function offerBatteryException() {
     if (storageGet('tc.batteryAsked')) return;
     const battery = await batteryStatus();
     if (!battery || !battery.batteryOptimized) return;
     storageSet('tc.batteryAsked', '1');
     const brand = /samsung/i.test(battery.manufacturer || '') ? 'Samsung phones' : 'Some phones';
-    if (confirm(`${brand} stop apps in the background to save battery, which can cut your recording short when the screen is off.\n\nLet QuestClaim keep running in the background while you record? (You can change this later in Settings → Apps → QuestClaim → Battery.)`)) {
+    if (confirm(`${brand} stop apps in the background to save battery, which can cut your recording short when the screen is off.\n\nLet Patch Quest keep running in the background while you record? (You can change this later in Settings → Apps → Patch Quest → Battery.)`)) {
         await openBatterySettings();
     }
 }
@@ -901,7 +900,7 @@ function startGpsWatch({ resume = false } = {}) {
             trace(`GPS error: ${error.message}`);
             if (gpsStats.errors === 1) {
                 showMessage(error.code === 1 && isNative()
-                    ? 'QuestClaim can\'t use your location: allow it for QuestClaim in your phone\'s Settings.'
+                    ? 'Patch Quest can\'t use your location: allow it for Patch Quest in your phone\'s Settings.'
                     : 'GPS error: ' + error.message, 'error');
             }
         },
@@ -1811,6 +1810,18 @@ function changesSince(since) {
     return { team, mine: part(mine), teamPart: part(teammates) };
 }
 
+// Quilts: this player's, and their team's
+function renderQuilts() {
+    $('playerQuilt').innerHTML = quiltHtml(allPatches.filter(p => p.ownerType === 'player' && p.ownerId === userId),
+        'No patches yet: claim your first loop to earn one.');
+    const team = myTeam();
+    $('teamQuilt').innerHTML = team
+        ? `<h3>${escapeHtml(team.name)} quilt</h3>
+            <p class="quest-meta">Sewn from the team's patches: its first land, land milestones and team quests.</p>
+            ${quiltHtml(allPatches.filter(p => p.ownerType === 'team' && p.ownerId === team.id), 'No team patches yet: the team\'s first land earns one.')}`
+        : '<h3>Team quilt</h3><p class="quest-meta">Join or start a team (the Team tab) to begin a team quilt.</p>';
+}
+
 // This player's and their team's patches
 const myPatches = list => list.filter(p => (p.ownerType === 'player' && p.ownerId === userId)
     || (p.ownerType === 'team' && p.ownerId === teamOf(userId)));
@@ -1843,7 +1854,7 @@ function showChangesSince() {
         <p>${p.won ? `🟢 Won ${km2(p.won)}` : ''}${p.won && p.lost ? ' · ' : ''}${p.lost ? `🔴 Lost ${km2(p.lost)}` : ''}</p>
         ${p.takers.length ? `<ul>${takerRows(p.takers)}</ul>` : ''}` : '');
     const body = section('You', mine) + (team ? section(`Your team, ${escapeHtml(teamName(team))} (your teammates)`, teamPart) : '')
-        + (newPatches.length ? `<h4>New patches</h4>${patchGrid(newPatches)}` : '');
+        + (newPatches.length ? `<h4>New patches</h4>${quiltHtml(newPatches, '', allPatches)}` : '');
     if (!body) return;
     $('sinceTitle').textContent = `Since your last visit (${new Date(summarySince).toLocaleString()})`;
     $('sinceBody').innerHTML = body;
@@ -2476,8 +2487,6 @@ function teamView(team) {
             <div class="stat"><div class="value">${Math.round(team.questPoints || 0)}</div><div class="label">Quest points</div></div>
             <div class="stat"><div class="value">${team.questsWon || 0} / ${team.questsFailed || 0}</div><div class="label">Quests won / failed</div></div>
         </div>
-        <h3>Team patches</h3>
-        ${patchGrid(allPatches.filter(p => p.ownerType === 'team' && p.ownerId === team.id), 'No team patches yet: the team\'s first land earns one.')}
         <h3>Members</h3>
         ${memberRows}
         <h3>Team quests</h3>

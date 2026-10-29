@@ -1,6 +1,6 @@
 {
   "appId": "net.thekellysite.questconquer",
-  "appName": "QuestClaim",
+  "appName": "Patch Quest",
   "webDir": "dist-app",
   "ios": {
     "contentInset": "never",
