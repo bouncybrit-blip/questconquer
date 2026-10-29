@@ -1,6 +1,6 @@
 {
-  "name": "QuestClaim",
-  "short_name": "QuestClaim",
+  "name": "Patch Quest",
+  "short_name": "Patch Quest",
   "description": "Move under your own power in loops to claim land, with your team and in time-limited quests.",
   "start_url": "/",
   "display": "standalone",
