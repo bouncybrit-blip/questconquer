@@ -221,7 +221,7 @@ function renderQuestList() {
             <div class="quest-card ${status}">
                 <div class="quest-meta">${timing} · ${escapeHtml(metric ? metric.label : quest.metric)}</div>
                 <h4>${escapeHtml(quest.title)}</h4>
-                ${quest.teamId ? `<div class="quest-meta">👥 Inside ${escapeHtml(teamLabel(quest.teamId))}, set by its captain ${escapeHtml(playerLabel(quest.createdBy))}: no points or patches</div>` : ''}
+                ${quest.teamId ? `<div class="quest-meta">👥 Inside ${escapeHtml(teamLabel(quest.teamId))}, set by its captain ${escapeHtml(playerLabel(quest.createdBy))}: player patches only, no points or team patch</div>` : ''}
                 <div class="quest-goal">${escapeHtml(metric ? QuestRules.describeGoal(quest) : '')}</div>
                 <div class="quest-chips">${metric ? QuestRules.ruleChips(quest).map(c => `<span class="chip-rule">${escapeHtml(c)}</span>`).join('') : ''}</div>
                 <div class="quest-meta">

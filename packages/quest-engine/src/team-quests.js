@@ -1,7 +1,8 @@
 /**
  * Team quests built by a team's captain, for their own team: only the team's members count, ranked
- * against each other. They're for fun inside the team, so they give no quest points, no patches and
- * no wins or losses on the scoreboard (a captain can't farm them for the team).
+ * against each other. Each player who takes part earns their own quest patch (upgraded for completing
+ * or winning), but there are no quest points, no team patch and no wins or losses on the scoreboard,
+ * so a captain can't farm them for the team.
  *
  * A paid feature (switched on the admin page, settings/game.captainQuests):
  *   'off'   nobody can build them
