@@ -9,7 +9,7 @@ import 'leaflet/dist/leaflet.css';
 import * as turf from '@turf/turf';
 import './styles.css';
 
-import { QUEST_METRICS, QUEST_SETTLE_GRACE_MS, QuestRules, CAPTAIN_QUEST_METRICS, captainQuestsAllowed } from '@questconquer/quest-engine';
+import { QUEST_METRICS, QUEST_SETTLE_GRACE_MS, QuestRules, CAPTAIN_QUEST_METRICS, captainQuestsAllowed, captainQuestsMode } from '@questconquer/quest-engine';
 import { RULES, TerritoryLib, ConflictResolver, MIN_LEFTOVER_KM2, GPX, flagHolder, landLeaderboard, routeText,
     DEFAULT_CATEGORIES, activityCategories, categoryOf, categoryFromStrava, categoryFromGpxType, RUNOFF_KINDS } from '@questconquer/territory';
 import { captainOf, validateTeamName, displayName, maxTeamSize, DEFAULT_MAX_TEAM_SIZE, PRESENCE_TIMEOUT_MS, ZONE_RADIUS_M } from '@questconquer/identity';
@@ -2618,6 +2618,7 @@ function teamView(team) {
         ${insideRows || questForm ? `<h3>Inside the team</h3>
         ${insideRows || '<div class="quest-meta">No quests inside the team yet.</div>'}
         ${questForm}` : ''}
+        ${amCaptain && !canBuild.ok && captainQuestsMode(gameSettings) === 'paid' ? `<p class="quest-meta">${escapeHtml(canBuild.why)}.</p>` : ''}
         ${captainTools}`;
 }
 

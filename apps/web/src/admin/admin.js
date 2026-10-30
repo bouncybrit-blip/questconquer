@@ -6,7 +6,7 @@
  * whoever loads this page.
  */
 
-import { QUEST_METRICS, QuestRules, captainQuestsMode } from '@questconquer/quest-engine';
+import { QUEST_METRICS, QuestRules, captainQuestsMode, captainQuestPrice } from '@questconquer/quest-engine';
 import { maxTeamSize, DEFAULT_MAX_TEAM_SIZE, MIN_TEAM_SIZE_LIMIT, MAX_TEAM_SIZE_LIMIT } from '@questconquer/identity';
 import { RULES, DEFAULT_CATEGORIES, activityCategories, RUNOFF_KINDS, runoffEvents, maxPatchesPerActivity } from '@questconquer/territory';
 import { services, state, $, escapeHtml, showFormMessage, playerLabel, teamLabel, openPlayer } from './context.js';
@@ -331,7 +331,7 @@ $('settingsForm').addEventListener('submit', async (e) => {
     }
 });
 
-// --- Teams, patches and paid features (settings/game: maxTeamSize, maxPatchesPerActivity, captainQuests, paymentsEnabled) ---
+// --- Teams, patches and paid features (settings/game: maxTeamSize, maxPatchesPerActivity, captainQuests, captainQuestPrice, paymentsEnabled) ---
 
 $('defaultTeamSize').textContent = DEFAULT_MAX_TEAM_SIZE;
 
@@ -341,6 +341,10 @@ function renderLimitSettings() {
     $('maxTeamSizeInput').value = maxTeamSize(s);
     $('maxPatchesInput').value = maxPatchesPerActivity(s) || '';
     $('captainQuestsInput').value = captainQuestsMode(s);
+    const price = captainQuestPrice(s);
+    $('captainPriceInput').value = price ? price.amount : '';
+    $('captainPriceCurrency').value = price ? price.currency : 'USD';
+    $('captainPricePer').value = price ? price.per : 'month';
     $('paymentsEnabledInput').checked = Boolean(s.paymentsEnabled);
 }
 
@@ -355,10 +359,15 @@ $('limitsForm').addEventListener('submit', async (e) => {
     if (patches !== null && !(Number.isInteger(patches) && patches >= 1 && patches <= 20)) {
         return showFormMessage(message, 'Patches per activity: a whole number from 1 to 20, or empty for no limit', 'error');
     }
+    const amount = $('captainPriceInput').value === '' ? null : Number($('captainPriceInput').value);
+    if (amount !== null && !(amount >= 0 && amount <= 10000)) return showFormMessage(message, 'The price must be from 0 to 10000, or empty', 'error');
+    const currency = $('captainPriceCurrency').value.trim().toUpperCase();
+    if (amount !== null && !/^[A-Z]{3}$/.test(currency)) return showFormMessage(message, 'The currency is a three-letter code, e.g. USD', 'error');
     try {
         // The server's audit records each change, its old and new values, and who made it
         await territoryClient.saveSettings({
             maxTeamSize: teamSize, maxPatchesPerActivity: patches, captainQuests: $('captainQuestsInput').value,
+            captainQuestPrice: amount === null ? null : { amount, currency, per: $('captainPricePer').value },
             paymentsEnabled: $('paymentsEnabledInput').checked, updatedBy: state.adminUser.uid, updatedAt: Date.now()
         });
         showFormMessage(message, 'Saved: these apply to every player straight away', 'success');
