@@ -17,6 +17,7 @@ const API_ERROR_CODES = {
   'not-found': 404,
   'already-exists': 409,
   'failed-precondition': 412,
+  'resource-exhausted': 429,
   'internal': 500
 };
 

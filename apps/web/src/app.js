@@ -9,15 +9,16 @@ import 'leaflet/dist/leaflet.css';
 import * as turf from '@turf/turf';
 import './styles.css';
 
-import { QUEST_METRICS, QUEST_SETTLE_GRACE_MS, QuestRules } from '@questconquer/quest-engine';
+import { QUEST_METRICS, QUEST_SETTLE_GRACE_MS, QuestRules, CAPTAIN_QUEST_METRICS, captainQuestsAllowed } from '@questconquer/quest-engine';
 import { RULES, TerritoryLib, ConflictResolver, MIN_LEFTOVER_KM2, GPX, flagHolder, landLeaderboard, routeText,
     DEFAULT_CATEGORIES, activityCategories, categoryOf, categoryFromStrava, categoryFromGpxType, RUNOFF_KINDS } from '@questconquer/territory';
-import { captainOf, validateTeamName, displayName, PRESENCE_TIMEOUT_MS } from '@questconquer/identity';
+import { captainOf, validateTeamName, displayName, maxTeamSize, DEFAULT_MAX_TEAM_SIZE, PRESENCE_TIMEOUT_MS, ZONE_RADIUS_M } from '@questconquer/identity';
 import { createServices } from './services.js';
 import { isNative, watchLocation, openExternal, recorderStatus, recordedReadings, clearRecorder, devicePlatform, batteryStatus, openBatterySettings } from './native.js';
 import { SITE_URL } from './firebase-config.js';
 import { startProfile } from './profile-page.js';
-import { quiltHtml } from './patches-view.js';
+import { tapestryHtml } from './patches-view.js';
+import { hatchPattern, assignHatches, hatchSwatch } from './hatching.js';
 
 const { identity, quests: questClient, territory: territoryClient, audit, strava } = createServices({ offline: true });
 
@@ -28,7 +29,7 @@ const profile = startProfile({
     players: () => players,
     teamOf: id => teamOf(id),
     patchesOf: (ownerType, id) => allPatches.filter(p => p.ownerType === ownerType && p.ownerId === id),
-    mapCenter: () => map.getCenter(),
+    drawZone: () => drawZone(),
     zonesChanged: (zones) => {
         myZones = zones;
         invalidate('map');
@@ -98,6 +99,8 @@ let questEvents = [];
 let entries = [];
 let invites = [];                // team invitations (written by the server's teamAction)
 let pendingQuestEntry = null;     // team quest to enter once the player has a team                // quest entries (written by the server's enterQuest / withdrawQuest)
+let teamLimit = DEFAULT_MAX_TEAM_SIZE;   // game setting: players per team
+let gameSettings = {};                   // settings/game (e.g. whether captains build team quests)
 let paymentsEnabled = false;      // game setting; paid quest entry stays off during testing            // [{ questId, flagIndex, holderKey, timestamp }]
 const flagMarkers = new Map();   // '<questId>:<index>' -> marker
 
@@ -316,7 +319,7 @@ function invalidate(...parts) {
         if (parts.has('flags')) renderFlags();
         if (parts.has('panel')) {
             renderRunoffs();
-            renderQuilts();
+            renderTapestries();
             renderBanner();
             renderMyStats();
             renderQuests();
@@ -599,7 +602,7 @@ function loadData() {
         // Earned while the game is open: a quick note (the rest show in "Since your last visit")
         const fresh = before ? myPatches(list).filter(p => !before.has(p.id)) : [];
         if (fresh.length) {
-            showToast(`🎉 New patch${fresh.length > 1 ? 'es' : ''}: ${fresh.map(p => p.label).join(', ')}`, 'quilts');
+            showToast(`🎉 New patch${fresh.length > 1 ? 'es' : ''}: ${fresh.map(p => p.label).join(', ')}`, 'tapestries');
             markPatchesSeen();
         }
         showChangesSince();
@@ -670,7 +673,7 @@ function loadData() {
 function announceNewQuests() {
     const seen = Number(storageGet('tc.questsSeen')) || 0;
     const fresh = quests
-        .filter(q => (q.createdAt || 0) > seen && QuestRules.status(q) !== 'ended')
+        .filter(q => (q.createdAt || 0) > seen && QuestRules.status(q) !== 'ended' && forMyTeam(q))
         .sort((a, b) => b.createdAt - a.createdAt);
     if (fresh.length > 0) {
         showToast(`📣 New quest: ${fresh[0].title}${fresh.length > 1 ? ` (+${fresh.length - 1} more)` : ''}`);
@@ -688,6 +691,9 @@ function teamOf(id) {
 function myTeamId() {
     return teamOf(userId) || '';
 }
+
+// A captain's quest inside a team is only for that team's members
+const forMyTeam = quest => !quest.teamId || quest.teamId === myTeamId();
 
 // Players whose land a claim owned by ownerId can't take: the owner's current teammates
 function protectedIdsFor(ownerId) {
@@ -1699,12 +1705,15 @@ stravaPanel.addEventListener('click', async (e) => {
 
 function renderTerritories() {
     territoryLayer.clearLayers();
+    const hatchOf = assignHatches(allTerritories);
     for (const t of allTerritories) {
-        // Colour by the team the land was won for, so team territory reads as one block
+        // Colour by the team the land was won for, so team territory reads as one block; within it,
+        // each member's land has its own hatching (hatching.js)
         const color = getUserColor(t.teamId || t.userId);
-        L.geoJSON(t.feature, {
-            style: { color, fillColor: color, fillOpacity: 0.3, weight: 2 }
-        }).bindPopup(`
+        const style = t.teamId
+            ? { color, fillColor: `url(#${hatchPattern(color, hatchOf(t.teamId, t.userId))})`, fillOpacity: 1, weight: 2 }
+            : { color, fillColor: color, fillOpacity: 0.3, weight: 2 };
+        L.geoJSON(t.feature, { style }).bindPopup(`
             <span class="territory-type-badge ${t.type}">${t.type.charAt(0).toUpperCase() + t.type.slice(1)}</span>
             <b>${escapeHtml(playerName(t.userId))}</b><br>
             Area: ${t.area.toFixed(2)} km²<br>
@@ -1731,6 +1740,76 @@ function renderTerritories() {
             .bindPopup(`<b>Your private land</b><br>Area: ${t.area.toFixed(2)} km²<br>In your privacy zone: it counts for you, but only you see it`)
             .addTo(territoryLayer);
     }
+}
+
+/**
+ * Draw a privacy zone on the map: press at its middle and drag outwards (100 to 500 m, in 10 m steps),
+ * then save or draw again. The map doesn't pan while drawing; pan and zoom first.
+ * @returns {Promise<{ lat, lng, radiusM } | null>} null if cancelled
+ */
+function drawZone() {
+    const { min, max } = ZONE_RADIUS_M;
+    const wasCollapsed = panel.classList.contains('collapsed');
+    panel.classList.add('collapsed');
+    const bar = document.createElement('div');
+    bar.className = 'zone-draw-bar';
+    bar.innerHTML = `<span id="zoneDrawText">Move the map to the place, then press its middle and drag outwards (${min} to ${max} m).</span>
+        <span><button type="button" class="small finish" id="zoneDrawSave" hidden>Save zone</button>
+        <button type="button" class="small secondary" id="zoneDrawCancel">Cancel</button></span>`;
+    document.body.appendChild(bar);
+    const el = map.getContainer();
+    el.classList.add('drawing-zone');
+    let centre = null;
+    let circle = null;
+    let pointer = null;
+    const radiusTo = (latlng) => Math.min(max, Math.max(min, Math.round(centre.distanceTo(latlng) / 10) * 10));
+    const show = (radiusM) => {
+        if (circle) circle.setRadius(radiusM);
+        else circle = L.circle(centre, { radius: radiusM, interactive: false, color: '#475569', weight: 2, dashArray: '4 4', fillOpacity: 0.12 }).addTo(map);
+        $('zoneDrawText').textContent = `${radiusM} m around. Save it, or press again to redraw.`;
+        $('zoneDrawSave').hidden = false;
+    };
+    const down = (e) => {
+        if (e.button > 0 || pointer !== null) return;
+        pointer = e.pointerId;
+        el.setPointerCapture(e.pointerId);
+        centre = map.mouseEventToLatLng(e);
+        if (circle) { circle.remove(); circle = null; }
+        show(min);
+        e.preventDefault();
+        e.stopPropagation();
+    };
+    const move = (e) => {
+        if (e.pointerId !== pointer) return;
+        show(radiusTo(map.mouseEventToLatLng(e)));
+        e.preventDefault();
+        e.stopPropagation();
+    };
+    const up = (e) => {
+        if (e.pointerId === pointer) pointer = null;
+    };
+    // Captured before Leaflet sees them, so the map doesn't pan under the finger
+    el.addEventListener('pointerdown', down, true);
+    el.addEventListener('pointermove', move, true);
+    el.addEventListener('pointerup', up, true);
+    el.addEventListener('pointercancel', up, true);
+    map.dragging.disable();
+    return new Promise((resolve) => {
+        const finish = (zone) => {
+            el.removeEventListener('pointerdown', down, true);
+            el.removeEventListener('pointermove', move, true);
+            el.removeEventListener('pointerup', up, true);
+            el.removeEventListener('pointercancel', up, true);
+            el.classList.remove('drawing-zone');
+            map.dragging.enable();
+            if (circle) circle.remove();
+            bar.remove();
+            if (!wasCollapsed) panel.classList.remove('collapsed');
+            resolve(zone);
+        };
+        $('zoneDrawSave').addEventListener('click', () => finish({ lat: centre.lat, lng: centre.lng, radiusM: Math.round(circle.getRadius()) }));
+        $('zoneDrawCancel').addEventListener('click', () => finish(null));
+    });
 }
 
 // Quest elements on the map: flags, GPS markers (with their radius) and quest areas
@@ -1810,16 +1889,16 @@ function changesSince(since) {
     return { team, mine: part(mine), teamPart: part(teammates) };
 }
 
-// Quilts: this player's, and their team's
-function renderQuilts() {
-    $('playerQuilt').innerHTML = quiltHtml(allPatches.filter(p => p.ownerType === 'player' && p.ownerId === userId),
+// Tapestries: this player's, and their team's
+function renderTapestries() {
+    $('playerTapestry').innerHTML = tapestryHtml(allPatches.filter(p => p.ownerType === 'player' && p.ownerId === userId),
         'No patches yet: claim your first loop to earn one.');
     const team = myTeam();
-    $('teamQuilt').innerHTML = team
-        ? `<h3>${escapeHtml(team.name)} quilt</h3>
+    $('teamTapestry').innerHTML = team
+        ? `<h3>${escapeHtml(team.name)} tapestry</h3>
             <p class="quest-meta">Sewn from the team's patches: its first land, land milestones and team quests.</p>
-            ${quiltHtml(allPatches.filter(p => p.ownerType === 'team' && p.ownerId === team.id), 'No team patches yet: the team\'s first land earns one.')}`
-        : '<h3>Team quilt</h3><p class="quest-meta">Join or start a team (the Team tab) to begin a team quilt.</p>';
+            ${tapestryHtml(allPatches.filter(p => p.ownerType === 'team' && p.ownerId === team.id), 'No team patches yet: the team\'s first land earns one.')}`
+        : '<h3>Team tapestry</h3><p class="quest-meta">Join or start a team (the Team tab) to begin a team tapestry.</p>';
 }
 
 // This player's and their team's patches
@@ -1854,7 +1933,7 @@ function showChangesSince() {
         <p>${p.won ? `🟢 Won ${km2(p.won)}` : ''}${p.won && p.lost ? ' · ' : ''}${p.lost ? `🔴 Lost ${km2(p.lost)}` : ''}</p>
         ${p.takers.length ? `<ul>${takerRows(p.takers)}</ul>` : ''}` : '');
     const body = section('You', mine) + (team ? section(`Your team, ${escapeHtml(teamName(team))} (your teammates)`, teamPart) : '')
-        + (newPatches.length ? `<h4>New patches</h4>${quiltHtml(newPatches, '', allPatches)}` : '');
+        + (newPatches.length ? `<h4>New patches</h4>${tapestryHtml(newPatches, '', allPatches)}` : '');
     if (!body) return;
     $('sinceTitle').textContent = `Since your last visit (${new Date(summarySince).toLocaleString()})`;
     $('sinceBody').innerHTML = body;
@@ -2062,7 +2141,7 @@ function renderQuests() {
     const finishing = [];   // ended, results not final yet
     for (const raw of quests) {
         const quest = QuestRules.normalize(raw);
-        if (!QUEST_METRICS[quest.metric]) continue;
+        if (!QUEST_METRICS[quest.metric] || !forMyTeam(raw)) continue;
         const status = QuestRules.status(raw, now);
         const standings = questStandings(raw, status, now);
         const mine = isTakingPart(quest, standings);
@@ -2243,6 +2322,7 @@ function questCard(raw, status, now, standingsIn = null, { available = false, fi
             <h4>${escapeHtml(quest.title)}</h4>
             ${quest.description ? `<p>${escapeHtml(quest.description)}</p>` : ''}
             <div class="quest-goal">${escapeHtml(QuestRules.describeGoal(quest))}</div>
+            ${quest.teamId ? `<div class="quest-meta">👥 Just for ${escapeHtml(teamName(quest.teamId))}, set by the captain: ranked against your teammates. No quest points or patches.</div>` : ''}
             <div class="quest-chips">${questChips(quest)}</div>
             ${questRules(quest, available)}
             ${available ? `<div class="quest-entry-cost">${escapeHtml(entryText(quest))}</div>` : ''}
@@ -2398,8 +2478,8 @@ function noTeamView(myInvites) {
         <h3>Teams</h3>
         ${open.length ? open.map(t => `
             <div class="team-row">
-                <span><b>${escapeHtml(t.name)}</b><br><small>${t.members} member${t.members === 1 ? '' : 's'} · captain ${escapeHtml(playerName(captainOf(t)))} · ${(t.score || 0).toFixed(1)} km² won</small></span>
-                <span>${t.joinPolicy === 'invite' ? '<small>Invite only</small>' : `<button class="small start" data-team-action="join" data-team="${t.id}">Join</button>`}</span>
+                <span><b>${escapeHtml(t.name)}</b><br><small>${t.members} of ${teamLimit} member${teamLimit === 1 ? '' : 's'} · captain ${escapeHtml(playerName(captainOf(t)))} · ${(t.score || 0).toFixed(1)} km² won</small></span>
+                <span>${t.members >= teamLimit ? '<small>Full</small>' : t.joinPolicy === 'invite' ? '<small>Invite only</small>' : `<button class="small start" data-team-action="join" data-team="${t.id}">Join</button>`}</span>
             </div>`).join('') : '<div class="empty">No teams yet. Start one!</div>'}
         <h3>Create a team</h3>
         <form id="createTeamForm">
@@ -2421,9 +2501,12 @@ function teamView(team) {
         .sort((a, b) => (b[0] === captainId) - (a[0] === captainId) || landHeld(b[0]) - landHeld(a[0]));
     const heldNow = members.reduce((sum, [id]) => sum + landHeld(id), 0);
 
+    // Each member's hatching on the team's land, as a key
+    const hatchOf = assignHatches(allTerritories);
+    const teamColour = getUserColor(team.id);
     const memberRows = members.map(([id, p]) => `
         <div class="team-row ${id === userId ? 'me' : ''}">
-            <span>${isQuesting(id, now) ? '<span class="live-dot" title="Questing now"></span>' : ''}<a href="#" data-profile="${escapeHtml(id)}"><b>${escapeHtml(playerName(id))}</b></a>${id === captainId ? ' 👑' : ''}
+            <span>${hatchSwatch(teamColour, hatchOf(team.id, id))} ${isQuesting(id, now) ? '<span class="live-dot" title="Questing now"></span>' : ''}<a href="#" data-profile="${escapeHtml(id)}"><b>${escapeHtml(playerName(id))}</b></a>${id === captainId ? ' 👑' : ''}
                 <br><small>${landHeld(id).toFixed(2)} km² held · ${Math.round(p.questPoints || 0)} quest pts · ${p.questsWon || 0}W ${p.questsFailed || 0}F</small></span>
             <span>${amCaptain && id !== userId ? `
                 <button class="small secondary" data-team-action="makeCaptain" data-user="${id}">Make captain</button>
@@ -2456,6 +2539,47 @@ function teamView(team) {
             </div>`;
     }).join('');
 
+    // Quests the captain set inside the team: members ranked against each other
+    const insideQuests = quests.filter(q => q.teamId === team.id && QUEST_METRICS[q.metric] && (q.endsAt > now || now - q.endsAt < 7 * DAY))
+        .sort((a, b) => a.endsAt - b.endsAt);
+    const insideRows = insideQuests.map((raw) => {
+        const quest = QuestRules.normalize(raw);
+        const status = QuestRules.status(raw, now);
+        const standings = status === 'upcoming' ? [] : QuestRules.standings(quest, questRecords(), now, { paymentsEnabled });
+        const timing = status === 'active' ? `${QuestRules.formatDuration(quest.endsAt - now)} left`
+            : status === 'upcoming' ? `starts in ${QuestRules.formatDuration(quest.startsAt - now)}` : 'ended';
+        return `
+            <div class="quest-card ${status}">
+                <div class="quest-meta">${timing} · ${escapeHtml(QUEST_METRICS[quest.metric].label)}</div>
+                <h4>${escapeHtml(quest.title)}</h4>
+                ${quest.description ? `<p>${escapeHtml(quest.description)}</p>` : ''}
+                <div class="quest-goal">${escapeHtml(QuestRules.describeGoal(quest))}</div>
+                ${standings.length ? `<ol class="contributors">${standings.map(r => `<li class="${isMine(r.key) ? 'me' : ''}">${escapeHtml(competitorName(r.key))}<span>${formatQuestValue(quest, r.value)}${r.completed && quest.goal.kind !== 'leaderboard' ? ' ✓' : ''}</span></li>`).join('')}</ol>`
+                    : `<div class="quest-meta">${status === 'upcoming' ? 'Not started yet' : 'No one has scored yet: every member\'s activities count'}</div>`}
+                ${amCaptain && status !== 'ended' ? `<button class="small secondary" data-cancel-team-quest="${quest.id}">Cancel quest</button>` : ''}
+            </div>`;
+    }).join('');
+    const canBuild = captainQuestsAllowed(team, gameSettings);
+    const unitWord = { distance: 'km', activities: 'activities', areaGained: 'km²' };
+    const questForm = amCaptain && canBuild.ok ? `
+        <details class="team-quest-form"><summary>Set a quest for the team</summary>
+        <form id="teamQuestForm">
+            <input type="text" id="tqTitle" maxlength="60" placeholder="Title, e.g. Most km this week" required />
+            <input type="text" id="tqDescription" maxlength="300" placeholder="A note for the team (optional)" />
+            <label class="field">What counts
+                <select id="tqMetric">${CAPTAIN_QUEST_METRICS.filter(m => QUEST_METRICS[m]).map(m => `<option value="${m}">${escapeHtml(QUEST_METRICS[m].label)} (${unitWord[m] || QUEST_METRICS[m].unit})</option>`).join('')}</select>
+            </label>
+            <label class="field">Goal
+                <select id="tqGoal"><option value="leaderboard">Most when it ends</option><option value="target">Everyone who reaches a target</option></select>
+            </label>
+            <label class="field" id="tqTargetRow" hidden>Target <input type="number" id="tqTarget" min="0.1" step="0.1" /></label>
+            <label class="field">How long
+                <select id="tqLength"><option value="1">1 day</option><option value="3">3 days</option><option value="7" selected>1 week</option><option value="14">2 weeks</option><option value="28">4 weeks</option></select>
+            </label>
+            <p class="quest-meta">Starts now. Just for fun inside the team: no quest points or patches.</p>
+            <button type="submit" class="small finish">Start the quest</button>
+        </form></details>` : '';
+
     // Captain tools
     const outsiders = Object.entries(players).filter(([id, p]) => p.teamId !== team.id)
         .map(([id, p]) => [id, { ...p, name: playerName(id) }]).sort((a, b) => a[1].name.localeCompare(b[1].name));
@@ -2480,7 +2604,7 @@ function teamView(team) {
 
     return `
         <h3>${escapeHtml(team.name)}</h3>
-        <div class="quest-meta">Captain ${escapeHtml(playerName(captainId))} · ${team.joinPolicy === 'invite' ? 'invite only' : 'open team'} · ${members.length} member${members.length === 1 ? '' : 's'}</div>
+        <div class="quest-meta">Captain ${escapeHtml(playerName(captainId))} · ${team.joinPolicy === 'invite' ? 'invite only' : 'open team'} · ${members.length} of ${teamLimit} members${members.length >= teamLimit ? ' (full)' : ''}</div>
         <div class="my-stats">
             <div class="stat"><div class="value">${(team.score || 0).toFixed(2)}</div><div class="label">Land won (km²)</div></div>
             <div class="stat"><div class="value">${heldNow.toFixed(2)}</div><div class="label">Members' land now (km²)</div></div>
@@ -2491,6 +2615,9 @@ function teamView(team) {
         ${memberRows}
         <h3>Team quests</h3>
         ${questRows || '<div class="empty">No team quests right now</div>'}
+        ${insideRows || questForm ? `<h3>Inside the team</h3>
+        ${insideRows || '<div class="quest-meta">No quests inside the team yet.</div>'}
+        ${questForm}` : ''}
         ${captainTools}`;
 }
 
@@ -2540,6 +2667,15 @@ teamPage.addEventListener('click', (e) => {
         profile.showPlayerCard(link.dataset.profile);
         return;
     }
+    const cancelQuest = e.target.closest('[data-cancel-team-quest]');
+    if (cancelQuest) {
+        if (!confirm('Cancel this team quest? It disappears for everyone in the team.')) return;
+        cancelQuest.disabled = true;
+        questClient.cancelTeamQuest(cancelQuest.dataset.cancelTeamQuest)
+            .then(() => showToast('Team quest cancelled', 'team'))
+            .catch((error) => { showToast('Could not cancel it: ' + error.message, 'team'); cancelQuest.disabled = false; });
+        return;
+    }
     if (e.target.closest('[data-enter]')) {
         // Entering from the Team page works like the Quests tab
         e.preventDefault();
@@ -2574,6 +2710,23 @@ teamPage.addEventListener('submit', (e) => {
         teamAction({ action: 'create', name, joinPolicy: $('newTeamPolicy').value });
         $('newTeamName').blur();
     }
+    if (e.target.id === 'teamQuestForm') {
+        const button = e.target.querySelector('button[type="submit"]');
+        const goal = $('tqGoal').value;
+        const days = Number($('tqLength').value);
+        const now = Date.now();
+        button.disabled = true;
+        questClient.createTeamQuest({
+            title: $('tqTitle').value, description: $('tqDescription').value, metric: $('tqMetric').value,
+            goal: { kind: goal, target: goal === 'target' ? Number($('tqTarget').value) : null },
+            startsAt: now, endsAt: now + days * DAY
+        }).then(() => {
+            showToast('Team quest started: your teammates see it on their Quests tab', 'team');
+            document.activeElement.blur();
+            invalidate('panel');
+        }).catch(error => showToast('Could not start it: ' + error.message, 'team'))
+            .finally(() => { button.disabled = false; });
+    }
     if (e.target.id === 'inviteForm') {
         const who = $('inviteWho').value;
         if (!who) return showToast('Choose a player to invite first', 'team');
@@ -2587,6 +2740,7 @@ teamPage.addEventListener('submit', (e) => {
 });
 
 teamPage.addEventListener('change', (e) => {
+    if (e.target.id === 'tqGoal') $('tqTargetRow').hidden = e.target.value !== 'target';
     if (e.target.id === 'teamPolicy') {
         teamAction({ action: 'setPolicy', joinPolicy: e.target.value });
         e.target.blur();
@@ -2608,10 +2762,14 @@ function applySettings(settings) {
     const km = Number(settings && settings.minPerimeterKm);
     RULES.MIN_PERIMETER_KM = km > 0 ? km : DEFAULT_MIN_PERIMETER_KM;
     paymentsEnabled = Boolean(settings && settings.paymentsEnabled);
+    teamLimit = maxTeamSize(settings);
+    gameSettings = settings || {};
     document.querySelectorAll('.rule-min-perimeter').forEach(el => el.textContent = RULES.MIN_PERIMETER_KM);
+    document.querySelectorAll('.rule-team-size').forEach(el => el.textContent = teamLimit);
     categories = activityCategories(settings);
     if (category && !categories.some(c => c.id === category)) category = null;
     renderCategories();
+    invalidate('panel');
 }
 
 // --- Activity categories: each has its own speed limit; the choice is remembered on this device ---

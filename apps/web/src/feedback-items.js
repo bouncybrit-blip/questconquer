@@ -73,7 +73,10 @@ const FEEDBACK_GROUPS = [
       { id: 'team-invite', label: 'Inviting a player, and accepting an invite' },
       { id: 'team-captain', label: 'Captain tools: hand over, remove a member, dissolve' },
       { id: 'team-leave', label: 'Leaving a team' },
-      { id: 'player-card', label: 'Tapping a teammate\'s name shows their profile' }
+      { id: 'player-card', label: 'Tapping a teammate\'s name shows their profile' },
+      { id: 'team-hatching', label: 'Telling teammates\' land apart on the map', hint: 'Each member\'s part has its own hatching; the Team page shows whose is whose' },
+      { id: 'team-full', label: 'A full team (players per team limit)' },
+      { id: 'team-inside-quests', label: 'Quests the captain sets inside the team', hint: 'When switched on: Team page → Set a quest for the team' }
     ]
   },
   {
@@ -90,13 +93,13 @@ const FEEDBACK_GROUPS = [
   {
     title: 'Profile and privacy',
     items: [
-      { id: 'patches', label: 'Earning patches, and seeing them on your Profile and other players\' cards', hint: 'First loop, a 3K or 5K loop, a quest; new ones also show in "Since your last visit"' },
-      { id: 'team-patches', label: 'Team patches on the team page', hint: 'The team\'s first land, land milestones and team quests' },
+      { id: 'patches', label: 'Earning patches, and your tapestry (the Tapestries tab and other players\' cards)', hint: 'First loop, a 3K or 5K loop, a quest; each patch has its own fabric; new ones also show in "Since your last visit"' },
+      { id: 'team-patches', label: 'Your team\'s tapestry', hint: 'The team\'s first land, land milestones and team quests' },
       { id: 'profile-public', label: 'About me and pronouns' },
       { id: 'private-setup', label: 'Setting up private details (passphrase and recovery code)' },
       { id: 'private-unlock', label: 'Unlocking private details again (another device, or after signing out)' },
       { id: 'private-share', label: 'Sharing a private detail with teammates or all players' },
-      { id: 'privacy-zones', label: 'Privacy zones (Profile → Location privacy)', hint: 'Land you claim inside one shows only to you (dashed); it still counts in your total' },
+      { id: 'privacy-zones', label: 'Privacy zones (Profile → Location privacy)', hint: 'Draw one on the map by pressing and dragging; land you claim inside one shows only to you (dashed); it still counts in your total' },
       { id: 'questing-visibility', label: 'Choosing who sees you\'re out now', hint: 'Off by default: others only see how many are out' },
       { id: 'devices', label: 'Your devices list (rename, retire)' },
       { id: 'help', label: 'The Help tab (How to play, and the questions) and the privacy policy' },

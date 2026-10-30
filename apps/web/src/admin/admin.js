@@ -6,8 +6,9 @@
  * whoever loads this page.
  */
 
-import { QUEST_METRICS, QuestRules } from '@questconquer/quest-engine';
-import { RULES, DEFAULT_CATEGORIES, activityCategories, RUNOFF_KINDS, runoffEvents } from '@questconquer/territory';
+import { QUEST_METRICS, QuestRules, captainQuestsMode } from '@questconquer/quest-engine';
+import { maxTeamSize, DEFAULT_MAX_TEAM_SIZE, MIN_TEAM_SIZE_LIMIT, MAX_TEAM_SIZE_LIMIT } from '@questconquer/identity';
+import { RULES, DEFAULT_CATEGORIES, activityCategories, RUNOFF_KINDS, runoffEvents, maxPatchesPerActivity } from '@questconquer/territory';
 import { services, state, $, escapeHtml, showFormMessage, playerLabel, teamLabel, openPlayer } from './context.js';
 import { renderTeams, showTeam } from './teams.js';
 import { renderPlayers, patchesChanged } from './players.js';
@@ -140,6 +141,7 @@ function startAdmin() {
         if (document.activeElement !== $('minPerimeterInput')) {
             $('minPerimeterInput').value = km > 0 ? km : DEFAULT_MIN_PERIMETER_KM;
         }
+        renderLimitSettings();
         renderCategorySettings();
         renderRunoffEventSettings();
         builderDataChanged();
@@ -219,6 +221,7 @@ function renderQuestList() {
             <div class="quest-card ${status}">
                 <div class="quest-meta">${timing} · ${escapeHtml(metric ? metric.label : quest.metric)}</div>
                 <h4>${escapeHtml(quest.title)}</h4>
+                ${quest.teamId ? `<div class="quest-meta">👥 Inside ${escapeHtml(teamLabel(quest.teamId))}, set by its captain ${escapeHtml(playerLabel(quest.createdBy))}: no points or patches</div>` : ''}
                 <div class="quest-goal">${escapeHtml(metric ? QuestRules.describeGoal(quest) : '')}</div>
                 <div class="quest-chips">${metric ? QuestRules.ruleChips(quest).map(c => `<span class="chip-rule">${escapeHtml(c)}</span>`).join('') : ''}</div>
                 <div class="quest-meta">
@@ -323,6 +326,42 @@ $('settingsForm').addEventListener('submit', async (e) => {
         // The server's audit records the change, its old and new values, and who made it
         await territoryClient.saveSettings({ minPerimeterKm: km, updatedBy: state.adminUser.uid, updatedAt: Date.now() });
         showFormMessage(message, `Saved: loops must now measure ${km} km around, for every player`, 'success');
+    } catch (error) {
+        showFormMessage(message, 'Save failed: ' + error.message, 'error');
+    }
+});
+
+// --- Teams, patches and paid features (settings/game: maxTeamSize, maxPatchesPerActivity, captainQuests, paymentsEnabled) ---
+
+$('defaultTeamSize').textContent = DEFAULT_MAX_TEAM_SIZE;
+
+function renderLimitSettings() {
+    if ($('limitsForm').contains(document.activeElement)) return;
+    const s = state.settings || {};
+    $('maxTeamSizeInput').value = maxTeamSize(s);
+    $('maxPatchesInput').value = maxPatchesPerActivity(s) || '';
+    $('captainQuestsInput').value = captainQuestsMode(s);
+    $('paymentsEnabledInput').checked = Boolean(s.paymentsEnabled);
+}
+
+$('limitsForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const message = $('limitsMessage');
+    const teamSize = Number($('maxTeamSizeInput').value);
+    if (!Number.isInteger(teamSize) || teamSize < MIN_TEAM_SIZE_LIMIT || teamSize > MAX_TEAM_SIZE_LIMIT) {
+        return showFormMessage(message, `A team's size must be a whole number from ${MIN_TEAM_SIZE_LIMIT} to ${MAX_TEAM_SIZE_LIMIT}`, 'error');
+    }
+    const patches = $('maxPatchesInput').value === '' ? null : Number($('maxPatchesInput').value);
+    if (patches !== null && !(Number.isInteger(patches) && patches >= 1 && patches <= 20)) {
+        return showFormMessage(message, 'Patches per activity: a whole number from 1 to 20, or empty for no limit', 'error');
+    }
+    try {
+        // The server's audit records each change, its old and new values, and who made it
+        await territoryClient.saveSettings({
+            maxTeamSize: teamSize, maxPatchesPerActivity: patches, captainQuests: $('captainQuestsInput').value,
+            paymentsEnabled: $('paymentsEnabledInput').checked, updatedBy: state.adminUser.uid, updatedAt: Date.now()
+        });
+        showFormMessage(message, 'Saved: these apply to every player straight away', 'success');
     } catch (error) {
         showFormMessage(message, 'Save failed: ' + error.message, 'error');
     }

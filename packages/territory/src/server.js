@@ -32,7 +32,7 @@ import { ClaimEngine, NO_QUEST_HOOKS } from './claim-engine.js';
 import { territoryQuestHooks } from './quest-plugin.js';
 import { routeText } from './route-signature.js';
 import { activityCategories, categoryOf } from './activity-categories.js';
-import { claimPatches, teamPatches } from './patches.js';
+import { claimPatches, teamPatches, maxPatchesPerActivity, rarestFirst } from './patches.js';
 import { ConflictResolver } from './conflict-resolver.js';
 import { RUNOFF_WINDOW_MS, runoffEvents, runoffResult, runoffWinner, isBetter } from './runoffs.js';
 
@@ -221,12 +221,19 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
     }
   }
 
-  // --- Patches (patches.js): firsts, loop distances, biggest loop; the team's first land and milestones ---
+  // --- Patches (patches.js): firsts, loop distances, biggest loop; the team's first land and milestones.
+  // Organisers can cap how many one activity earns for the player (settings/game.maxPatchesPerActivity) ---
 
   async function awardPatches(userId, outcome, signature) {
     if (!patches) return;
     try {
-      for (const patch of claimPatches(outcome, signature)) await patches.award('player', userId, patch);
+      // Up to the organisers' cap of new (or upgraded) patches, rarest first; the rest wait for a later activity
+      const cap = maxPatchesPerActivity(await gameSettings());
+      let earned = 0;
+      for (const patch of rarestFirst(claimPatches(outcome, signature))) {
+        if (cap && earned >= cap) break;
+        if (await patches.award('player', userId, patch)) earned++;
+      }
       const teamId = outcome.result === 'claimed' ? outcome.creditTeamId : null;
       if (teamId) {
         const team = await db.collection('teams').doc(teamId).get();
