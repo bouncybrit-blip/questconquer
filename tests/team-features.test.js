@@ -6,7 +6,7 @@ import { createGameServer } from '../functions/src/server.js';
 import { createLocalVault } from '@questconquer/platform/server';
 import { rarestFirst, claimPatches, maxPatchesPerActivity } from '@questconquer/territory';
 import { maxTeamSize } from '@questconquer/identity';
-import { captainQuestsAllowed, buildTeamQuest, QuestRules } from '@questconquer/quest-engine';
+import { captainQuestsAllowed, captainQuestPrice, priceText, buildTeamQuest, QuestRules } from '@questconquer/quest-engine';
 import { assignHatches } from '../apps/web/src/hatching.js';
 import { createFakeFirestore } from './support/fake-firestore.js';
 
@@ -172,6 +172,23 @@ describe('captains\' quests inside the team', () => {
     expect((await errorOf(w.questOp('ben', 'teamQuest.cancel', { questId: one.id }))).code).toBe('permission-denied');
     await w.questOp('ann', 'teamQuest.cancel', { questId: one.id });
     expect(w.get(`quests/${one.id}`)).toBeUndefined();
+  });
+});
+
+describe('the price of captains\' quests', () => {
+  test('organisers set it; a missing or broken one counts as no price', () => {
+    expect(captainQuestPrice({})).toBe(null);
+    expect(captainQuestPrice({ captainQuestPrice: null })).toBe(null);
+    expect(captainQuestPrice({ captainQuestPrice: { amount: -1, currency: 'USD' } })).toBe(null);
+    expect(captainQuestPrice({ captainQuestPrice: { amount: 5, currency: 'usd' } })).toBe(null);
+    expect(priceText(captainQuestPrice({ captainQuestPrice: { amount: 5, currency: 'USD', per: 'year' } }))).toBe('5 USD per year');
+  });
+
+  test('a captain of an unpaid team is told the price; a paid team isn\'t held back by it', () => {
+    const settings = { captainQuests: 'paid', captainQuestPrice: { amount: 5, currency: 'USD', per: 'month' } };
+    expect(captainQuestsAllowed({}, settings).why).toContain('5 USD per month');
+    expect(captainQuestsAllowed({ paid: true }, settings).ok).toBe(true);
+    expect(captainQuestsAllowed({}, { captainQuests: 'paid' }).why).not.toContain('(');
   });
 });
 

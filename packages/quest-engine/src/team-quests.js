@@ -8,6 +8,8 @@
  *   'off'   nobody can build them
  *   'free'  every team's captain can (while testing)
  *   'paid'  only teams an organiser has marked as paid (teams/{id}.paid)
+ * Its price is set on the admin page too (settings/game.captainQuestPrice: { amount, currency, per }).
+ * It's what captains are told; nothing is charged yet.
  *
  * Shared by the server (checks) and the app (the captain's form).
  */
@@ -23,6 +25,21 @@ const DAY = 24 * 3600 * 1000;
 
 const captainQuestsMode = settings => (CAPTAIN_QUEST_MODES.includes(settings && settings.captainQuests) ? settings.captainQuests : 'off');
 
+const PRICE_PERIODS = { month: 'per month', year: 'per year', once: 'one payment' };
+
+// The price organisers set, or null if they haven't (or it isn't a usable one)
+function captainQuestPrice(settings) {
+  const price = settings && settings.captainQuestPrice;
+  const amount = Number(price && price.amount);
+  if (!price || price.amount == null || !Number.isFinite(amount) || amount < 0 || !/^[A-Z]{3}$/.test(price.currency || '')) return null;
+  return { amount, currency: price.currency, per: PRICE_PERIODS[price.per] ? price.per : 'month' };
+}
+
+/** "5 USD per month" */
+function priceText(price) {
+  return price ? `${price.amount} ${price.currency} ${PRICE_PERIODS[price.per]}` : '';
+}
+
 /**
  * Can this team's captain build team quests?
  * @returns {Object} { ok } or { ok: false, why }
@@ -30,7 +47,10 @@ const captainQuestsMode = settings => (CAPTAIN_QUEST_MODES.includes(settings && 
 function captainQuestsAllowed(team, settings) {
   const mode = captainQuestsMode(settings);
   if (mode === 'off') return { ok: false, why: 'Team quests by captains aren\'t switched on' };
-  if (mode === 'paid' && !(team && team.paid)) return { ok: false, why: 'Team quests by captains are for paid teams' };
+  if (mode === 'paid' && !(team && team.paid)) {
+    const price = priceText(captainQuestPrice(settings));
+    return { ok: false, why: `Team quests by captains are for paid teams${price ? ` (${price})` : ''}: ask an organiser` };
+  }
   return { ok: true };
 }
 
@@ -71,4 +91,4 @@ function buildTeamQuest(input, team, captainId, now = Date.now()) {
   return problems.length ? { problems } : { quest };
 }
 
-export { CAPTAIN_QUEST_MODES, CAPTAIN_QUEST_METRICS, MAX_TEAM_QUESTS, MAX_TEAM_QUEST_DAYS, captainQuestsMode, captainQuestsAllowed, buildTeamQuest };
+export { CAPTAIN_QUEST_MODES, CAPTAIN_QUEST_METRICS, MAX_TEAM_QUESTS, MAX_TEAM_QUEST_DAYS, captainQuestsMode, captainQuestsAllowed, buildTeamQuest, captainQuestPrice, priceText, PRICE_PERIODS };

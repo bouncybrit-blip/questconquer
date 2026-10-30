@@ -301,6 +301,18 @@
                             <option value="paid">Paid teams only</option>
                         </select>
                     </label>
+                    <div class="inline-fields">
+                        <label class="field">Price of captains' team quests <input type="number" id="captainPriceInput" min="0" max="10000" step="0.01" placeholder="Not set" /></label>
+                        <label class="field">Currency <input type="text" id="captainPriceCurrency" value="USD" maxlength="3" /></label>
+                        <label class="field">Charged
+                            <select id="captainPricePer">
+                                <option value="month">Per month</option>
+                                <option value="year">Per year</option>
+                                <option value="once">One payment</option>
+                            </select>
+                        </label>
+                    </div>
+                    <p class="quest-meta">Captains of teams that aren't paid see this price under "Paid teams only". Leave it empty if there's no price yet.</p>
                     <label class="check"><input type="checkbox" id="paymentsEnabledInput" /> Quest entry fees are charged (off: every entry is free while testing)</label>
                     <button type="submit" class="small finish">Save</button>
                     <div id="limitsMessage" class="message"></div>

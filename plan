@@ -409,11 +409,12 @@ Team functions and limits - built on dev 30 Oct
 - A pay-to-use feature: off / free for every team / paid teams only (organisers mark
   a team as paid on the admin Teams page, with a reason, audited). Off by default.
   Nothing is charged yet: real payment is still to build
-- To decide: the price of paid team features
+- Its price is set on the admin page (amount, currency; per month, per year or one
+  payment). Captains of unpaid teams see it. Taking the money is still to build
 
 Admin page - built on dev 30 Oct (Settings → Teams, patches and paid features)
 - Most players in a team; most patches from one activity (rarest first); captains'
-  team quests (off / free / paid teams only); quest entry fees charged on or off
+  team quests (off / free / paid teams only) and their price; quest entry fees charged on or off
   (the existing payments switch, now on the page). Every change is in the audit log
 
 Tapestry theme - built on dev 30 Oct
