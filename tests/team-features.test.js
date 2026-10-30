@@ -142,7 +142,7 @@ describe('captains\' quests inside the team', () => {
     expect(w.docs('events').find(e => e.type === 'team_quest_create')).toMatchObject({ teamId: red, questId });
   });
 
-  test('only the team\'s members count, ranked against each other; no points, patches or wins', async () => {
+  test('only the team\'s members count, ranked against each other; no points or wins; members get patches, the team doesn\'t', async () => {
     const built = buildTeamQuest(form, { id: red, name: 'Red Runners' }, 'ann', now).quest;
     const quest = { id: 'tq', ...built, startsAt: now - 10 * H, endsAt: now - H };
     const records = {
@@ -159,7 +159,8 @@ describe('captains\' quests inside the team', () => {
     await w.quests.evaluateAll(now + 20 * 60e3);
     expect(w.docs('points').filter(p => p.questId === 'tq')).toEqual([]);
     expect(w.get('players/ben').questsWon || 0).toBe(0);
-    expect(w.docs('patches').filter(p => p.patchId === 'quest-tq')).toEqual([]);
+    expect(w.docs('patches').filter(p => p.patchId === 'quest-tq').map(p => `${p.ownerType}:${p.ownerId}:${p.level}`).sort())
+      .toEqual(['player:ann:1', 'player:ben:3']);
     expect(w.docs('questResults').find(r => r.questId === 'tq' && r.userId === 'ben')).toMatchObject({ rank: 1 });
   });
 

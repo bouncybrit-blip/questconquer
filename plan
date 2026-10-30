@@ -402,13 +402,14 @@ Team functions and limits - built on dev 30 Oct
 - Captains' quests inside the team (Team page): what counts (distance, activities or
   territory gained), most-when-it-ends or a target, 1 day to 4 weeks, starting now;
   up to 5 at a time; the captain can cancel one. Only members' activities for the
-  team count, ranked against each other. No quest points, patches or wins/losses, so
-  they can't be farmed. Other teams don't see them in the app (the quest data is
+  team count, ranked against each other. Each player who takes part earns their own
+  quest patch (upgraded for completing or winning; decided 30 Oct); no quest points,
+  no team patch and no wins/losses, so they can't be farmed for the team. Other teams don't see them in the app (the quest data is
   readable by any signed-in player, like every quest)
 - A pay-to-use feature: off / free for every team / paid teams only (organisers mark
   a team as paid on the admin Teams page, with a reason, audited). Off by default.
   Nothing is charged yet: real payment is still to build
-- To decide: whether captain quests should give a patch of their own, and the price
+- To decide: the price of paid team features
 
 Admin page - built on dev 30 Oct (Settings → Teams, patches and paid features)
 - Most players in a team; most patches from one activity (rarest first); captains'

@@ -220,14 +220,14 @@ function createQuestService({ db, identity, audit, settings = async () => ({}), 
       for (const [id, data] of rows.slice(i, i + 400)) batch.set(db.collection('questResults').doc(id), data, { merge: true });
       await batch.commit();
     }
-    // Patches: everyone who took part (upgraded for completing or winning), and teams in team quests;
-    // not for a captain's quest inside the team (team-quests.js)
-    if (patches && !quest.teamId) {
+    // Patches: everyone who took part (upgraded for completing or winning), and teams in team quests.
+    // A captain's quest inside the team (team-quests.js) gives the players theirs, never the team one
+    if (patches) {
       for (const [, data] of rows) {
         await patches.award('player', data.userId, questPatch(quest, data.outcome));
         await patches.award('player', data.userId, { id: 'first-quest', label: 'First quest', icon: '🏁', colour: '#2563eb', detail: 'Took part in a quest', level: 1 });
       }
-      if (quest.participants === 'teams') {
+      if (quest.participants === 'teams' && !quest.teamId) {
         for (const row of standings) {
           const teamId = QuestRules.teamFromKey(row.key);
           if (teamId) await patches.award('team', teamId, questPatch(quest, cancelled ? 'cancelled' : outcomeOf[row.key] || 'took_part'));

@@ -2322,7 +2322,7 @@ function questCard(raw, status, now, standingsIn = null, { available = false, fi
             <h4>${escapeHtml(quest.title)}</h4>
             ${quest.description ? `<p>${escapeHtml(quest.description)}</p>` : ''}
             <div class="quest-goal">${escapeHtml(QuestRules.describeGoal(quest))}</div>
-            ${quest.teamId ? `<div class="quest-meta">👥 Just for ${escapeHtml(teamName(quest.teamId))}, set by the captain: ranked against your teammates. No quest points or patches.</div>` : ''}
+            ${quest.teamId ? `<div class="quest-meta">👥 Just for ${escapeHtml(teamName(quest.teamId))}, set by the captain: ranked against your teammates. Taking part earns you a patch (upgraded for completing or winning); no quest points.</div>` : ''}
             <div class="quest-chips">${questChips(quest)}</div>
             ${questRules(quest, available)}
             ${available ? `<div class="quest-entry-cost">${escapeHtml(entryText(quest))}</div>` : ''}
@@ -2576,7 +2576,7 @@ function teamView(team) {
             <label class="field">How long
                 <select id="tqLength"><option value="1">1 day</option><option value="3">3 days</option><option value="7" selected>1 week</option><option value="14">2 weeks</option><option value="28">4 weeks</option></select>
             </label>
-            <p class="quest-meta">Starts now. Just for fun inside the team: no quest points or patches.</p>
+            <p class="quest-meta">Starts now. Everyone who takes part earns their own patch (upgraded for completing or winning); no quest points, and no team patch.</p>
             <button type="submit" class="small finish">Start the quest</button>
         </form></details>` : '';
 
