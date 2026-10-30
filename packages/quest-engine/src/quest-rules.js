@@ -123,7 +123,7 @@ const QUEST_GOALS = {
 const QUEST_DEFAULTS = {
   participants: 'players',
   goal: { kind: 'leaderboard', target: null, clock: 'quest' },
-  rules: { modes: ['gps', 'gpx'], categories: [], maxSpeedMph: null, minActivityKm: null, markerOrder: 'any' },
+  rules: { modes: ['gps', 'gpx'], categories: [], maxSpeedMph: null, minActivityKm: null, markerOrder: 'any', allowReverse: false },
   map: { flags: [], markers: [], area: null },
   rewards: { places: [100, 60, 30], completion: 0, split: 'contribution' },
   entry: { required: false, fee: null },  // fee: { amount, currency }; ignored while payments are off
@@ -465,8 +465,8 @@ class QuestRules {
   }
 
   /**
-   * Loops of a course a route completed: every marker in order and back to the first, then round
-   * again. A loop has to be finished within the one activity (what's left over doesn't carry to the
+   * Loops of a course a route completed: every marker in order and back to the first (either way
+   * round, if the quest allows it), then round again. A loop has to be finished within the one activity (what's left over doesn't carry to the
    * next), and the server stores one event per loop, so loops from different activities add up.
    * @returns {Array} [{ questId, kind: 'loop', loop, userId, teamId, timestamp }]
    */
@@ -490,20 +490,29 @@ class QuestRules {
       if (best) passes.push({ markerIndex, i: best.i });
     });
     passes.sort((a, b) => a.i - b.i);
-    // Back at the first marker with all the others passed: that's a loop, and the same pass starts the next
+    // Each loop starts at the first marker. The next marker passed sets the way round (with
+    // rules.allowReverse, the last marker means going backwards). Back at the first with all the others
+    // passed: that's a loop, and the same pass starts the next. Back there sooner: start again.
+    const forward = markers.map((m, i) => i).slice(1);
+    const backward = [...forward].reverse();
     const loops = [];
-    let next = 0;
-    let closing = false;
+    let started = false;
+    let route = null;
+    let step = 0;
     for (const pass of passes) {
-      if (pass.markerIndex !== next) continue;
-      if (closing) {
-        loops.push({ questId: quest.id, kind: 'loop', loop: loops.length + 1, userId, teamId: teamId || null, timestamp: times[pass.i] });
-        closing = false;
-      }
-      next++;
-      if (next === markers.length) {
-        next = 0;
-        closing = true;
+      if (pass.markerIndex === 0) {
+        if (route && step === route.length) {
+          loops.push({ questId: quest.id, kind: 'loop', loop: loops.length + 1, userId, teamId: teamId || null, timestamp: times[pass.i] });
+        }
+        started = true;
+        route = null;
+        step = 0;
+      } else if (started && !route) {
+        route = pass.markerIndex === forward[0] ? forward
+          : quest.rules.allowReverse && pass.markerIndex === backward[0] ? backward : null;
+        step = route ? 1 : 0;
+      } else if (route && pass.markerIndex === route[step]) {
+        step++;
       }
     }
     return loops;
@@ -634,7 +643,7 @@ class QuestRules {
       if (r.minActivityKm != null) lines.push(`Only activities of at least ${round(this.toUnits(quest.units, 'distance', r.minActivityKm))} ${u.distance} count.`);
     }
     if (quest.metric === 'markers') lines.push(r.markerOrder === 'sequential' ? 'Reach the markers in order: a marker only counts once you\'ve reached the one before it.' : 'Reach the markers in any order.');
-    if (quest.metric === 'courseLoops') lines.push('Pass every marker in order and come back to the first to complete a loop, then go round again. Every complete loop counts, in one activity or several, but a loop has to be finished in the activity it started in.');
+    if (quest.metric === 'courseLoops') lines.push(`Pass every marker in order and come back to the first to complete a loop${r.allowReverse ? ' (you can go either way round, and change direction between loops)' : ''}, then go round again. Every complete loop counts, in one activity or several, but a loop has to be finished in the activity it started in.`);
     if (metric.uses === 'flags') lines.push('You hold a flag while it\'s inside your (or your team\'s) land; enclose it in a claim to hold it.');
     if (quest.map.area) lines.push('Only land inside the quest area (outlined on the map) counts.');
     if (quest.entry.required) {
@@ -666,7 +675,7 @@ class QuestRules {
       if (r.minActivityKm != null) chips.push(`Activities of ${round(this.toUnits(quest.units, 'distance', r.minActivityKm))} ${u.distance}+`);
     }
     if (quest.metric === 'markers') chips.push(r.markerOrder === 'sequential' ? 'Markers in order' : 'Markers in any order');
-    if (quest.metric === 'courseLoops') chips.push('Markers in order');
+    if (quest.metric === 'courseLoops') chips.push(r.allowReverse ? 'Markers in order, either way round' : 'Markers in order');
     if (quest.map.area) chips.push('Inside the quest area');
     if (quest.entry.required) {
       const fee = quest.entry.fee && quest.entry.fee.amount > 0 ? quest.entry.fee : null;

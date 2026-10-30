@@ -233,7 +233,8 @@ function readDraft() {
       categories: [...document.querySelectorAll('#bCategories input:checked')].map(i => i.value),
       maxSpeedMph: readStored('bMaxSpeed'),
       minActivityKm: readStored('bMinKm'),
-      markerOrder: $('bMarkerOrder').value
+      markerOrder: $('bMarkerOrder').value,
+      allowReverse: metric === 'courseLoops' && $('bAllowReverse').checked
     },
     map: {
       flags: uses.includes('flags') ? draftFlags.map(f => ({ ...f })) : [],
@@ -276,6 +277,7 @@ function fillForm(raw) {
   showStored('bMaxSpeed', q.rules.maxSpeedMph);
   showStored('bMinKm', q.rules.minActivityKm);
   $('bMarkerOrder').value = q.rules.markerOrder || 'any';
+  $('bAllowReverse').checked = Boolean(q.rules.allowReverse);
   $('bPlaces').value = (q.rewards.places || []).join(', ');
   $('bCompletion').value = q.rewards.completion || '';
   $('bSplit').value = q.rewards.split || 'contribution';
@@ -312,6 +314,7 @@ function refresh() {
   $('bMaxSpeed').placeholder = `game limit: ${+QuestRules.toUnits(builderUnits(), 'speed', RULES.MAX_SPEED_MPH).toFixed(1)}`;
   show('bRulesSet', metric.uses === 'activities');
   show('bOrderRow', metricKey === 'markers');
+  show('bReverseRow', metricKey === 'courseLoops');
   show('bMapSet', metric.mapElements.length > 0);
   show('bPlacesRow', goal !== 'target');
   show('bCompletionRow', goal !== 'leaderboard');
@@ -407,7 +410,7 @@ function renderPreview() {
     : `Ended ${new Date(quest.endsAt).toLocaleDateString()}`;
   const flags = (quest.map.flags || []).map((f, i) => `<div class="quest-meta">🚩 Flag ${i + 1}: unclaimed</div>`).join('');
   const markers = (quest.map.markers || []).length
-    ? `<div class="quest-meta">${quest.metric === 'courseLoops' ? `🔁 A course of ${quest.map.markers.length} markers, in order` : `📍 0 of ${quest.map.markers.length} markers reached`}</div>` : '';
+    ? `<div class="quest-meta">${quest.metric === 'courseLoops' ? `🔁 A course of ${quest.map.markers.length} markers, in order${quest.rules.allowReverse ? ', either way round' : ''}` : `📍 0 of ${quest.map.markers.length} markers reached`}</div>` : '';
   const problems = QuestRules.validate(draft);
 
   $('bPreview').innerHTML = `

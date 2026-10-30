@@ -44,6 +44,20 @@ describe('counting loops on a route', () => {
     expect(loopsOn(course, through(A, B, A, B, C, A))).toHaveLength(1);
   });
 
+  test('reverse only when the quest allows it; the direction can change between loops', () => {
+    const D = at(0, 1);
+    const four = { ...course, map: { markers: [A, B, C, D].map(marker) } };
+    const either = { ...four, rules: { allowReverse: true } };
+    expect(loopsOn(four, through(A, D, C, B, A))).toHaveLength(0);
+    expect(loopsOn(either, through(A, B, C, D, A))).toHaveLength(1);
+    expect(loopsOn(either, through(A, D, C, B, A))).toHaveLength(1);
+    expect(loopsOn(either, through(A, B, C, D, A, D, C, B, A))).toHaveLength(2);
+    expect(loopsOn(either, through(A, D, C, B))).toHaveLength(0);       // never came back
+    expect(loopsOn(either, through(A, B, D, A))).toHaveLength(0);       // skipped one
+    expect(loopsOn(either, through(A, B, A, D, C, B, A))).toHaveLength(1);   // turned back and started again
+    expect(QuestRules.ruleChips(either)).toContain('Markers in order, either way round');
+  });
+
   test('GPS drift at the edge of a marker isn\'t a second pass', () => {
     const edge = (metres) => at(metres / 1000, 0);
     const jitter = [edge(0), edge(40), edge(10), edge(40), edge(10)];   // never beyond 1.5 × the 30 m radius

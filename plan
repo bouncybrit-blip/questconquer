@@ -289,7 +289,9 @@ land and flags, with time limits, speed limits and live standings).
 - Speed loops: nothing to build. The checkpoint course is this: markers in order,
   race to all of them, timed (decided 30 Oct)
 - Loop counts: built on dev 30 Oct. A course of at least 3 separate markers; one loop is
-  every marker in order and back to the first (decided 30 Oct). Ranked by loops completed in the quest's period (or a target,
+  every marker in order and back to the first (decided 30 Oct). Organisers can allow
+  the course either way round: with markers 1234, 12341, 14321 and 123414321 (two loops)
+  all count. Ranked by loops completed in the quest's period (or a target,
   or first to a number). Several loops in one activity each count, and loops from
   different activities add up: 3 on Monday and 1 on Tuesday makes 4. A loop must finish
   in the activity it started in: a part-loop doesn't carry over, and teammates' parts
