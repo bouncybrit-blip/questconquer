@@ -55,7 +55,7 @@ const BUILDER_TEMPLATES = {
   },
   loopCount: {
     name: 'Loop count',
-    quest: { title: 'Most loops', description: 'Go round the course as many times as you can. Pass the markers in order: every complete loop counts, in one activity or several.', metric: 'courseLoops', participants: 'players', goal: { kind: 'leaderboard' }, rewards: { places: [100, 60, 30] } }
+    quest: { title: 'Most loops', description: 'Go round the course as many times as you can. Pass the markers in order and come back to the first: every complete loop counts, in one activity or several.', metric: 'courseLoops', participants: 'players', goal: { kind: 'leaderboard' }, rewards: { places: [100, 60, 30] } }
   },
   timeTrial: {
     name: 'Time trial',
@@ -363,7 +363,7 @@ function setMapMode(mode) {
   mapMode = mode;
   const hints = {
     flags: 'Click the map to place flags. Drag them to move.',
-    markers: 'Click the map to place markers, in course order. Drag them to move. For a loop that must come back to its start, put the last marker on the first.',
+    markers: 'Click the map to place markers, in course order. Drag them to move. For a loop, place at least 3: players come back to the first by themselves, so don\'t add it again.',
     area: 'Click the map to add the corners of the quest area. Press Done when finished.'
   };
   $('bMapMode').textContent = hints[mode] || 'The map shows current territories and other live quests.';

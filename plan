@@ -288,13 +288,13 @@ land and flags, with time limits, speed limits and live standings).
   catching the fox
 - Speed loops: nothing to build. The checkpoint course is this: markers in order,
   race to all of them, timed (decided 30 Oct)
-- Loop counts: built on dev 30 Oct. A course of markers (at least two); one loop is
-  every marker in order. Ranked by loops completed in the quest's period (or a target,
+- Loop counts: built on dev 30 Oct. A course of at least 3 separate markers; one loop is
+  every marker in order and back to the first (decided 30 Oct). Ranked by loops completed in the quest's period (or a target,
   or first to a number). Several loops in one activity each count, and loops from
   different activities add up: 3 on Monday and 1 on Tuesday makes 4. A loop must finish
   in the activity it started in: a part-loop doesn't carry over, and teammates' parts
   don't join up. Passing a marker again only counts after going 1.5 times its radius
-  away (GPS drift). To make players return to the start, the last marker goes on the first
+  away (GPS drift)
 
 Patches (answers "quest rewards beyond points", decided 28 Oct 2026)
 - Players and teams earn patches and keep them for good, even if the land behind
