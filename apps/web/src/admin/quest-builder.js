@@ -53,6 +53,10 @@ const BUILDER_TEMPLATES = {
     name: 'Checkpoint course',
     quest: { title: 'Checkpoint course', description: 'Visit the checkpoints in order. Fastest time wins, timed from your first activity.', metric: 'markers', participants: 'players', goal: { kind: 'race', target: 'all', clock: 'personal' }, rules: { markerOrder: 'sequential' }, rewards: { places: [100, 60, 30], completion: 20 } }
   },
+  loopCount: {
+    name: 'Loop count',
+    quest: { title: 'Most loops', description: 'Go round the course as many times as you can. Pass the markers in order: every complete loop counts, in one activity or several.', metric: 'courseLoops', participants: 'players', goal: { kind: 'leaderboard' }, rewards: { places: [100, 60, 30] } }
+  },
   timeTrial: {
     name: 'Time trial',
     quest: { title: '5 km time trial', description: 'Fastest 5 km, timed from your first activity.', metric: 'distance', participants: 'players', goal: { kind: 'race', target: 5, clock: 'personal' }, rules: { maxSpeedMph: 12 }, rewards: { places: [100, 60, 30], completion: 10 } }
@@ -359,7 +363,7 @@ function setMapMode(mode) {
   mapMode = mode;
   const hints = {
     flags: 'Click the map to place flags. Drag them to move.',
-    markers: 'Click the map to place markers, in course order. Drag them to move.',
+    markers: 'Click the map to place markers, in course order. Drag them to move. For a loop that must come back to its start, put the last marker on the first.',
     area: 'Click the map to add the corners of the quest area. Press Done when finished.'
   };
   $('bMapMode').textContent = hints[mode] || 'The map shows current territories and other live quests.';
@@ -403,7 +407,7 @@ function renderPreview() {
     : `Ended ${new Date(quest.endsAt).toLocaleDateString()}`;
   const flags = (quest.map.flags || []).map((f, i) => `<div class="quest-meta">🚩 Flag ${i + 1}: unclaimed</div>`).join('');
   const markers = (quest.map.markers || []).length
-    ? `<div class="quest-meta">📍 0 of ${quest.map.markers.length} markers reached</div>` : '';
+    ? `<div class="quest-meta">${quest.metric === 'courseLoops' ? `🔁 A course of ${quest.map.markers.length} markers, in order` : `📍 0 of ${quest.map.markers.length} markers reached`}</div>` : '';
   const problems = QuestRules.validate(draft);
 
   $('bPreview').innerHTML = `
@@ -561,7 +565,7 @@ $('bDryRun').addEventListener('click', async () => {
       return Math.round((kind === 'team' ? points.teams[id] : points.players[id]) || 0);
     };
     const n = QuestRules.normalize(quest);
-    if (n.metric === 'markers' || QUEST_METRICS[n.metric].uses === 'flags') note += 'Markers and flags are only tracked from when a quest starts, so a new quest has none yet. ';
+    if (n.metric === 'markers' || n.metric === 'courseLoops' || QUEST_METRICS[n.metric].uses === 'flags') note += 'Markers and flags are only tracked from when a quest starts, so a new quest has none yet. ';
     if (n.entry.required && !editingId) note += 'Entry quests only count entrants, and nobody has entered a draft. ';
     out.innerHTML = `
       ${note ? `<p class="quest-meta">${escapeHtml(note)}</p>` : ''}
