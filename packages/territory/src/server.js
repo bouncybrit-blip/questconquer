@@ -207,7 +207,7 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
       await recordRunoffResults(session.userId, { points, times: session.mode === 'click' ? null : times, counted, outcome,
         startedAt: activity.startedAt, finishedAt: activity.finishedAt });
 
-      logger.info('Processed session', { sessionId, result: outcome.result, reason: outcome.reason });
+      logger.info('Processed session', { sessionId, result: outcome.result, reason: outcome.reason, markersReached: outcome.markersReached, loopsCompleted: outcome.loopsCompleted });
     } catch (error) {
       logger.error('Failed to process session', { sessionId, error: error.message, stack: error.stack });
       const result = { result: 'error', reason: `Server error: ${error.message}`, errorCode: error.code || null };
