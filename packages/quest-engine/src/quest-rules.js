@@ -2,7 +2,7 @@
  * Territory Conquest quest engine.
  *
  * A quest is data, built from a vocabulary the engine defines:
- *   metric        what is measured        (distance, activities, markers, plus metrics a game registers)
+ *   metric        what is measured        (distance, activities, markers, courseLoops, plus metrics a game registers)
  *   participants  who competes            ('players' | 'teams')
  *   goal          what winning means      ({ kind: 'leaderboard' | 'target' | 'race', target, clock })
  *   rules         what counts for it      ({ modes, categories, maxSpeedMph, minActivityKm, markerOrder, ... })
@@ -85,8 +85,22 @@ const QUEST_METRICS = {
       }
       return out;
     }
+  },
+
+  courseLoops: {
+    label: 'Loops completed',
+    integer: true, uses: 'activities', mapElements: ['markers'],
+    unit: 'loops', unitOne: 'loop',
+    description: 'Times round a course of GPS markers, in order. Several loops in one activity all count, and loops from different activities add up',
+    contributions: (quest, records) => (records.questEvents || [])
+      .filter(e => e.questId === quest.id && e.kind === 'loop' && QuestRules.inWindow(quest, e.timestamp))
+      .map(e => ({ playerId: e.userId, teamId: e.teamId || null, value: 1, at: e.timestamp }))
   }
 };
+
+// Passing a marker again only counts after going this far from it (times its radius), so GPS drift at
+// the edge of the circle isn't a second pass
+const MARKER_LEAVE_FACTOR = 1.5;
 
 // After a quest ends, wait this long for late uploads (e.g. phones syncing) before final results
 const QUEST_SETTLE_GRACE_MS = 15 * 60 * 1000;
@@ -449,6 +463,47 @@ class QuestRules {
   }
 
   /**
+   * Loops of a course a route completed: every marker in order, then round again. A loop has to be
+   * finished within the one activity (what's left over doesn't carry to the next), and the server
+   * stores one event per loop, so loops from different activities add up. To make players come back
+   * to the start, organisers put the last marker where the first one is.
+   * @returns {Array} [{ questId, kind: 'loop', loop, userId, teamId, timestamp }]
+   */
+  static courseLoops(rawQuest, points, times, userId, teamId) {
+    const quest = this.normalize(rawQuest);
+    const markers = quest.map.markers || [];
+    if (markers.length < 2) return [];
+    // Every separate pass of every marker, at its closest point
+    const passes = [];
+    markers.forEach((marker, markerIndex) => {
+      const radius = marker.radiusM || 30;
+      let best = null;
+      points.forEach((point, i) => {
+        const d = turf.distance([point[1], point[0]], [marker.lng, marker.lat], { units: 'kilometers' }) * 1000;
+        if (d <= radius && (!best || d < best.d)) best = { d, i };
+        else if (best && d > radius * MARKER_LEAVE_FACTOR) {
+          passes.push({ markerIndex, i: best.i });
+          best = null;
+        }
+      });
+      if (best) passes.push({ markerIndex, i: best.i });
+    });
+    // At the same point, the higher marker first: where the course ends on its start, that pass finishes one loop and starts the next
+    passes.sort((a, b) => a.i - b.i || b.markerIndex - a.markerIndex);
+    const loops = [];
+    let next = 0;
+    for (const pass of passes) {
+      if (pass.markerIndex !== next) continue;
+      next++;
+      if (next === markers.length) {
+        loops.push({ questId: quest.id, kind: 'loop', loop: loops.length + 1, userId, teamId: teamId || null, timestamp: times[pass.i] });
+        next = 0;
+      }
+    }
+    return loops;
+  }
+
+  /**
    * What the server should record for a quest right now: standings, points and outcomes, each
    * with a stable ID so they're written once. Results that late uploads could still change
    * (leaderboard places, failures) wait until QUEST_SETTLE_GRACE_MS after the end.
@@ -515,7 +570,7 @@ class QuestRules {
     const quest = this.normalize(rawQuest);
     const metric = QUEST_METRICS[quest.metric];
     if (metric.duration) return this.formatDuration(value * 60000);
-    if (metric.integer) return `${Math.round(value)} ${metric.unit}`;
+    if (metric.integer) return `${Math.round(value)} ${Math.round(value) === 1 && metric.unitOne ? metric.unitOne : metric.unit}`;
     return `${this.displayValue(quest, value).toFixed(2)} ${this.unitLabel(quest)}`;
   }
 
@@ -573,6 +628,7 @@ class QuestRules {
       if (r.minActivityKm != null) lines.push(`Only activities of at least ${round(this.toUnits(quest.units, 'distance', r.minActivityKm))} ${u.distance} count.`);
     }
     if (quest.metric === 'markers') lines.push(r.markerOrder === 'sequential' ? 'Reach the markers in order: a marker only counts once you\'ve reached the one before it.' : 'Reach the markers in any order.');
+    if (quest.metric === 'courseLoops') lines.push('Pass every marker in order to complete a loop, then go round again. Every complete loop counts, in one activity or several, but a loop has to be finished in the activity it started in.');
     if (metric.uses === 'flags') lines.push('You hold a flag while it\'s inside your (or your team\'s) land; enclose it in a claim to hold it.');
     if (quest.map.area) lines.push('Only land inside the quest area (outlined on the map) counts.');
     if (quest.entry.required) {
@@ -604,6 +660,7 @@ class QuestRules {
       if (r.minActivityKm != null) chips.push(`Activities of ${round(this.toUnits(quest.units, 'distance', r.minActivityKm))} ${u.distance}+`);
     }
     if (quest.metric === 'markers') chips.push(r.markerOrder === 'sequential' ? 'Markers in order' : 'Markers in any order');
+    if (quest.metric === 'courseLoops') chips.push('Markers in order');
     if (quest.map.area) chips.push('Inside the quest area');
     if (quest.entry.required) {
       const fee = quest.entry.fee && quest.entry.fee.amount > 0 ? quest.entry.fee : null;
@@ -641,6 +698,7 @@ class QuestRules {
     }
     if (metric.mapElements.includes('flags') && !(quest.map.flags || []).length) problems.push('Place at least one flag on the map');
     if (metric.mapElements.includes('markers') && !(quest.map.markers || []).length) problems.push('Place at least one marker on the map');
+    if (quest.metric === 'courseLoops' && (quest.map.markers || []).length === 1) problems.push('A loop needs at least two markers');
     if (metric.uses === 'activities' && !quest.rules.modes.length) problems.push('Choose at least one kind of activity that counts');
     if (quest.rewards.places.some(p => !(p >= 0))) problems.push('Place points must be numbers');
     if (quest.entry.fee && !(quest.entry.fee.amount >= 0)) problems.push('The entry fee must be a number');

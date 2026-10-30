@@ -123,6 +123,7 @@ class ClaimEngine {
       }
     }
     outcome.markersReached = writes.questEvents.filter(e => e.kind === 'marker').length;
+    outcome.loopsCompleted = writes.questEvents.filter(e => e.kind === 'loop').length;
 
     writes.event = {
       // The device's GPS diagnostics first, so nothing the server sets below can be overwritten

@@ -1847,7 +1847,7 @@ function renderFlags() {
                 <b>${escapeHtml(quest.title)}</b><br>
                 Marker ${index + 1}${m.name ? `: ${escapeHtml(m.name)}` : ''} · ${when}<br>
                 ${reached.has(index) ? '✓ You have reached it' : `Pass within ${radius} m to reach it`}
-                ${quest.rules.markerOrder === 'sequential' ? '<br><small>Markers count in order.</small>' : ''}
+                ${quest.rules.markerOrder === 'sequential' || quest.metric === 'courseLoops' ? '<br><small>Markers count in order.</small>' : ''}
             `).addTo(flagLayer);
             flagMarkers.set(`${quest.id}:m${index}`, marker);
         });
@@ -2313,7 +2313,7 @@ function questCard(raw, status, now, standingsIn = null, { available = false, fi
         ? '<div class="quest-meta team-needed">👥 Team quest: <a href="#" data-goto-team>join or create a team</a> to take part</div>' : '';
     const markerCount = (quest.map.markers || []).length;
     const markers = markerCount && status !== 'ended'
-        ? `<div class="quest-meta">📍 ${myMarkerIndexes(quest).size} of ${markerCount} markers reached · <a href="#" data-show="${quest.id}:m0">show</a></div>`
+        ? `<div class="quest-meta">${quest.metric === 'courseLoops' ? `🔁 A course of ${markerCount} markers, in order` : `📍 ${myMarkerIndexes(quest).size} of ${markerCount} markers reached`} · <a href="#" data-show="${quest.id}:m0">show</a></div>`
         : '';
 
     return `

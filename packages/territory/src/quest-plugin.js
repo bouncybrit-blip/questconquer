@@ -191,7 +191,7 @@ function flagCaptures(quests, feature, ownerId, teamId, now = Date.now()) {
 
 /**
  * Quest hooks for the claim engine: flag captures when a claim encloses a flag, and GPS markers
- * reached by an activity (for every live marker quest whose rules the activity meets).
+ * reached and course loops completed by an activity (for every live quest whose rules it meets).
  */
 const territoryQuestHooks = {
   claimEvents: flagCaptures,
@@ -199,8 +199,9 @@ const territoryQuestHooks = {
     const events = [];
     for (const raw of quests) {
       const quest = QuestRules.normalize(raw);
-      if (quest.metric !== 'markers' || !QuestRules.eligibleActivities(quest, { activities: [activity] }).length) continue;
-      events.push(...QuestRules.markerHits(quest, points, times, activity.userId, activity.teamId));
+      if (!['markers', 'courseLoops'].includes(quest.metric) || !QuestRules.eligibleActivities(quest, { activities: [activity] }).length) continue;
+      const found = quest.metric === 'markers' ? QuestRules.markerHits : QuestRules.courseLoops;
+      events.push(...found.call(QuestRules, quest, points, times, activity.userId, activity.teamId));
     }
     return events;
   }

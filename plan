@@ -286,15 +286,15 @@ land and flags, with time limits, speed limits and live standings).
   whether the course is hidden until it's run or revealed as the fox goes, a
   head start for the fox, and whether hounds win by finishing in time or by
   catching the fox
-- Speed loops: a loop is defined (by an organiser or a player); winners are
-  ranked by fastest completion time. To decide: start/finish line and
-  direction, how closely the route must follow the loop, best single time or
-  each attempt counted, and timing from GPS points (accuracy at the line)
-- Loop counts: a loop is defined; winners are ranked by the total number of
-  loops completed in a set period. Consecutive loops in one session each
-  count. To decide: whether a loop must be complete and in order, partial
-  loops at the end, a minimum time per loop (so GPS drift can't add loops),
-  and whether loops across several sessions add up
+- Speed loops: nothing to build. The checkpoint course is this: markers in order,
+  race to all of them, timed (decided 30 Oct)
+- Loop counts: built on dev 30 Oct. A course of markers (at least two); one loop is
+  every marker in order. Ranked by loops completed in the quest's period (or a target,
+  or first to a number). Several loops in one activity each count, and loops from
+  different activities add up: 3 on Monday and 1 on Tuesday makes 4. A loop must finish
+  in the activity it started in: a part-loop doesn't carry over, and teammates' parts
+  don't join up. Passing a marker again only counts after going 1.5 times its radius
+  away (GPS drift). To make players return to the start, the last marker goes on the first
 
 Patches (answers "quest rewards beyond points", decided 28 Oct 2026)
 - Players and teams earn patches and keep them for good, even if the land behind
