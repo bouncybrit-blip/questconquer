@@ -1069,11 +1069,15 @@ function gpsDiagnostics() {
     };
 }
 
-// Snap a click onto the start point (to close a loop) or onto your/teammates' boundary (to expand)
+// Snap a click onto the start point (to close a loop), a quest marker, or your/teammates' boundary (to expand)
 function snapClick(latlng) {
     const clicked = map.latLngToContainerPoint(latlng);
     const candidates = [];
     if (routePoints.length >= 3) candidates.push(routePoints[0]);
+    for (const quest of quests) {
+        if (QuestRules.status(quest) === 'ended') continue;
+        for (const m of QuestRules.normalize(quest).map.markers || []) candidates.push([m.lat, m.lng]);
+    }
     const anchors = allTerritories
         .filter(t => t.userId === userId || teammateIds().includes(t.userId))
         .map(t => t.feature);
@@ -1176,6 +1180,7 @@ function setControlsActive(isActive) {
     userNameInput.disabled = isActive;
     modeInputs.forEach(input => input.disabled = isActive);
     statusEl.classList.toggle('active', isActive);
+    map.getContainer().classList.toggle('drawing', isActive && mode === 'click');
     bannerStartBtn.disabled = false;
     bannerStartBtn.classList.toggle('active', isActive);
     bannerStartLabel.textContent = isActive ? '■ Stop' : '▶ Start';

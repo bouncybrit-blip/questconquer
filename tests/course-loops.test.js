@@ -64,6 +64,19 @@ describe('counting loops on a route', () => {
     expect(loopsOn(course, [...jitter, ...through(B, C), ...jitter])).toHaveLength(1);
   });
 
+  test('the line between two points counts, so a sparse route can\'t step over a marker', () => {
+    const before = at(-0.5, 0), after = at(1.5, 0);   // A and B are on the line between these two points
+    expect(loopsOn(course, [before, after, C, before])).toHaveLength(0);   // never came back through A
+    expect(loopsOn(course, [before, after, C, at(0, 1), at(0, -1)])).toHaveLength(1);
+    expect(QuestRules.markerHits({ ...course, metric: 'markers' }, [before, after], [0, 2000], 'pat', 'red').map(h => [h.markerIndex, h.timestamp]))
+      .toEqual([[0, 500], [1, 1500]]);
+  });
+
+  test('a route clicked only at the markers counts every time round', () => {
+    expect(loopsOn(course, [A, B, C, A])).toHaveLength(1);
+    expect(loopsOn(course, [A, B, C, A, B, C, A])).toHaveLength(2);
+  });
+
   test('the pass that finishes one loop starts the next', () => {
     expect(loopsOn(course, through(A, B, C, A, B, C, A))).toHaveLength(2);
   });

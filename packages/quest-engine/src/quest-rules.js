@@ -101,6 +101,7 @@ const QUEST_METRICS = {
 // Passing a marker again only counts after going this far from it (times its radius), so GPS drift at
 // the edge of the circle isn't a second pass
 const MARKER_LEAVE_FACTOR = 1.5;
+const METRES_PER_DEGREE = 111195;
 // A loop goes out and comes back: fewer markers than this wouldn't make one
 const MIN_LOOP_MARKERS = 3;
 
@@ -144,6 +145,37 @@ const LEGACY_QUEST_TYPES = {
 function registerMetrics(metrics, legacyTypes = {}) {
   Object.assign(QUEST_METRICS, metrics);
   Object.assign(LEGACY_QUEST_TYPES, legacyTypes);
+}
+
+/**
+ * Every separate pass of a marker along a route, each at its closest point. The lines between the
+ * route's points count, so readings far apart (or a route clicked on the map) can't step over a marker.
+ * @returns {Array} [{ d: metres from the marker, along: position on the route, timestamp }]
+ */
+function markerPasses(marker, points, times) {
+  const radius = marker.radiusM || 30;
+  const cos = Math.cos(marker.lat * Math.PI / 180);
+  const xy = ([lat, lng]) => [(lng - marker.lng) * cos * METRES_PER_DEGREE, (lat - marker.lat) * METRES_PER_DEGREE];
+  const passes = [];
+  let best = null;
+  for (let i = 0; i < points.length; i++) {
+    const [ax, ay] = xy(points[i]);
+    if (best && Math.hypot(ax, ay) > radius * MARKER_LEAVE_FACTOR) {
+      passes.push(best);
+      best = null;
+    }
+    const next = Math.min(i + 1, points.length - 1);
+    const [bx, by] = xy(points[next]);
+    const [dx, dy] = [bx - ax, by - ay];
+    const length2 = dx * dx + dy * dy;
+    const t = length2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / length2)) : 0;
+    const d = Math.hypot(ax + t * dx, ay + t * dy);
+    if (d <= radius && (!best || d < best.d)) {
+      best = { d, along: i + t, timestamp: Math.round(times[i] + t * (times[next] - times[i])) };
+    }
+  }
+  if (best) passes.push(best);
+  return passes;
 }
 
 class QuestRules {
@@ -453,13 +485,8 @@ class QuestRules {
     const quest = this.normalize(rawQuest);
     const hits = [];
     (quest.map.markers || []).forEach((marker, markerIndex) => {
-      const radius = marker.radiusM || 30;
-      let best = null;
-      points.forEach((point, i) => {
-        const d = turf.distance([point[1], point[0]], [marker.lng, marker.lat], { units: 'kilometers' }) * 1000;
-        if (d <= radius && (!best || d < best.d)) best = { d, i };
-      });
-      if (best) hits.push({ questId: quest.id, kind: 'marker', markerIndex, userId, teamId: teamId || null, timestamp: times[best.i] });
+      const best = markerPasses(marker, points, times).reduce((a, b) => (a && a.d <= b.d ? a : b), null);
+      if (best) hits.push({ questId: quest.id, kind: 'marker', markerIndex, userId, teamId: teamId || null, timestamp: best.timestamp });
     });
     return hits;
   }
@@ -474,22 +501,9 @@ class QuestRules {
     const quest = this.normalize(rawQuest);
     const markers = quest.map.markers || [];
     if (markers.length < MIN_LOOP_MARKERS) return [];
-    // Every separate pass of every marker, at its closest point
-    const passes = [];
-    markers.forEach((marker, markerIndex) => {
-      const radius = marker.radiusM || 30;
-      let best = null;
-      points.forEach((point, i) => {
-        const d = turf.distance([point[1], point[0]], [marker.lng, marker.lat], { units: 'kilometers' }) * 1000;
-        if (d <= radius && (!best || d < best.d)) best = { d, i };
-        else if (best && d > radius * MARKER_LEAVE_FACTOR) {
-          passes.push({ markerIndex, i: best.i });
-          best = null;
-        }
-      });
-      if (best) passes.push({ markerIndex, i: best.i });
-    });
-    passes.sort((a, b) => a.i - b.i);
+    // Every separate pass of every marker, in the order the route made them
+    const passes = markers.flatMap((marker, markerIndex) => markerPasses(marker, points, times).map(pass => ({ ...pass, markerIndex })));
+    passes.sort((a, b) => a.along - b.along);
     // Each loop starts at the first marker. The next marker passed sets the way round (with
     // rules.allowReverse, the last marker means going backwards). Back at the first with all the others
     // passed: that's a loop, and the same pass starts the next. Back there sooner: start again.
@@ -502,7 +516,7 @@ class QuestRules {
     for (const pass of passes) {
       if (pass.markerIndex === 0) {
         if (route && step === route.length) {
-          loops.push({ questId: quest.id, kind: 'loop', loop: loops.length + 1, userId, teamId: teamId || null, timestamp: times[pass.i] });
+          loops.push({ questId: quest.id, kind: 'loop', loop: loops.length + 1, userId, teamId: teamId || null, timestamp: pass.timestamp });
         }
         started = true;
         route = null;
