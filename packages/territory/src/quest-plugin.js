@@ -5,7 +5,7 @@
  */
 
 import * as turf from '@turf/turf';
-import { QuestRules, registerMetrics } from '@questconquer/quest-engine';
+import { QUEST_METRICS, QuestRules, registerMetrics } from '@questconquer/quest-engine';
 import { TerritoryLib } from './territory-lib.js';
 import { ConflictResolver } from './conflict-resolver.js';
 
@@ -204,6 +204,39 @@ const territoryQuestHooks = {
       events.push(...found.call(QuestRules, quest, points, times, activity.userId, activity.teamId));
     }
     return events;
+  },
+  /**
+   * What an activity did for each quest running when it finished, for the audit log. Quests just for
+   * another team aren't mentioned. questResult: 'counted', 'no_progress' or 'not_eligible'.
+   */
+  activityReports(quests, activity, questEvents, ledger, points, times) {
+    const reports = [];
+    for (const raw of quests) {
+      const quest = QuestRules.normalize(raw);
+      if (!QuestRules.inWindow(quest, activity.timestamp)) continue;
+      if (quest.teamId && activity.teamId !== quest.teamId) continue;
+      const mine = questEvents.filter(e => e.questId === quest.id);
+      const uses = QUEST_METRICS[quest.metric] && QUEST_METRICS[quest.metric].uses;
+      const why = uses === 'activities' ? QuestRules.whyNotEligible(quest, activity) : null;
+      const usesMarkers = ['markers', 'courseLoops'].includes(quest.metric);
+      const value = why ? 0
+        : quest.metric === 'distance' ? activity.distanceKm || 0
+        : quest.metric === 'activities' ? 1
+        : usesMarkers || uses === 'flags' ? mine.length
+        : ledger.filter(e => e.reason === 'gain' && e.userId === activity.userId).reduce((sum, e) => sum + e.delta, 0);
+      reports.push({
+        questId: quest.id,
+        title: quest.title || null,
+        metric: quest.metric,
+        questResult: why ? 'not_eligible' : value > 0 ? 'counted' : 'no_progress',
+        reason: why,
+        value,
+        valueText: QuestRules.formatValue(quest, value),
+        markersPassed: usesMarkers && !why ? QuestRules.markersPassed(quest, points, times).slice(0, 200) : null,
+        entryRequired: quest.entry.required
+      });
+    }
+    return reports;
   }
 };
 
