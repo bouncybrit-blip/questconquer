@@ -91,7 +91,7 @@ const QUEST_METRICS = {
     label: 'Loops completed',
     integer: true, uses: 'activities', mapElements: ['markers'],
     unit: 'loops', unitOne: 'loop',
-    description: 'Times round a course of GPS markers, in order. Several loops in one activity all count, and loops from different activities add up',
+    description: 'Times round a course of GPS markers: every marker in order and back to the first. Several loops in one activity all count, and loops from different activities add up',
     contributions: (quest, records) => (records.questEvents || [])
       .filter(e => e.questId === quest.id && e.kind === 'loop' && QuestRules.inWindow(quest, e.timestamp))
       .map(e => ({ playerId: e.userId, teamId: e.teamId || null, value: 1, at: e.timestamp }))
@@ -101,6 +101,8 @@ const QUEST_METRICS = {
 // Passing a marker again only counts after going this far from it (times its radius), so GPS drift at
 // the edge of the circle isn't a second pass
 const MARKER_LEAVE_FACTOR = 1.5;
+// A loop goes out and comes back: fewer markers than this wouldn't make one
+const MIN_LOOP_MARKERS = 3;
 
 // After a quest ends, wait this long for late uploads (e.g. phones syncing) before final results
 const QUEST_SETTLE_GRACE_MS = 15 * 60 * 1000;
@@ -463,16 +465,15 @@ class QuestRules {
   }
 
   /**
-   * Loops of a course a route completed: every marker in order, then round again. A loop has to be
-   * finished within the one activity (what's left over doesn't carry to the next), and the server
-   * stores one event per loop, so loops from different activities add up. To make players come back
-   * to the start, organisers put the last marker where the first one is.
+   * Loops of a course a route completed: every marker in order and back to the first, then round
+   * again. A loop has to be finished within the one activity (what's left over doesn't carry to the
+   * next), and the server stores one event per loop, so loops from different activities add up.
    * @returns {Array} [{ questId, kind: 'loop', loop, userId, teamId, timestamp }]
    */
   static courseLoops(rawQuest, points, times, userId, teamId) {
     const quest = this.normalize(rawQuest);
     const markers = quest.map.markers || [];
-    if (markers.length < 2) return [];
+    if (markers.length < MIN_LOOP_MARKERS) return [];
     // Every separate pass of every marker, at its closest point
     const passes = [];
     markers.forEach((marker, markerIndex) => {
@@ -488,16 +489,21 @@ class QuestRules {
       });
       if (best) passes.push({ markerIndex, i: best.i });
     });
-    // At the same point, the higher marker first: where the course ends on its start, that pass finishes one loop and starts the next
-    passes.sort((a, b) => a.i - b.i || b.markerIndex - a.markerIndex);
+    passes.sort((a, b) => a.i - b.i);
+    // Back at the first marker with all the others passed: that's a loop, and the same pass starts the next
     const loops = [];
     let next = 0;
+    let closing = false;
     for (const pass of passes) {
       if (pass.markerIndex !== next) continue;
+      if (closing) {
+        loops.push({ questId: quest.id, kind: 'loop', loop: loops.length + 1, userId, teamId: teamId || null, timestamp: times[pass.i] });
+        closing = false;
+      }
       next++;
       if (next === markers.length) {
-        loops.push({ questId: quest.id, kind: 'loop', loop: loops.length + 1, userId, teamId: teamId || null, timestamp: times[pass.i] });
         next = 0;
+        closing = true;
       }
     }
     return loops;
@@ -628,7 +634,7 @@ class QuestRules {
       if (r.minActivityKm != null) lines.push(`Only activities of at least ${round(this.toUnits(quest.units, 'distance', r.minActivityKm))} ${u.distance} count.`);
     }
     if (quest.metric === 'markers') lines.push(r.markerOrder === 'sequential' ? 'Reach the markers in order: a marker only counts once you\'ve reached the one before it.' : 'Reach the markers in any order.');
-    if (quest.metric === 'courseLoops') lines.push('Pass every marker in order to complete a loop, then go round again. Every complete loop counts, in one activity or several, but a loop has to be finished in the activity it started in.');
+    if (quest.metric === 'courseLoops') lines.push('Pass every marker in order and come back to the first to complete a loop, then go round again. Every complete loop counts, in one activity or several, but a loop has to be finished in the activity it started in.');
     if (metric.uses === 'flags') lines.push('You hold a flag while it\'s inside your (or your team\'s) land; enclose it in a claim to hold it.');
     if (quest.map.area) lines.push('Only land inside the quest area (outlined on the map) counts.');
     if (quest.entry.required) {
@@ -698,7 +704,13 @@ class QuestRules {
     }
     if (metric.mapElements.includes('flags') && !(quest.map.flags || []).length) problems.push('Place at least one flag on the map');
     if (metric.mapElements.includes('markers') && !(quest.map.markers || []).length) problems.push('Place at least one marker on the map');
-    if (quest.metric === 'courseLoops' && (quest.map.markers || []).length === 1) problems.push('A loop needs at least two markers');
+    if (quest.metric === 'courseLoops' && (quest.map.markers || []).length) {
+      const markers = quest.map.markers;
+      if (markers.length < MIN_LOOP_MARKERS) problems.push(`A loop needs at least ${MIN_LOOP_MARKERS} markers`);
+      const overlap = markers.some((a, i) => markers.slice(i + 1).some(b =>
+        turf.distance([a.lng, a.lat], [b.lng, b.lat], { units: 'kilometers' }) * 1000 < (a.radiusM || 30) + (b.radiusM || 30)));
+      if (overlap) problems.push('A loop\'s markers can\'t overlap: the course comes back to the first one by itself');
+    }
     if (metric.uses === 'activities' && !quest.rules.modes.length) problems.push('Choose at least one kind of activity that counts');
     if (quest.rewards.places.some(p => !(p >= 0))) problems.push('Place points must be numbers');
     if (quest.entry.fee && !(quest.entry.fee.amount >= 0)) problems.push('The entry fee must be a number');

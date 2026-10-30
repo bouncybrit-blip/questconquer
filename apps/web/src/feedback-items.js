@@ -86,7 +86,7 @@ const FEEDBACK_GROUPS = [
       { id: 'quest-rules', label: '"How this quest works": the rules in plain words before you join' },
       { id: 'quest-join', label: 'Joining a quest' },
       { id: 'quest-standings', label: 'Live standings for quests you\'re in' },
-      { id: 'quest-loops', label: 'Loop count quests: going round a course, in one activity or several', hint: 'Pass the markers in order; 3 loops one day and 1 the next makes 4' },
+      { id: 'quest-loops', label: 'Loop count quests: going round a course, in one activity or several', hint: 'Pass the markers in order and return to the first; 3 loops one day and 1 the next makes 4' },
       { id: 'quest-flag', label: 'Capture the flag: holding a flag (holds longest, or holds last)' },
       { id: 'quest-results', label: 'Past results (hiding and showing them)' }
     ]

@@ -30,8 +30,8 @@ function through(...stops) {
 const loopsOn = (quest, points) => QuestRules.courseLoops(quest, points, points.map((_, i) => i), 'pat', 'red');
 
 describe('counting loops on a route', () => {
-  test('every time round counts, each at the moment its last marker is passed', () => {
-    const loops = loopsOn(course, through(A, B, C, A, B, C, A, B, C));
+  test('every time round counts, each at the moment it gets back to the first marker', () => {
+    const loops = loopsOn(course, through(A, B, C, A, B, C, A, B, C, A));
     expect(loops).toHaveLength(3);
     expect(loops[0]).toMatchObject({ questId: 'q', kind: 'loop', userId: 'pat', teamId: 'red' });
     expect(loops[0].timestamp).toBeLessThan(loops[1].timestamp);
@@ -40,24 +40,24 @@ describe('counting loops on a route', () => {
   test('out of order or part of the way round doesn\'t count', () => {
     expect(loopsOn(course, through(C, B, A))).toHaveLength(0);
     expect(loopsOn(course, through(A, B))).toHaveLength(0);
-    expect(loopsOn(course, through(A, B, A, B, C))).toHaveLength(1);
+    expect(loopsOn(course, through(A, B, C))).toHaveLength(0);   // never came back
+    expect(loopsOn(course, through(A, B, A, B, C, A))).toHaveLength(1);
   });
 
   test('GPS drift at the edge of a marker isn\'t a second pass', () => {
     const edge = (metres) => at(metres / 1000, 0);
     const jitter = [edge(0), edge(40), edge(10), edge(40), edge(10)];   // never beyond 1.5 × the 30 m radius
-    const two = { ...course, map: { markers: [marker(A), marker(at(0, 1))] } };
-    expect(loopsOn(two, [...jitter, at(0, 1), ...jitter])).toHaveLength(1);
+    expect(loopsOn(course, [...jitter, ...through(B, C), ...jitter])).toHaveLength(1);
   });
 
-  test('a course that ends on its start: the same pass finishes one loop and starts the next', () => {
-    const closed = { ...course, map: { markers: [A, B, C, A].map(marker) } };
-    expect(loopsOn(closed, through(A, B, C, A, B, C, A))).toHaveLength(2);
+  test('the pass that finishes one loop starts the next', () => {
+    expect(loopsOn(course, through(A, B, C, A, B, C, A))).toHaveLength(2);
   });
 
-  test('a loop needs at least two markers; the card says how many', () => {
+  test('a loop needs at least three separate markers; the card says how many', () => {
     const base = { title: 'Loops', metric: 'courseLoops', startsAt: 1, endsAt: 2, goal: { kind: 'leaderboard' } };
-    expect(QuestRules.validate({ ...base, map: { markers: [marker(A)] } })).toContain('A loop needs at least two markers');
+    expect(QuestRules.validate({ ...base, map: { markers: [A, B].map(marker) } })).toContain('A loop needs at least 3 markers');
+    expect(QuestRules.validate({ ...base, map: { markers: [A, B, C, A].map(marker) } }).join()).toContain('can\'t overlap');
     expect(QuestRules.validate(course).filter(p => p.includes('marker'))).toEqual([]);
     expect(QuestRules.formatValue(course, 1)).toBe('1 loop');
     expect(QuestRules.formatValue(course, 4)).toBe('4 loops');
@@ -90,11 +90,11 @@ describe('loops across sessions', () => {
     delete quest.id;
     w.write('quests/q', quest);
 
-    await record(w, 'mon', 'pat', through(A, B, C, A, B, C, A, B, C), 60 * H);
+    await record(w, 'mon', 'pat', through(A, B, C, A, B, C, A, B, C, A), 60 * H);
     expect(w.get('sessions/mon').result.loopsCompleted).toBe(3);
-    await record(w, 'tue', 'pat', through(A, B, C), 30 * H);
+    await record(w, 'tue', 'pat', through(A, B, C, A), 30 * H);
     await record(w, 'part1', 'kim', through(A, B), 20 * H);
-    await record(w, 'part2', 'kim', through(C), 10 * H);
+    await record(w, 'part2', 'kim', through(C, A), 10 * H);
 
     const events = w.docs('questEvents').filter(e => e.kind === 'loop');
     const standings = QuestRules.standings({ id: 'q', ...quest }, { questEvents: events }, now);
