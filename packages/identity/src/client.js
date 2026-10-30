@@ -307,7 +307,8 @@ function createIdentityClient({ firebase, db, auth, api, nativeSignIn = null }) 
       dissolve: () => api('team.dissolve'),
       // Organisers only
       adminCreate: (name, joinPolicy, captainId) => api('team.adminCreate', { name, joinPolicy, captainId: captainId || null }),
-      adminDissolve: (teamId, reason) => api('team.adminDissolve', { teamId, reason })
+      adminDissolve: (teamId, reason) => api('team.adminDissolve', { teamId, reason }),
+      adminSetPaid: (teamId, paid, reason) => api('team.adminSetPaid', { teamId, paid: Boolean(paid), reason })
     },
 
     captainOf,

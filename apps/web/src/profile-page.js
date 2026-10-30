@@ -11,8 +11,8 @@
  *   who sees by name that the player is out now (identity privacy.js).
  */
 
-import { quiltHtml } from './patches-view.js';
-import { PUBLIC_FIELDS, PRIVATE_FIELDS, SHARE_LEVELS, SHARE_LABELS, ageFrom, displayName, MAX_ZONES, ZONE_RADII_M } from '@questconquer/identity';
+import { tapestryHtml } from './patches-view.js';
+import { PUBLIC_FIELDS, PRIVATE_FIELDS, SHARE_LEVELS, SHARE_LABELS, ageFrom, displayName, MAX_ZONES, ZONE_RADIUS_M } from '@questconquer/identity';
 
 const $ = id => document.getElementById(id);
 
@@ -28,9 +28,12 @@ const PROVIDERS = { 'google.com': 'Google', 'apple.com': 'Apple', password: 'Ema
  * @param {Object} ctx
  *   identity: the identity client
  *   userId(), players() { uid: player }, teamOf(uid)
- *   mapCenter() → { lat, lng }, zonesChanged(zones)   for privacy zones on the map
+ *   drawZone() → { lat, lng, radiusM } | null, zonesChanged(zones)   for privacy zones on the map
  *   patchesOf(ownerType, id) → [patch]   for the player card
  */
+// Sizes offered for a zone where you are now (drawn zones can be any size in the range)
+const ZONE_SIZES = [100, 150, 200, 250, 300, 400, 500].filter(r => r >= ZONE_RADIUS_M.min && r <= ZONE_RADIUS_M.max);
+
 export function startProfile(ctx) {
     const { identity } = ctx;
     let state = { set: false, unlocked: false, present: [], shares: {} };
@@ -168,9 +171,9 @@ export function startProfile(ctx) {
             ${zones.length < MAX_ZONES ? `
                 <div class="zone-add">
                     <input type="text" id="zoneLabel" maxlength="40" placeholder="Name (e.g. Home), only you see it" />
-                    <select id="zoneRadius" aria-label="Size">${ZONE_RADII_M.map(r => `<option value="${r}" ${r === 200 ? 'selected' : ''}>${r} m around</option>`).join('')}</select>
+                    <button type="button" class="small secondary" id="zoneMapBtn">Draw it on the map</button>
+                    <select id="zoneRadius" aria-label="Size">${ZONE_SIZES.map(r => `<option value="${r}" ${r === 200 ? 'selected' : ''}>${r} m around</option>`).join('')}</select>
                     <button type="button" class="small secondary" id="zoneHereBtn">Add where I am now</button>
-                    <button type="button" class="small secondary" id="zoneMapBtn">Add at the middle of the map</button>
                 </div>` : ''}
             <div id="zoneMessage" class="message"></div>`;
     }
@@ -218,9 +221,17 @@ export function startProfile(ctx) {
                 if (!confirm('Remove this privacy zone? Land you claim there from now on will be shown on the map (your private land so far stays private).')) return;
                 await saveZones(zones.filter((z, i) => i !== Number(remove.dataset.zoneRemove)));
             } else if (button.id === 'zoneHereBtn' || button.id === 'zoneMapBtn') {
-                zoneMessage(button.id === 'zoneHereBtn' ? 'Finding where you are…' : '');
-                const at = button.id === 'zoneHereBtn' ? await here() : ctx.mapCenter();
-                await saveZones([...zones, { lat: at.lat, lng: at.lng, radiusM: Number($('zoneRadius').value), label: $('zoneLabel').value }]);
+                const label = $('zoneLabel').value;
+                let zone;
+                if (button.id === 'zoneHereBtn') {
+                    zoneMessage('Finding where you are…');
+                    zone = { ...(await here()), radiusM: Number($('zoneRadius').value) };
+                } else {
+                    zoneMessage('');
+                    zone = await ctx.drawZone();
+                    if (!zone) return;
+                }
+                await saveZones([...zones, { ...zone, label }]);
                 zoneMessage('Privacy zone added.', 'success');
             }
         } catch (error) {
@@ -409,8 +420,8 @@ export function startProfile(ctx) {
             ${Object.keys(shared).length ? `<div class="team-note">${valuesText(shared)}</div>` : ''}
             ${teamValues ? `<div class="team-note"><small>Shared with teammates:</small><br>${valuesText(teamValues)}</div>` : ''}
             ${uid !== mine && team && team === ctx.teamOf(mine) && !state.unlocked ? '<div class="quest-meta">Unlock your private details (Profile) to see what they share with teammates.</div>' : ''}
-            <h4>Quilt</h4>
-            ${quiltHtml(ctx.patchesOf('player', uid))}`;
+            <h4>Tapestry</h4>
+            ${tapestryHtml(ctx.patchesOf('player', uid))}`;
         $('playerCard').showModal();
     }
     $('playerCardCloseBtn').addEventListener('click', () => $('playerCard').close());

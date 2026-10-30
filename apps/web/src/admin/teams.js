@@ -79,7 +79,7 @@ export function renderTeams() {
             <details class="admin-team ${team.dissolved ? 'dissolved' : ''}" data-team="${team.id}" ${openTeams.has(team.id) ? 'open' : ''}>
                 <summary>
                     <span class="admin-team-name">${escapeHtml(team.name)}</span>${flag(team.name)}
-                    <span class="chip-rule">${team.dissolved ? 'Dissolved' : team.joinPolicy === 'invite' ? 'Invite only' : 'Open'}</span>
+                    <span class="chip-rule">${team.dissolved ? 'Dissolved' : team.joinPolicy === 'invite' ? 'Invite only' : 'Open'}</span>${team.paid ? '<span class="chip-rule">Paid</span>' : ''}
                     <span class="quest-meta">${members.length} member${members.length === 1 ? '' : 's'} · captain ${escapeHtml(captain ? playerLabel(captain) : 'none yet: the first to join leads')}</span>
                 </summary>
                 <div class="admin-team-stats">
@@ -98,7 +98,9 @@ export function renderTeams() {
                     </div>` : '<div class="quest-meta">No members</div>'}
                 ${pending.length ? `<div class="team-note">Invited, waiting for an answer: ${pending.map(i => `${escapeHtml(playerLabel(i.toUserId))} <small>(${escapeHtml(date(i.createdAt))})</small>`).join(', ')}</div>` : ''}
                 ${quests.length ? `<div class="team-note">Quests entered: ${quests.map(({ q, status, count }) => `${escapeHtml(q.title)} <small>(${count} entered · ${status})</small>`).join(', ')}</div>` : ''}
-                ${!team.dissolved ? `<div class="admin-team-actions"><button class="small cancel" data-dissolve="${team.id}">Dissolve team</button></div>` : ''}
+                ${!team.dissolved ? `<div class="admin-team-actions">
+                    <button class="small secondary" data-paid="${team.id}">${team.paid ? 'Remove paid features' : 'Give paid features'}</button>
+                    <button class="small cancel" data-dissolve="${team.id}">Dissolve team</button></div>` : ''}
             </details>`;
     }).join('');
 
@@ -149,6 +151,24 @@ for (const id of ['adminTeamList', 'teamlessPlayers']) {
         openPlayer(link.dataset.openPlayer);
     });
 }
+
+// Paid features (Settings → Paid features) for one team; nothing is charged yet
+$('adminTeamList').addEventListener('click', async (e) => {
+    const button = e.target.closest('[data-paid]');
+    if (!button) return;
+    e.preventDefault();
+    const team = state.teams[button.dataset.paid];
+    if (!team) return;
+    const reason = prompt(`${team.paid ? 'Remove paid features from' : 'Give paid features to'} ${team.name}?\n\nReason (recorded in the audit log):`);
+    if (reason === null) return;
+    button.disabled = true;
+    try {
+        await services.identity.teams.adminSetPaid(button.dataset.paid, !team.paid, reason);
+    } catch (error) {
+        alert('Could not change it: ' + error.message);
+        button.disabled = false;
+    }
+});
 
 $('adminTeamList').addEventListener('click', async (e) => {
     const button = e.target.closest('[data-dissolve]');

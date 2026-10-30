@@ -209,6 +209,8 @@ class QuestRules {
 
   // 'team:<id>' or 'player:<id>'; team quests skip players without a team
   static participantKey(quest, playerId, teamId) {
+    // A captain's quest for their own team (team-quests.js): only what members did for that team counts
+    if (quest.teamId && teamId !== quest.teamId) return null;
     if (quest.participants === 'teams') return teamId ? `team:${teamId}` : null;
     return playerId ? `player:${playerId}` : null;
   }

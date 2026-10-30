@@ -63,6 +63,24 @@ function claimPatches(outcome, signature) {
 }
 
 /**
+ * The most patches one activity can earn (settings/game.maxPatchesPerActivity); null for no limit
+ */
+function maxPatchesPerActivity(settings) {
+  const n = Number(settings && settings.maxPatchesPerActivity);
+  return Number.isInteger(n) && n >= 1 && n <= 20 ? n : null;
+}
+
+/**
+ * Rarest first, for the cap: the longest race distance first, then quests, firsts, and the biggest
+ * loop (a personal best update) last
+ */
+function rarestFirst(list) {
+  const km = id => (LOOP_DISTANCES.find(d => d.id === id) || {}).km || 0;
+  const group = p => (km(p.id) ? 0 : p.id.startsWith('quest-') ? 1 : p.id.startsWith('first-') ? 2 : 3);
+  return [...list].sort((a, b) => group(a) - group(b) || km(b.id) - km(a.id));
+}
+
+/**
  * A team's patches: its first land, and land milestones (its score, km²)
  */
 function teamPatches({ claimed, score }) {
@@ -74,4 +92,4 @@ function teamPatches({ claimed, score }) {
   return out;
 }
 
-export { LOOP_DISTANCES, VERIFIED_OVER_KM, TEAM_LAND_KM2, FIRSTS, first as firstPatch, claimPatches, teamPatches };
+export { LOOP_DISTANCES, VERIFIED_OVER_KM, TEAM_LAND_KM2, FIRSTS, first as firstPatch, claimPatches, teamPatches, maxPatchesPerActivity, rarestFirst };

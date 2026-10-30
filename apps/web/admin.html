@@ -282,6 +282,31 @@
                 </form>
             </div>
             <div class="admin-card admin-narrow">
+                <h3>Teams, patches and paid features</h3>
+                <form id="limitsForm">
+                    <label class="field">Most players in a team
+                        <input type="number" id="maxTeamSizeInput" min="2" max="100" step="1" required />
+                    </label>
+                    <p class="quest-meta">A full team can't take anyone else (joining, invitations or accepting one). Teams already over the limit keep their members. Default <span id="defaultTeamSize">10</span>.</p>
+                    <label class="field">Most patches from one activity
+                        <input type="number" id="maxPatchesInput" min="1" max="20" step="1" placeholder="No limit" />
+                    </label>
+                    <p class="quest-meta">Leave empty for no limit. When an activity earns more, the rarest are kept: the longest race distance first, then quests, firsts, and the biggest-loop update. The rest can still be earned by a later activity.</p>
+                    <h4>Paid features</h4>
+                    <p class="quest-meta">Nothing is charged yet: "Paid teams only" means teams you mark as paid on the Teams page.</p>
+                    <label class="field">Captains' team quests
+                        <select id="captainQuestsInput">
+                            <option value="off">Off</option>
+                            <option value="free">On for every team (free)</option>
+                            <option value="paid">Paid teams only</option>
+                        </select>
+                    </label>
+                    <label class="check"><input type="checkbox" id="paymentsEnabledInput" /> Quest entry fees are charged (off: every entry is free while testing)</label>
+                    <button type="submit" class="small finish">Save</button>
+                    <div id="limitsMessage" class="message"></div>
+                </form>
+            </div>
+            <div class="admin-card admin-narrow">
                 <h3>Activity categories</h3>
                 <p class="quest-meta">Players choose one when they start (imports use the kind the other app recorded). Each has its own top speed: faster than this for a minute and the activity doesn't claim land or count for quests. Untick to stop offering one.</p>
                 <form id="categoriesForm">

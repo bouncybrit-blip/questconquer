@@ -84,10 +84,10 @@ describe('patch rules', () => {
   });
 });
 
-describe('quilts', () => {
+describe('tapestries', () => {
   const patch = (ownerId, patchId, earnedMonth = '2026-10') => ({ ownerType: 'player', ownerId, patchId, earnedMonth });
 
-  test('every patch in a quilt has its own fabric, and keeps it as the quilt grows', () => {
+  test('every patch in a tapestry has its own fabric, and keeps it as the tapestry grows', () => {
     const many = Array.from({ length: 60 }, (_, i) => patch('pat', `award-${i}`, `2026-${String(1 + (i % 9)).padStart(2, '0')}`));
     const fabrics = assignFabrics(many);
     expect(new Set(many.map(p => fabrics.get(`player_pat_${p.patchId}`))).size).toBe(60);
@@ -95,7 +95,7 @@ describe('quilts', () => {
     for (const p of many) expect(grown.get(`player_pat_${p.patchId}`)).toBe(fabrics.get(`player_pat_${p.patchId}`));
   });
 
-  test('players and teams have quilts of their own', () => {
+  test('players and teams have tapestries of their own', () => {
     const fabrics = assignFabrics([patch('pat', 'first-loop'), { ...patch('t1', 'first-loop'), ownerType: 'team' }]);
     expect([...fabrics.keys()].sort()).toEqual(['player_pat_first-loop', 'team_t1_first-loop']);
   });

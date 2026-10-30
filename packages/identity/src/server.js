@@ -3,7 +3,9 @@
  *
  * API identity v1 (operations, all for signed-in players):
  *   team.create { name, joinPolicy }     → { teamId }      the creator becomes captain
- *   team.join { teamId }                 → { teamId }      open teams, or invite-only teams you're invited to
+ *   team.join { teamId }                 → { teamId }      open teams, or invite-only teams you're invited to;
+ *                                         a full team (settings/game.maxTeamSize, default 10) takes no one else,
+ *                                         by joining, invitation or accepting one
  *   team.leave {}                        → { teamId: null } a lone captain leaving dissolves the team
  *   team.invite { toUserId }             → { invited }     captain only
  *   team.cancelInvite { inviteId }       → { cancelled }   captain (or whoever sent it)
@@ -15,6 +17,7 @@
  *   team.adminCreate { name, joinPolicy, captainId? } → { teamId }   organisers; without a captain, the
  *                                         first player to join becomes captain
  *   team.adminDissolve { teamId, reason } → { dissolved }  organisers
+ *   team.adminSetPaid { teamId, paid, reason } → { paid }   organisers: the team gets paid features
  *
  * Questionable (cheeky but allowed) nicknames and team names raise an alert for organisers.
  *
@@ -113,7 +116,7 @@ import * as webauthnLibrary from '@simplewebauthn/server';
 import { ApiError, defineApi, checkContent } from '@questconquer/platform';
 import { PUBLIC_FIELDS, privateField } from './profile-fields.js';
 import { deviceIdOf, verifySignature } from './device-key.js';
-import { captainOf, validateTeamName } from './teams.js';
+import { captainOf, validateTeamName, maxTeamSize } from './teams.js';
 import { validateNickname, isQuestionableName } from './names.js';
 import { PRESENCE_TIMEOUT_MS, validateZones, questingVisibility } from './privacy.js';
 import crypto from 'node:crypto';
@@ -409,6 +412,15 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
   async function logTeamEvent(type, userId, details, context = null) {
     const player = await getPlayer(userId);
     await audit.log({ type, userId, userName: player.name || null, teamId: player.teamId || null, ...details }, context);
+  }
+
+  // A full team takes no one else (settings/game.maxTeamSize); teams already over it keep their members
+  async function assertRoom(team) {
+    const settings = await db.collection('settings').doc('game').get();
+    const limit = maxTeamSize(settings.exists ? settings.data() : null);
+    if ((await membersOf(team.id)).length >= limit) {
+      throw new ApiError('resource-exhausted', `${team.name} is full (${limit} players)`);
+    }
   }
 
   async function loadTeam(teamId) {
@@ -1040,6 +1052,17 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         return { dissolved: true };
       },
 
+      // Paid features (e.g. captains' team quests) for this team; nothing is charged yet
+      'team.adminSetPaid': async ({ teamId, paid, reason }, context) => {
+        await requireOrganiser(context);
+        const team = await loadTeam(teamId);
+        const why = String(reason || '').trim().slice(0, 300);
+        if (why.length < 5) throw new ApiError('invalid-argument', 'Say why (a few words)');
+        await teams().doc(team.id).update({ paid: Boolean(paid) });
+        await logTeamEvent('team_paid', context.uid, { paidTeamId: team.id, teamName: team.name, paid: Boolean(paid), reason: why }, context);
+        return { paid: Boolean(paid) };
+      },
+
       'team.join': withPlayer(async (data, userId, player, log) => {
         const team = await loadTeam(data.teamId);
         if (player.teamId === team.id) return { teamId: team.id };
@@ -1049,6 +1072,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
             throw new ApiError('permission-denied', `${team.name} is invite only: ask the captain to invite you`);
           }
         }
+        await assertRoom(team);
         const fromTeamId = player.teamId || null;
         await leaveCurrentTeam(userId, player);
         await joinTeam(userId, team);
@@ -1072,6 +1096,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         if (target.data().teamId === team.id) throw new ApiError('already-exists', `${target.data().name || 'They'} is already in your team`);
         const pending = await invites().where('toUserId', '==', target.id).where('status', '==', 'pending').get();
         if (pending.docs.some(doc => doc.data().teamId === team.id)) return { invited: true };
+        await assertRoom(team);
         await invites().add({
           teamId: team.id, teamName: team.name, fromUserId: userId, fromName: player.name || null,
           toUserId: target.id, toName: target.data().name || null, status: 'pending', createdAt: Date.now()
@@ -1102,6 +1127,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
           return { teamId: player.teamId || null };
         }
         const team = await loadTeam(invite.data().teamId);
+        await assertRoom(team);
         const fromTeamId = player.teamId || null;
         await leaveCurrentTeam(userId, player);
         await joinTeam(userId, team);

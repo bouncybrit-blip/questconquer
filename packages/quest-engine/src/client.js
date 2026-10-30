@@ -6,6 +6,7 @@
  *   quests.subscribeQuests(cb)   cb([quest])          live
  *   quests.subscribeEntries(cb)  cb([entry])          live
  *   quests.subscribeEvents(cb)   cb([questEvent])     live (flag captures, markers reached)
+ *   quests.createTeamQuest(quest) / quests.cancelTeamQuest(questId)  a captain's quests for their own team
  *   quests.enter(questId) / quests.withdraw(questId)  through the quests API; a team quest without a
  *                                                     team fails with error.details.reason 'needs-team'
  *   quests.loadRecords(questId)  { questEvents, entries } for one quest (e.g. a dry run)
@@ -52,6 +53,9 @@ function createQuestClient({ db, api, patchApi = null }) {
 
     enter: questId => api('entry.enter', { questId }),
     withdraw: questId => api('entry.withdraw', { questId }),
+    // A captain's quests for their own team (team-quests.js)
+    createTeamQuest: quest => api('teamQuest.create', quest),
+    cancelTeamQuest: questId => api('teamQuest.cancel', { questId }),
 
     async loadRecords(questId) {
       const [questEvents, entries] = await Promise.all([

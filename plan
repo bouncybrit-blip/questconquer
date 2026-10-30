@@ -298,8 +298,13 @@ land and flags, with time limits, speed limits and live standings).
 
 Patches (answers "quest rewards beyond points", decided 28 Oct 2026)
 - Players and teams earn patches and keep them for good, even if the land behind
-  them is later claimed by a rival. Player patches show on their profile and the
-  player card (tap a name); team patches on the team page
+  them is later claimed by a rival. Each patch is a square of its own fabric (no two
+  alike in one tapestry), stitched into the player's or team's tapestry: the
+  Tapestries tab, and the player card (tap a name). Was "quilts" on 29 Oct; renamed
+  tapestries on 30 Oct to fit the questing theme
+- Organisers can cap how many patches one activity earns (admin page; no limit by
+  default). The rarest are kept: the longest race distance, then quests, firsts and
+  the biggest-loop update; the rest can be earned by a later activity (30 Oct)
 - Player patches:
   - Firsts: first loop, first expansion, first team, first quest
   - Loop distance, at typical race distances from 3K to 100K: 3K, 5K, 10K, 15K,
@@ -384,3 +389,35 @@ Account deletion by the player
   - Suspended players (currently can't delete: only appeal), and players under
     investigation: hold deletion until it's resolved?
   - Exporting your data before deleting, and what the privacy policy promises
+
+Private Area (privacy zones) - built on dev 30 Oct
+- Drawn on the map: press the middle and drag outwards, any size from 100 to 500 m
+  (10 m steps), then save or redraw. "Add where I am now" stays, with a size choice;
+  "middle of the map" is gone
+- Remove a zone: on Profile → Location privacy (land claimed there so far stays private)
+
+Team functions and limits - built on dev 30 Oct
+- Team size: up to 10 players by default (admin page: 2 to 100). A full team takes
+  no one else (joining, invitations, accepting one); teams already over keep members
+- Captains' quests inside the team (Team page): what counts (distance, activities or
+  territory gained), most-when-it-ends or a target, 1 day to 4 weeks, starting now;
+  up to 5 at a time; the captain can cancel one. Only members' activities for the
+  team count, ranked against each other. No quest points, patches or wins/losses, so
+  they can't be farmed. Other teams don't see them in the app (the quest data is
+  readable by any signed-in player, like every quest)
+- A pay-to-use feature: off / free for every team / paid teams only (organisers mark
+  a team as paid on the admin Teams page, with a reason, audited). Off by default.
+  Nothing is charged yet: real payment is still to build
+- To decide: whether captain quests should give a patch of their own, and the price
+
+Admin page - built on dev 30 Oct (Settings → Teams, patches and paid features)
+- Most players in a team; most patches from one activity (rarest first); captains'
+  team quests (off / free / paid teams only); quest entry fees charged on or off
+  (the existing payments switch, now on the page). Every change is in the audit log
+
+Tapestry theme - built on dev 30 Oct
+- Team land on the map is in the team's colour with each member's part in its own
+  hatching (angled lines, crossed lines or dots), seen by everyone; tap for the name.
+  The Team page shows each member's hatching next to their name. A member keeps
+  theirs as others join (given out in the order members first claimed land)
+- Quilts renamed tapestries
