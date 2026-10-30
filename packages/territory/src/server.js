@@ -189,14 +189,17 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
           outcome.runoff = startRunoff(tx, { sessionId, userId: session.userId, players, settings, contested: writes.contested, runoffSnaps, now });
         }
         tx.update(sessionRef, { status: 'done', result: clean(outcome), signatureStatus: signature, processedAt: Date.now() });
-        return { outcome, event: writes.event };
-      }).then(async ({ outcome, event }) => {
+        return { outcome, event: writes.event, questReports: writes.questReports };
+      }).then(async ({ outcome, event, questReports }) => {
         // The audit event (with the route and device sealed as personal data) after the claim commits
         if (event) await audit.log(event);
         if (outcome.runoff) {
           await audit.log({ type: 'runoff_started', userId: session.userId, sessionId, runoffId: outcome.runoff.id,
             rivalIds: outcome.runoff.rivalIds, kind: outcome.runoff.kind, area: outcome.contestedArea });
         }
+        // The claim has committed: a problem logging these mustn't mark the activity as failed
+        await auditQuestReports(questReports, session.userId, sessionId, activity.finishedAt)
+          .catch(error => logger.error('Failed to audit quest results', { sessionId, error: error.message }));
         return outcome;
       });
 
@@ -218,6 +221,19 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
         type: 'activity_finish', sessionId, userId: session.userId, userName: player.name || null,
         teamId: player.teamId || null, mode: session.mode, ...result
       });
+    }
+  }
+
+  // One audit event per quest an activity touched. Entry quests only count what entrants did after entering.
+  async function auditQuestReports(reports, userId, sessionId, finishedAt) {
+    for (const report of reports) {
+      const { entryRequired, ...fields } = report;
+      if (entryRequired && fields.questResult === 'counted') {
+        const entries = await db.collection('entries').where('questId', '==', fields.questId).where('userId', '==', userId).get();
+        const entered = entries.docs.some(doc => doc.data().status !== 'withdrawn' && doc.data().enteredAt <= finishedAt);
+        if (!entered) Object.assign(fields, { questResult: 'not_entered', reason: 'The player hadn\'t joined this quest', value: 0, valueText: null });
+      }
+      await audit.log({ type: 'quest_activity', userId, sessionId, ...fields });
     }
   }
 

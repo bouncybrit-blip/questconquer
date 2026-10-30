@@ -244,15 +244,20 @@ class QuestRules {
 
   // Activities that count for this quest under its rules
   static eligibleActivities(quest, records) {
+    return (records.activities || []).filter(a => !this.whyNotEligible(quest, a));
+  }
+
+  // Why this quest's rules leave an activity out, or null if it counts
+  static whyNotEligible(quest, a) {
     const r = quest.rules;
-    return (records.activities || []).filter(a =>
-      a.counted &&
-      this.inWindow(quest, a.timestamp) &&
-      r.modes.includes(a.mode) &&
-      // Activities from before categories count for any category
-      (!(r.categories || []).length || !a.category || r.categories.includes(a.category)) &&
-      (r.maxSpeedMph == null || a.maxSpeedMph == null || a.maxSpeedMph <= r.maxSpeedMph) &&
-      (r.minActivityKm == null || (a.distanceKm || 0) >= r.minActivityKm));
+    if (!a.counted) return 'The activity itself didn\'t count';
+    if (!this.inWindow(quest, a.timestamp)) return 'Finished outside the quest\'s dates';
+    if (!r.modes.includes(a.mode)) return `The quest doesn't count ${a.mode} activities`;
+    // Activities from before categories count for any category
+    if ((r.categories || []).length && a.category && !r.categories.includes(a.category)) return `The quest doesn't count the ${a.category} category`;
+    if (r.maxSpeedMph != null && a.maxSpeedMph != null && a.maxSpeedMph > r.maxSpeedMph) return `Faster than the quest's ${r.maxSpeedMph} mph limit`;
+    if (r.minActivityKm != null && (a.distanceKm || 0) < r.minActivityKm) return `Shorter than the quest's ${r.minActivityKm} km minimum`;
+    return null;
   }
 
   // 'team:<id>' or 'player:<id>'; team quests skip players without a team
@@ -489,6 +494,17 @@ class QuestRules {
       if (best) hits.push({ questId: quest.id, kind: 'marker', markerIndex, userId, teamId: teamId || null, timestamp: best.timestamp });
     });
     return hits;
+  }
+
+  /**
+   * The quest's markers a route passed, in the order it passed them, numbered as on the map (from 1)
+   */
+  static markersPassed(rawQuest, points, times) {
+    const quest = this.normalize(rawQuest);
+    return (quest.map.markers || [])
+      .flatMap((marker, index) => markerPasses(marker, points, times).map(pass => ({ ...pass, number: index + 1 })))
+      .sort((a, b) => a.along - b.along)
+      .map(pass => pass.number);
   }
 
   /**

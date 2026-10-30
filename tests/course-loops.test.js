@@ -128,4 +128,31 @@ describe('loops across sessions', () => {
     expect(standings).toHaveLength(1);
     expect(standings[0]).toMatchObject({ key: 'player:pat', value: 4, rank: 1 });
   });
+
+  test('the audit log says what each activity did for each quest running', async () => {
+    const w = world();
+    const now = Date.now();
+    w.write('players/pat', { name: 'Pat', teamId: null });
+    const running = { ...course, startsAt: now - 100 * H, endsAt: now + H, rules: { modes: ['gps'] } };
+    delete running.id;
+    w.write('quests/loops', { ...running, title: 'Loops' });
+    w.write('quests/test', { ...running, title: 'Test only', rules: { modes: ['click'] } });
+    w.write('quests/joined', { ...running, title: 'Entry', entry: { required: true } });
+    w.write('quests/miles', { title: 'Miles', metric: 'distance', startsAt: running.startsAt, endsAt: running.endsAt, goal: { kind: 'leaderboard' } });
+    w.write('quests/over', { ...running, title: 'Over', endsAt: now - 90 * H });
+    w.write('quests/theirs', { ...running, title: 'Another team', teamId: 'red' });
+
+    await record(w, 'round', 'pat', through(A, B, C, A), H);
+    await record(w, 'part', 'pat', through(A, B), H / 2);
+    const reports = id => Object.fromEntries(w.docs('events').filter(e => e.type === 'quest_activity' && e.sessionId === id).map(e => [e.title, e]));
+
+    const round = reports('round');
+    expect(Object.keys(round).sort()).toEqual(['Entry', 'Loops', 'Miles', 'Test only']);
+    expect(round.Loops).toMatchObject({ userId: 'pat', questId: 'loops', questResult: 'counted', value: 1, valueText: '1 loop', markersPassed: [1, 2, 3, 1] });
+    expect(round['Test only']).toMatchObject({ questResult: 'not_eligible', markersPassed: null });
+    expect(round['Test only'].reason).toMatch(/doesn't count gps/);
+    expect(round.Entry).toMatchObject({ questResult: 'not_entered', value: 0 });
+    expect(round.Miles.questResult).toBe('counted');
+    expect(reports('part').Loops).toMatchObject({ questResult: 'no_progress', value: 0, markersPassed: [1, 2] });
+  });
 });
