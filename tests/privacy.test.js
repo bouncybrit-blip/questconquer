@@ -57,10 +57,12 @@ describe('privacy zones', () => {
     ({ teamId } = await w.identityOp('pat', 'team.create', { name: 'Red Runners' }));
   });
 
-  test('a player sets up to three zones of a set size; only the count goes in the audit log', async () => {
+  test('a player sets up to three zones of 100 to 500 m; only the count goes in the audit log', async () => {
     const home = at(0, 0);
     expect((await errorOf(w.identityOp('pat', 'privacy.setZones', { zones: [{ lat: 95, lng: 0, radiusM: 200 }] }))).code).toBe('invalid-argument');
     expect((await errorOf(w.identityOp('pat', 'privacy.setZones', { zones: [{ lat: home[0], lng: home[1], radiusM: 5000 }] }))).code).toBe('invalid-argument');
+    expect((await errorOf(w.identityOp('pat', 'privacy.setZones', { zones: [{ lat: home[0], lng: home[1], radiusM: 90 }] }))).code).toBe('invalid-argument');
+    expect((await w.identityOp('pat', 'privacy.setZones', { zones: [{ lat: home[0], lng: home[1], radiusM: 270 }] })).zones[0].radiusM).toBe(270);
     const four = Array.from({ length: 4 }, () => ({ lat: home[0], lng: home[1], radiusM: 200 }));
     expect((await errorOf(w.identityOp('pat', 'privacy.setZones', { zones: four }))).code).toBe('invalid-argument');
 

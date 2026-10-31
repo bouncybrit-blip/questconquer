@@ -1,10 +1,10 @@
 /**
- * Drawing quilts (the Quilts tab, the player card, "since your last visit" and the admin page): each
+ * Drawing tapestries (the Tapestries tab, the player card, "since your last visit" and the admin page): each
  * patch is a square of fabric sewn edge to edge with the others. Its fabric (a pattern and colours)
- * is different from every other patch in the same quilt; on it sits a stitched badge in the patch's
+ * is different from every other patch in the same tapestry; on it sits a stitched badge in the patch's
  * colour with its icon or short text, its name, and the month it was earned.
  *
- * Players and teams each have their own quilt. A patch keeps its fabric as the quilt grows: fabrics
+ * Players and teams each have their own tapestry. A patch keeps its fabric as the tapestry grows: fabrics
  * are given out in the order the patches were earned, so a new patch takes one nobody has yet.
  */
 
@@ -60,7 +60,7 @@ function hash(text) {
 const ownerKey = p => `${p.ownerType}_${p.ownerId}`;
 
 /**
- * Give every patch in each owner's quilt a fabric no other patch in that quilt has
+ * Give every patch in each owner's tapestry a fabric no other patch in that tapestry has
  * @returns {Map} `${ownerType}_${ownerId}_${patchId}` → fabric number
  */
 function assignFabrics(patches) {
@@ -75,7 +75,7 @@ function assignFabrics(patches) {
         const earliest = [...list].sort((a, b) => (a.earnedMonth || '').localeCompare(b.earnedMonth || '') || a.patchId.localeCompare(b.patchId));
         for (const p of earliest) {
             let n = hash(p.patchId) % FABRICS;
-            // Every fabric taken (a very full quilt): repeats are allowed
+            // Every fabric taken (a very full tapestry): repeats are allowed
             for (let tries = 0; used.has(n) && tries < FABRICS; tries++) n = (n + 1) % FABRICS;
             used.add(n);
             fabrics.set(`${owner}_${p.patchId}`, n);
@@ -102,16 +102,16 @@ function patchHtml(p, fabric = hash(p.patchId) % FABRICS) {
 }
 
 /**
- * A quilt of patches
+ * A tapestry of patches
  * @param {Array} list - the patches to show
  * @param {string} empty - what to say when there are none
- * @param {Array} all - every patch of the same owners, so a patch shows its fabric from the whole quilt
+ * @param {Array} all - every patch of the same owners, so a patch shows its fabric from the whole tapestry
  *                      (e.g. new patches since your last visit)
  */
-function quiltHtml(list, empty = 'No patches yet.', all = list) {
+function tapestryHtml(list, empty = 'No patches yet.', all = list) {
     if (!list.length) return `<div class="quest-meta">${escapeHtml(empty)}</div>`;
     const fabrics = assignFabrics([...all, ...list.filter(p => !all.includes(p))]);
-    return `<div class="quilt">${sortPatches(list).map(p => patchHtml(p, fabrics.get(`${ownerKey(p)}_${p.patchId}`))).join('')}</div>`;
+    return `<div class="tapestry">${sortPatches(list).map(p => patchHtml(p, fabrics.get(`${ownerKey(p)}_${p.patchId}`))).join('')}</div>`;
 }
 
-export { patchHtml, quiltHtml, sortPatches, assignFabrics };
+export { patchHtml, tapestryHtml, sortPatches, assignFabrics };

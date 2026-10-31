@@ -183,6 +183,7 @@
                             <label class="field">Max speed (<span id="bSpeedUnit">km/h</span>) <input type="number" id="bMaxSpeed" min="1" step="0.5" placeholder="game limit" /></label>
                             <label class="field">Min activity (<span id="bMinUnit">km</span>) <input type="number" id="bMinKm" min="0" step="0.1" placeholder="none" /></label>
                         </div>
+                        <label class="check" id="bReverseRow"><input type="checkbox" id="bAllowReverse" /> Allow the course in reverse (either way round, players can change direction between loops)</label>
                         <label class="field" id="bOrderRow">Markers count
                             <select id="bMarkerOrder">
                                 <option value="any">in any order</option>
@@ -279,6 +280,43 @@
                     <p class="quest-meta">The loops in an activity must measure at least this far around in total, and an expansion must be at least this far walked. Default <span id="defaultPerimeter">3</span> km.</p>
                     <button type="submit" class="small finish">Save settings</button>
                     <div id="settingsMessage" class="message"></div>
+                </form>
+            </div>
+            <div class="admin-card admin-narrow">
+                <h3>Teams, patches and paid features</h3>
+                <form id="limitsForm">
+                    <label class="field">Most players in a team
+                        <input type="number" id="maxTeamSizeInput" min="2" max="100" step="1" required />
+                    </label>
+                    <p class="quest-meta">A full team can't take anyone else (joining, invitations or accepting one). Teams already over the limit keep their members. Default <span id="defaultTeamSize">10</span>.</p>
+                    <label class="field">Most patches from one activity
+                        <input type="number" id="maxPatchesInput" min="1" max="20" step="1" placeholder="No limit" />
+                    </label>
+                    <p class="quest-meta">Leave empty for no limit. When an activity earns more, the rarest are kept: the longest race distance first, then quests, firsts, and the biggest-loop update. The rest can still be earned by a later activity.</p>
+                    <h4>Paid features</h4>
+                    <p class="quest-meta">Nothing is charged yet: "Paid teams only" means teams you mark as paid on the Teams page.</p>
+                    <label class="field">Captains' team quests
+                        <select id="captainQuestsInput">
+                            <option value="off">Off</option>
+                            <option value="free">On for every team (free)</option>
+                            <option value="paid">Paid teams only</option>
+                        </select>
+                    </label>
+                    <div class="inline-fields">
+                        <label class="field">Price of captains' team quests <input type="number" id="captainPriceInput" min="0" max="10000" step="0.01" placeholder="Not set" /></label>
+                        <label class="field">Currency <input type="text" id="captainPriceCurrency" value="USD" maxlength="3" /></label>
+                        <label class="field">Charged
+                            <select id="captainPricePer">
+                                <option value="month">Per month</option>
+                                <option value="year">Per year</option>
+                                <option value="once">One payment</option>
+                            </select>
+                        </label>
+                    </div>
+                    <p class="quest-meta">Captains of teams that aren't paid see this price under "Paid teams only". Leave it empty if there's no price yet.</p>
+                    <label class="check"><input type="checkbox" id="paymentsEnabledInput" /> Quest entry fees are charged (off: every entry is free while testing)</label>
+                    <button type="submit" class="small finish">Save</button>
+                    <div id="limitsMessage" class="message"></div>
                 </form>
             </div>
             <div class="admin-card admin-narrow">

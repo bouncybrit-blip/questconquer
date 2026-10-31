@@ -8,6 +8,10 @@
  *                                                          puts them on the player's list (activities
  *                                                          count either way)
  *   entry.withdraw { questId } → { entered: false }
+ *   teamQuest.create { title, description, metric, goal, startsAt, endsAt, units } → { questId }
+ *                              a captain's quest for their own team (team-quests.js), when the admin
+ *                              page allows it for the team; up to MAX_TEAM_QUESTS not yet ended
+ *   teamQuest.cancel { questId } → { cancelled }   the team's captain (or whoever built it, while captain)
  *
  * Server-side, for the game and the scheduler:
  *   allQuests()                    every quest definition (the game checks claims and activities against them)
@@ -33,6 +37,7 @@
 import { ApiError, defineApi, clean } from '@questconquer/platform';
 import { QuestRules, QUEST_METRICS, QUEST_SETTLE_GRACE_MS } from './quest-rules.js';
 import { questPatch } from './patches.js';
+import { captainQuestsAllowed, buildTeamQuest, MAX_TEAM_QUESTS } from './team-quests.js';
 
 /**
  * @param {Object} deps
@@ -110,9 +115,43 @@ function createQuestService({ db, identity, audit, settings = async () => ({}), 
           questId: quest.id, title: quest.title || null
         }, context);
         return { entered: false };
+      },
+
+      'teamQuest.create': async (payload, context) => {
+        const { team } = await captainsTeam(context.uid);
+        const allowed = captainQuestsAllowed(team, await settings());
+        if (!allowed.ok) throw new ApiError('failed-precondition', allowed.why);
+        const now = Date.now();
+        const current = (await quests().where('teamId', '==', team.id).get()).docs.filter(d => d.data().endsAt > now);
+        if (current.length >= MAX_TEAM_QUESTS) throw new ApiError('resource-exhausted', `Up to ${MAX_TEAM_QUESTS} team quests at a time: wait for one to end, or cancel one`);
+        const { quest, problems } = buildTeamQuest(payload || {}, team, context.uid, now);
+        if (problems) throw new ApiError('invalid-argument', problems[0], { problems });
+        const ref = await quests().add(clean(quest));
+        await audit.log({ type: 'team_quest_create', userId: context.uid, teamId: team.id, questId: ref.id, title: quest.title,
+          metric: quest.metric, window: { startsAt: quest.startsAt, endsAt: quest.endsAt } }, context);
+        return { questId: ref.id };
+      },
+
+      'teamQuest.cancel': async ({ questId }, context) => {
+        const { team } = await captainsTeam(context.uid);
+        const quest = await loadQuest(questId);
+        if (quest.teamId !== team.id) throw new ApiError('permission-denied', 'Only your own team\'s quests');
+        await quests().doc(quest.id).delete();
+        await audit.log({ type: 'team_quest_cancel', userId: context.uid, teamId: team.id, questId: quest.id, title: quest.title || null }, context);
+        return { cancelled: true };
       }
     }
   });
+
+  // The team the caller captains (a captain's own quests)
+  async function captainsTeam(userId) {
+    const player = await identity.getPlayer(userId);
+    const doc = player.teamId ? await db.collection('teams').doc(player.teamId).get() : null;
+    if (!doc || !doc.exists || doc.data().dissolved) throw new ApiError('failed-precondition', 'Join a team first');
+    const team = { id: doc.id, ...doc.data() };
+    if ((team.captainId || team.founder) !== userId) throw new ApiError('permission-denied', 'Only the team captain builds team quests');
+    return { team, player };
+  }
 
   // --- Standings, points and outcomes ---
 
@@ -181,13 +220,14 @@ function createQuestService({ db, identity, audit, settings = async () => ({}), 
       for (const [id, data] of rows.slice(i, i + 400)) batch.set(db.collection('questResults').doc(id), data, { merge: true });
       await batch.commit();
     }
-    // Patches: everyone who took part (upgraded for completing or winning), and teams in team quests
+    // Patches: everyone who took part (upgraded for completing or winning), and teams in team quests.
+    // A captain's quest inside the team (team-quests.js) gives the players theirs, never the team one
     if (patches) {
       for (const [, data] of rows) {
         await patches.award('player', data.userId, questPatch(quest, data.outcome));
         await patches.award('player', data.userId, { id: 'first-quest', label: 'First quest', icon: '🏁', colour: '#2563eb', detail: 'Took part in a quest', level: 1 });
       }
-      if (quest.participants === 'teams') {
+      if (quest.participants === 'teams' && !quest.teamId) {
         for (const row of standings) {
           const teamId = QuestRules.teamFromKey(row.key);
           if (teamId) await patches.award('team', teamId, questPatch(quest, cancelled ? 'cancelled' : outcomeOf[row.key] || 'took_part'));
@@ -321,6 +361,7 @@ function createQuestService({ db, identity, audit, settings = async () => ({}), 
           questId: quest.id, key: outcome.key, outcome: outcome.outcome,
           players: Object.keys(outcome.contributors || {}), timestamp: now
         }));
+        if (quest.teamId) continue;   // a captain's quest inside the team: no wins or losses on the scoreboard
         const counted = QuestRules.outcomeTotals([[outcome]]);
         for (const table of ['players', 'teams']) {
           for (const [id, row] of Object.entries(counted[table])) {

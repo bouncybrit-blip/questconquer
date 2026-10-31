@@ -93,7 +93,7 @@
             <button data-tab="team">Team <span id="teamBadge" class="badge"></span></button>
             <button data-tab="ranks" class="mobile-only">Ranks</button>
             <button data-tab="quests">Quests <span id="questBadge" class="badge"></span></button>
-            <button data-tab="quilts">Quilts</button>
+            <button data-tab="tapestries">Tapestries</button>
             <button data-tab="profile">Profile</button>
             <button data-tab="help">Help</button>
         </nav>
@@ -187,12 +187,12 @@
             <div id="deleteAccountMessage" class="message"></div>
         </section>
 
-        <!-- Quilts: your patches and your team's, sewn into quilts (patches-view.js) -->
-        <section id="tab-quilts" class="tab">
-            <h3>Your quilt</h3>
-            <p class="quest-meta">Every patch you earn is sewn in: firsts, loops at race distances, your biggest loop and quests. Other players see it when they tap your name.</p>
-            <div id="playerQuilt"></div>
-            <div id="teamQuilt"></div>
+        <!-- Tapestries: your patches and your team's, stitched into tapestries (patches-view.js) -->
+        <section id="tab-tapestries" class="tab">
+            <h3>Your tapestry</h3>
+            <p class="quest-meta">Every patch you earn is woven in: firsts, loops at race distances, your biggest loop and quests. Other players see it when they tap your name.</p>
+            <div id="playerTapestry"></div>
+            <div id="teamTapestry"></div>
         </section>
 
         <section id="tab-quests" class="tab">
@@ -245,6 +245,15 @@
             </details>
 
             <h4>Teams and scoring</h4>
+            <details><summary>How big can a team be?</summary>
+                <p>Up to <span class="rule-team-size">10</span> players (organisers set the limit). A full team can't take anyone else until someone leaves.</p>
+            </details>
+            <details><summary>Who claimed which part of my team's land?</summary>
+                <p>Team land is in the team's colour, and each member's part has its own hatching (lines or dots), the same for everyone. Tap the land for the member's name; the Team page shows each member's hatching next to their name.</p>
+            </details>
+            <details><summary>Can our captain set quests just for the team?</summary>
+                <p>When organisers switch it on, captains can set quests inside the team on the Team page (for example most km this week). Every member's activities count, ranked against each other. Everyone who takes part earns their own patch (upgraded for completing or winning). There are no quest points, team patches or wins on the scoreboard.</p>
+            </details>
             <details><summary>Can I lose land to my teammates?</summary>
                 <p>No. You can't claim a teammate's land. To go after it, leave the team first: betrayal is allowed.</p>
             </details>
@@ -279,7 +288,10 @@
 
             <h4>Quests</h4>
             <details><summary>How do quests work?</summary>
-                <p>Organisers publish time-limited quests: most territory gained, most distance, markers reached, capture the flag. Each quest card explains its rules under "How this quest works". Distance counts from every valid activity, whether or not it claimed land.</p>
+                <p>Organisers publish time-limited quests: most territory gained, most distance, markers reached, loops of a course, capture the flag. Each quest card explains its rules under "How this quest works". Distance counts from every valid activity, whether or not it claimed land.</p>
+            </details>
+            <details><summary>How do loop count quests work?</summary>
+                <p>Pass the course's markers in order and come back to the first to complete one loop, then go round again. Every complete loop counts: three on Monday and one on Tuesday makes four. If the quest allows it, you can go either way round. A loop has to be finished in the activity it started in.</p>
             </details>
             <details><summary>How does capture the flag work?</summary>
                 <p>Enclose a 🚩 in your (or your team's) land to hold it. Depending on the quest, the longest total hold wins, or whoever holds it when the quest ends.</p>
@@ -287,10 +299,10 @@
 
             <h4>Patches</h4>
             <details><summary>How do I earn patches?</summary>
-                <p>Patches are yours to keep, even if a rival later claims the land behind them. Each one is a square of its own fabric, sewn into your quilt (the Quilts tab); your team has its own quilt. You earn them for your first loop, expansion, team and quest; for loops at race distances (3K, 5K, 10K, 15K, 10 mile, half marathon, 25K, 30K, marathon, 50K, 50 mile and 100K, measured around the loop); for your biggest loop; and for every quest you take part in, upgraded when you complete or win it. Loops over 20 km only count when recorded in the app on your own phone (its signature proves the route). Teams earn patches too: their first land, land milestones and team quests.</p>
+                <p>Patches are yours to keep, even if a rival later claims the land behind them. Each one is a square of its own fabric, stitched into your tapestry (the Tapestries tab); your team has its own tapestry. Organisers may limit how many patches one activity earns: the rarest come first, and the rest can still be earned by a later activity. You earn them for your first loop, expansion, team and quest; for loops at race distances (3K, 5K, 10K, 15K, 10 mile, half marathon, 25K, 30K, marathon, 50K, 50 mile and 100K, measured around the loop); for your biggest loop; and for every quest you take part in, upgraded when you complete or win it. Loops over 20 km only count when recorded in the app on your own phone (its signature proves the route). Teams earn patches too: their first land, land milestones and team quests.</p>
             </details>
             <details><summary>Who can see my patches?</summary>
-                <p>Every player: your quilt is on your player card when someone taps your name. Each shows the month you earned it, never the day or time.</p>
+                <p>Every player: your tapestry is on your player card when someone taps your name. Each shows the month you earned it, never the day or time.</p>
             </details>
 
             <h4>Privacy</h4>
@@ -298,7 +310,7 @@
                 <p>Your nickname, your team, your land on the map, and your scores and quest results. Not your email, your real name, your routes, when you started or which device you used. Whether you're out right now is shown by name only if you choose (Profile → Location privacy). Otherwise others just see how many players are out.</p>
             </details>
             <details><summary>Can I keep land near my home private?</summary>
-                <p>Yes: set up to three privacy zones in Profile → Location privacy. Land you claim inside one counts for you and your team, but nobody else sees it on the map, and rivals can't claim it. Only you can see your zones.</p>
+                <p>Yes: set up to three privacy zones in Profile → Location privacy. Draw one on the map (press its middle and drag outwards, 100 to 500 m), or add one where you are. Land you claim inside one counts for you and your team, but nobody else sees it on the map, and rivals can't claim it. Only you can see your zones.</p>
             </details>
             <details><summary>Who can see my email and other private details?</summary>
                 <p>Your email, your real name, the device and network you play from, and the copies of your routes kept for checking disputes are stored encrypted. Organisers can only see them for a stated reason, after confirming with their passkey, and every time they do it's recorded. Nicknames and team names can't contain swearing, slurs or sexual terms. <a href="privacy.html" id="privacyLink">Read the privacy policy</a>.</p>

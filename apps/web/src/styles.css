@@ -30,6 +30,46 @@ body {
     pointer-events: none;
 }
 
+/* A member's hatching on the team's land (hatching.js) */
+.hatch-swatch {
+    vertical-align: -3px;
+}
+
+/* Drawing a privacy zone: press and drag on the map, the bar says what to do */
+#map.drawing-zone {
+    cursor: crosshair;
+    touch-action: none;
+}
+
+#map.drawing-zone .leaflet-pane > svg path.leaflet-interactive,
+#map.drawing-zone .leaflet-marker-icon.leaflet-interactive {
+    pointer-events: none;
+}
+
+.zone-draw-bar {
+    position: fixed;
+    top: calc(env(safe-area-inset-top, 0px) + 12px);
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(520px, calc(100% - 32px));
+    z-index: 2000;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 12px;
+    background: #fff;
+    border-radius: 10px;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+    font-size: 14px;
+}
+
+.zone-draw-bar button {
+    width: auto;
+    margin: 0;
+}
+
 /* --- Side panel (bottom sheet on phones) --- */
 
 .panel {
@@ -632,6 +672,11 @@ a {
     border-radius: 50%;
     border: 2px solid white;
     box-shadow: 0 0 4px rgba(0,0,0,0.3);
+}
+
+/* Drawing a test route: a click on a map icon is a point on the route, not a popup */
+.leaflet-container.drawing .leaflet-marker-icon.leaflet-interactive {
+    pointer-events: none;
 }
 
 .flag-marker {
@@ -1753,8 +1798,8 @@ ol.dry-run li span {
     width: 100%;
 }
 
-/* Quilts: square patches of fabric sewn edge to edge, each with a stitched badge, its name and month */
-.quilt {
+/* Tapestries: square patches of fabric sewn edge to edge, each with a stitched badge, its name and month */
+.tapestry {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
     margin: 6px 0 14px;

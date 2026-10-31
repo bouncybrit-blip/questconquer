@@ -16,7 +16,8 @@ import { DEFAULT_CATEGORIES, categoryOf } from './activity-categories.js';
 // No quests: claims and activities produce no quest events
 const NO_QUEST_HOOKS = {
   claimEvents: () => [],
-  activityEvents: () => []
+  activityEvents: () => [],
+  activityReports: () => []
 };
 
 const MIN_LEFTOVER_KM2 = 0.001;   // A claim with less than this left after cutting out teammates' land is rejected
@@ -38,7 +39,8 @@ class ClaimEngine {
    *   territories: [{ id, userId, userName, teamId, area, credit, feature }]   (credit: { userId: km² } shared with teammates)
    *   players: { [userId]: { name, teamId } }
    *   quests: [quest]
-   *   questHooks: { claimEvents(quests, feature, ownerId, teamId, now), activityEvents(quests, activity, points, times) }
+   *   questHooks: { claimEvents(quests, feature, ownerId, teamId, now), activityEvents(quests, activity, points, times),
+   *                 activityReports(quests, activity, questEvents, ledger, points, times) }
    *   duplicateGpx: true if this GPX track was already uploaded by the player
    *   categories: the activity categories in use (activity-categories.js); the activity's category sets
    *               its speed limit
@@ -72,7 +74,7 @@ class ClaimEngine {
 
     const writes = {
       territory: null, privateLand: null, playerTotals: {}, claimRecord: null, contested: null, deleteTerritoryIds: [], updateTerritories: [], conflict: null,
-      ledger: [], teamScores: [], questEvents: [], activity: null, event: null
+      ledger: [], teamScores: [], questEvents: [], questReports: [], activity: null, event: null
     };
 
     // --- Rules that void the activity before any claim ---
@@ -116,13 +118,18 @@ class ClaimEngine {
     }
 
     // Quest events from the activity itself (e.g. GPS markers reached), if it counts
+    const markerTimes = times || points.map(() => activity.finishedAt);
     if (writes.activity && counted) {
-      const markerTimes = times || points.map(() => activity.finishedAt);
       for (const event of questHooks.activityEvents(quests, writes.activity, points, markerTimes)) {
         writes.questEvents.push(event);
       }
     }
+    // What it did for each quest running, for the audit log
+    if (writes.activity) {
+      writes.questReports = questHooks.activityReports(quests, writes.activity, writes.questEvents, writes.ledger, points, markerTimes);
+    }
     outcome.markersReached = writes.questEvents.filter(e => e.kind === 'marker').length;
+    outcome.loopsCompleted = writes.questEvents.filter(e => e.kind === 'loop').length;
 
     writes.event = {
       // The device's GPS diagnostics first, so nothing the server sets below can be overwritten

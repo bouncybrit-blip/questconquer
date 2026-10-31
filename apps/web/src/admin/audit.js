@@ -43,6 +43,7 @@ const EVENT_LABELS = {
     team_captain: 'Handed over captaincy',
     team_policy: 'Changed who can join',
     team_dissolve: 'Dissolved team',
+    quest_activity: 'Quest during an activity',
     quest_enter: 'Entered quest',
     quest_withdraw: 'Withdrew from quest',
     quest_created: 'Published quest',
@@ -88,6 +89,13 @@ const GPX_VERDICTS = {
     fails_rules: { label: 'Fails rules', css: 'fail' },
     cannot_claim: { label: 'Can\'t claim', css: 'fail' },
     unreadable: { label: 'Unreadable', css: 'fail' }
+};
+
+const QUEST_RESULTS = {
+    counted: { label: 'Counted', css: 'ok' },
+    no_progress: { label: 'Nothing gained', css: '' },
+    not_eligible: { label: 'Not eligible', css: 'fail' },
+    not_entered: { label: 'Not joined', css: 'fail' }
 };
 
 const OUTCOMES = {
@@ -252,7 +260,7 @@ function outcomeBadge(e) {
         const verdict = GPX_VERDICTS[e.verdict];
         return verdict ? `<span class="badge-outcome ${verdict.css}">${verdict.label}</span>` : '';
     }
-    const outcome = OUTCOMES[e.result];
+    const outcome = e.type === 'quest_activity' ? QUEST_RESULTS[e.questResult] : OUTCOMES[e.result];
     return outcome ? `<span class="badge-outcome ${outcome.css}">${outcome.label}</span>` : '';
 }
 
@@ -289,6 +297,11 @@ function summaryText(e) {
         case 'quest_changed':
         case 'quest_deleted':
             return `${escapeHtml(e.title || e.questId)}${e.action === 'changed' ? ` · ${escapeHtml((e.changedFields || []).join(', '))}` : ''}`;
+        case 'quest_activity': {
+            const passed = e.markersPassed ? ` · markers passed: ${e.markersPassed.length ? escapeHtml(e.markersPassed.join(' → ')) : 'none'}` : '';
+            const gained = e.questResult === 'counted' ? ` · ${escapeHtml(e.valueText || '')}` : '';
+            return `${escapeHtml(e.title || e.questId)}${gained}${passed}${e.reason ? `<div class="reason">${escapeHtml(e.reason)}</div>` : ''}`;
+        }
         case 'quest_enter':
         case 'quest_withdraw':
             return escapeHtml(e.title || e.questId);

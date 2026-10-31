@@ -4,6 +4,16 @@
 
 import { checkNameContent, NOT_ALLOWED } from './names.js';
 
+// Teams are capped (organisers change it on the admin page: settings/game.maxTeamSize)
+const DEFAULT_MAX_TEAM_SIZE = 10;
+const MIN_TEAM_SIZE_LIMIT = 2;
+const MAX_TEAM_SIZE_LIMIT = 100;
+
+function maxTeamSize(settings) {
+  const n = Number(settings && settings.maxTeamSize);
+  return Number.isInteger(n) && n >= MIN_TEAM_SIZE_LIMIT && n <= MAX_TEAM_SIZE_LIMIT ? n : DEFAULT_MAX_TEAM_SIZE;
+}
+
 // Whoever created a team is its captain until they hand over; older teams only have a founder
 function captainOf(team) {
   return team ? (team.captainId || team.founder || null) : null;
@@ -32,4 +42,4 @@ function displayName(player, id) {
   return (player && player.name) || `Player ${String(id || '').slice(0, 4)}`;
 }
 
-export { captainOf, validateTeamName, displayName };
+export { captainOf, validateTeamName, displayName, maxTeamSize, DEFAULT_MAX_TEAM_SIZE, MIN_TEAM_SIZE_LIMIT, MAX_TEAM_SIZE_LIMIT };
