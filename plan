@@ -283,7 +283,11 @@ Players and identity
   count as verified; email-and-password accounts verify by the emailed link. Until then they
   can look around and record, but nothing claims or counts
 - Test accounts: organisers can mark an account as verified without the email (passkey check, a
-  reason, audited, alert, shown on the player's record, can be removed)
+  reason, audited, alert, shown on the player's record, can be removed). Accounts with an
+  unverified email are highlighted in the admin Players list, with the button on the player
+- Organisers must have a verified email of their own (the email link, or Google or Apple sign-in);
+  an organiser's verification doesn't count, and they can't verify themselves. An unverified account
+  added as an organiser in the Firebase console is removed straight away, with a critical alert
 
 ----------------------------------------------------------------
 Privacy

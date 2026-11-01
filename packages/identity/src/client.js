@@ -201,6 +201,7 @@ function createIdentityClient({ firebase, db, auth, api, nativeSignIn = null }) 
       review: (playerId, reason) => withGrant('review', playerId, grantId => api('player.review', { playerId, grantId, reason })),
       suspend: (playerId, reason, message) => withGrant('account', playerId, grantId => api('player.suspend', { playerId, grantId, reason, message })),
       appealReply: (playerId, response) => api('player.appealReply', { playerId, response }),
+      emailStatus: () => api('player.emailStatus'),
       setVerified: (playerId, reason, verified) => withGrant('account', playerId, grantId => api('player.setVerified', { playerId, grantId, reason, verified })),
       unsuspend: (playerId, reason) => withGrant('account', playerId, grantId => api('player.unsuspend', { playerId, grantId, reason }))
     },

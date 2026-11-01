@@ -52,6 +52,7 @@ const EVENT_LABELS = {
     nickname_change: 'Changed nickname',
     admin_granted: '⚠ Organiser rights granted',
     admin_removed: '⚠ Organiser rights removed',
+    admin_refused: '⚠ Organiser refused: email not verified',
     passkey_added: '⚠ Passkey added',
     passkey_removed: '⚠ Passkey removed',
     step_up: 'Confirmed with passkey',
@@ -331,6 +332,7 @@ function summaryText(e) {
         case 'player_unsuspended':
         case 'account_verified':
         case 'account_unverified':
+        case 'admin_refused':
             return `${escapeHtml(e.targetName || playerName(e.targetUserId))}<div class="reason">${escapeHtml(e.reason || '')}</div>`;
         case 'alert_update':
             return `${escapeHtml(e.alertType || '')} → ${escapeHtml(e.status || '')}${e.note ? `<div class="reason">${escapeHtml(e.note)}</div>` : ''}`;
