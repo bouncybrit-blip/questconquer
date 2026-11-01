@@ -361,11 +361,12 @@ class TerritoryLib {
 
   /**
    * Validate a route and build its territory: it must close at least one loop
-   * somewhere, and its loops must measure at least MIN_PERIMETER_KM around
+   * somewhere, and its loops must measure at least the minimum around
    * @param {Array<Array>} points - [lat, lng] route points
+   * @param {number} minLoopKm - the minimum (the activity's category can have its own)
    * @returns {Object} { valid, errors, territory }
    */
-  static validateRoute(points) {
+  static validateRoute(points, minLoopKm = RULES.MIN_PERIMETER_KM) {
     if (points.length < 3) {
       return { valid: false, errors: ['Need at least 3 points'], territory: null };
     }
@@ -374,8 +375,8 @@ class TerritoryLib {
     const territory = this.buildTerritory(points);
     if (!territory || territory.loops === 0) {
       errors.push(`No loop: your route must cross itself or come back within ${RULES.CLOSURE_TOLERANCE_M}m of where it has been`);
-    } else if (territory.loopPerimeterKm < RULES.MIN_PERIMETER_KM) {
-      errors.push(`Loop too short: ${territory.loopPerimeterKm.toFixed(2)} km around (minimum ${RULES.MIN_PERIMETER_KM} km)`);
+    } else if (territory.loopPerimeterKm < minLoopKm) {
+      errors.push(`Loop too short: ${territory.loopPerimeterKm.toFixed(2)} km around (minimum ${minLoopKm} km)`);
     }
 
     return { valid: errors.length === 0, errors, territory };

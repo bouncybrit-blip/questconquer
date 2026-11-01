@@ -3,7 +3,12 @@
  * own top speed, so a road cyclist isn't voided at 15 mph and a "walk" can't be done on a bike.
  * Organisers change the list and the limits on the admin page (settings/game.categories); without
  * that, DEFAULT_CATEGORIES apply. Imports use the category the other app recorded.
+ *
+ * A category can also have its own minimum loop (minLoopKm), so a dog walk can claim land without
+ * covering 3 km; without one, the game's minimum loop applies. It also sets the expansion minimum.
  */
+
+import { RULES } from './territory-lib.js';
 
 const DEFAULT_CATEGORIES = [
   { id: 'walk', label: 'Walk or hike', maxSpeedMph: 8 },
@@ -43,12 +48,12 @@ const GPX_WORDS = [
 /**
  * The categories in use: the organisers' list if it's valid, otherwise the defaults
  * @param {Object|null} settings - settings/game
- * @returns {Array} [{ id, label, maxSpeedMph }]
+ * @returns {Array} [{ id, label, maxSpeedMph, minLoopKm? }]
  */
 function activityCategories(settings) {
   const list = settings && Array.isArray(settings.categories) ? settings.categories : null;
   const valid = (list || []).filter(c => c && /^[a-z0-9-]{1,30}$/.test(c.id) && c.label && c.maxSpeedMph > 0 && c.enabled !== false);
-  return valid.length ? valid.map(c => ({ id: c.id, label: String(c.label), maxSpeedMph: Number(c.maxSpeedMph) })) : DEFAULT_CATEGORIES;
+  return valid.length ? valid.map(c => ({ id: c.id, label: String(c.label), maxSpeedMph: Number(c.maxSpeedMph), ...(Number(c.minLoopKm) > 0 ? { minLoopKm: Number(c.minLoopKm) } : {}) })) : DEFAULT_CATEGORIES;
 }
 
 /**
@@ -59,6 +64,11 @@ function categoryOf(id, categories = DEFAULT_CATEGORIES) {
   return categories.find(c => c.id === id)
     || categories.find(c => c.id === DEFAULT_CATEGORY)
     || DEFAULT_CATEGORIES.find(c => c.id === DEFAULT_CATEGORY);
+}
+
+// The minimum loop for a category: its own, or the game's
+function minLoopKmOf(category) {
+  return category && Number(category.minLoopKm) > 0 ? Number(category.minLoopKm) : RULES.MIN_PERIMETER_KM;
 }
 
 function categoryFromStrava(sportType) {
@@ -72,4 +82,4 @@ function categoryFromGpxType(type) {
   return found ? found[0] : null;
 }
 
-export { DEFAULT_CATEGORIES, DEFAULT_CATEGORY, activityCategories, categoryOf, categoryFromStrava, categoryFromGpxType };
+export { DEFAULT_CATEGORIES, DEFAULT_CATEGORY, activityCategories, categoryOf, minLoopKmOf, categoryFromStrava, categoryFromGpxType };

@@ -108,6 +108,8 @@ Valid activities
   swim 5. Organisers set the categories and limits on the admin page. Averaging over the
   category's top speed across any 60-second stretch voids the activity (no land, no quest
   distance)
+- A category can have its own minimum loop, which also sets its expansion minimum, so a long
+  walk (say, walking the dog) can claim land. Without one, the game's minimum loop applies
 
 Conflict resolution
 - Simultaneous claims: otherwise claims keep the order the server processes them. A new
@@ -633,11 +635,6 @@ To fix before a real launch (trust and cheating)
 ----------------------------------------------------------------
 Organiser tools
 ----------------------------------------------------------------
-Settings
-- Activity categories can each set their own minimum distance. Today there's one minimum loop
-  for every category (3 km by default, changed on the admin page), and a long walk (say, walking
-  the dog) might not meet it
-
 To fix before a real launch
 - Organisers are made in the Firebase console, and need a project owner to open passkey
   enrolment for their first passkey

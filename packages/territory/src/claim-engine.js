@@ -11,7 +11,7 @@
 import * as turf from '@turf/turf';
 import { RULES, TerritoryLib } from './territory-lib.js';
 import { ConflictResolver } from './conflict-resolver.js';
-import { DEFAULT_CATEGORIES, categoryOf } from './activity-categories.js';
+import { DEFAULT_CATEGORIES, categoryOf, minLoopKmOf } from './activity-categories.js';
 
 // No quests: claims and activities produce no quest events
 const NO_QUEST_HOOKS = {
@@ -155,7 +155,7 @@ class ClaimEngine {
       mode,
       category: category.id,
       maxSpeedLimitMph: category.maxSpeedMph,
-      minPerimeterKm: RULES.MIN_PERIMETER_KM,
+      minPerimeterKm: minLoopKmOf(category),
       ...outcome,
       points: points.length,
       distanceKm: stats.distanceKm,
@@ -176,7 +176,7 @@ class ClaimEngine {
   static claim({ activity, times, territories, players, quests, questHooks, teamOf, teammatesOf, category, privateZones, privateLand, rivalClaims, newTerritoryId, now, writes }) {
     const playerId = activity.userId;
     const plan = ConflictResolver.planClaim(activity.points, territories, playerId, teammatesOf(playerId), times,
-      { maxSpeedMph: category.maxSpeedMph, category: category.label.toLowerCase() });
+      { maxSpeedMph: category.maxSpeedMph, category: category.label.toLowerCase(), minLoopKm: minLoopKmOf(category) });
     if (!plan.valid) {
       return { result: plan.tooFast ? 'too_fast' : 'rejected', reason: plan.errors.join(' | ') };
     }

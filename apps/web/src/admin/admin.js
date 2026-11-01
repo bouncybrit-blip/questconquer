@@ -385,6 +385,7 @@ function categoryRow(c) {
         <td><input type="checkbox" data-field="enabled" ${c.enabled === false ? '' : 'checked'} /></td>
         <td><input type="text" data-field="label" maxlength="40" value="${escapeHtml(c.label)}" /></td>
         <td><input type="number" data-field="maxSpeedMph" min="1" max="80" step="0.5" value="${escapeHtml(c.maxSpeedMph)}" /></td>
+        <td><input type="number" data-field="minLoopKm" min="0.1" max="100" step="0.1" value="${escapeHtml(c.minLoopKm ?? '')}" placeholder="${escapeHtml(RULES.MIN_PERIMETER_KM)}" aria-label="Minimum loop in km" /></td>
     </tr>`;
 }
 
@@ -407,14 +408,15 @@ $('categoriesForm').addEventListener('submit', async (e) => {
     const rows = [...$('categoryRows').querySelectorAll('tr')].map((tr) => {
         const value = field => tr.querySelector(`[data-field="${field}"]`);
         const label = value('label').value.trim();
-        return { id: tr.dataset.id || slug(label), label, maxSpeedMph: Number(value('maxSpeedMph').value), enabled: value('enabled').checked };
+        return { id: tr.dataset.id || slug(label), label, maxSpeedMph: Number(value('maxSpeedMph').value), minLoopKm: value('minLoopKm').value === '' ? null : Number(value('minLoopKm').value), enabled: value('enabled').checked };
     }).filter(c => c.label);
     if (rows.some(c => !(c.maxSpeedMph > 0) || !c.id)) return showFormMessage(message, 'Each category needs a name and a top speed', 'error');
+    if (rows.some(c => c.minLoopKm !== null && !(c.minLoopKm > 0))) return showFormMessage(message, 'A minimum loop must be more than 0 km, or left empty to use the game\'s minimum', 'error');
     if (new Set(rows.map(c => c.id)).size !== rows.length) return showFormMessage(message, 'Two categories have the same name', 'error');
     if (!rows.some(c => c.enabled)) return showFormMessage(message, 'Keep at least one category on', 'error');
     try {
         await territoryClient.saveSettings({ categories: rows, updatedBy: state.adminUser.uid, updatedAt: Date.now() });
-        showFormMessage(message, `Saved: ${activityCategories({ categories: rows }).map(c => `${c.label} ${c.maxSpeedMph} mph`).join(', ')}`, 'success');
+        showFormMessage(message, `Saved: ${activityCategories({ categories: rows }).map(c => `${c.label} ${c.maxSpeedMph} mph${c.minLoopKm ? `, ${c.minLoopKm} km loop` : ''}`).join(', ')}`, 'success');
     } catch (error) {
         showFormMessage(message, 'Save failed: ' + error.message, 'error');
     }
