@@ -22,6 +22,12 @@ service cloud.firestore {
         && get(sessionPath()).data.authTime == request.auth.token.auth_time * 1000;
     }
 
+    // Organiser levels (identity organiser-roles.js): a record without any is a super admin
+    function organiserWith(role) {
+      let roles = get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.get('roles', ['superadmin']);
+      return organiserNow() && (roles.hasAny(['superadmin']) || roles.hasAny([role]));
+    }
+
     // Players edit their own presence; nicknames (checked against the name rules), team membership and
     // quest totals are kept by the server.
     // Personal data (email, real name, sign-in details) is never here: it's encrypted in identityPrivate,
@@ -176,7 +182,7 @@ service cloud.firestore {
     }
     match /quests/{id} {
       allow read: if signedIn();
-      allow write: if organiserNow();
+      allow write: if organiserWith('questadmin');
     }
     // Audit log: written and read only through the server (audit_v1), which logs every read;
     // personal data in it is encrypted and only revealed after a passkey challenge (pii_v1)
@@ -185,21 +191,21 @@ service cloud.firestore {
     }
     // Tester feedback (feedback_v1 writes it; the email is sealed): organisers read it
     match /testerFeedback/{id} {
-      allow read, delete: if organiserNow();   // delete: junk or test responses
+      allow read, delete: if organiserWith('feedbackadmin');   // delete: junk or test responses
     }
     // Signed-up testers (feedback_v1 writes them; the email is sealed): organisers read them.
     // testerRuns (each run's secret feedback link) has no rule: server only.
     match /testers/{id} {
-      allow read, delete: if organiserNow();
+      allow read, delete: if organiserWith('feedbackadmin');
     }
     // Alerts for organisers: raised and updated by the server (alerts_v1)
     match /alerts/{id} {
-      allow read: if organiserNow();
+      allow read: if organiserWith('auditadmin');
     }
     // Game settings (e.g. minimum loop perimeter): everyone reads, only organisers change
     match /settings/{id} {
       allow read: if signedIn();
-      allow write: if organiserNow();
+      allow write: if organiserWith('settingsadmin');
     }
     match /admins/{uid} {
       allow read: if signedIn() && request.auth.uid == uid;

@@ -248,10 +248,12 @@ from the same sign-in.
   (`identity.organiser.status()`).
 
 Passkey rules:
-- **The first passkey** can only be added while a project owner has opened enrolment for that
-  organiser:
-  - Run `node scripts/open-passkey-enrolment.mjs <project> <email>`. It sets
-    `admins/{uid}.passkeyEnrolUntil`, for 30 minutes by default.
+- **The first passkey** can only be added while enrolment is open for that organiser:
+  - A super admin adds the organiser, or reopens enrolment, on the admin page's Organisers tab. That sets
+    `admins/{uid}.passkeyEnrolUntil`, for 30 minutes. Organiser levels are `admins/{uid}.roles`
+    (`packages/identity/src/organiser-roles.js`).
+  - For the first super admin of a new project (added by hand in the Firebase console, with no `roles`), or if
+    every super admin loses access: run `node scripts/open-passkey-enrolment.mjs <project> <email>`.
   - The organiser also needs a sign-in in the last 10 minutes.
   - Adding the passkey closes enrolment.
   - Opening enrolment is audited and raises an alert.

@@ -212,8 +212,8 @@ function createAuditService({ db, FieldValue, vault, bucket = null, logger = con
   // --- APIs ---
 
   // Organisers, with a live organiser session (a passkey check in the last 30 minutes)
-  async function requireAdmin(context) {
-    await identity.requireOrganiser(context);
+  async function requireAdmin(context, ...roles) {
+    await identity.requireOrganiser(context, ...roles);
   }
 
   const api = defineApi({
@@ -221,7 +221,7 @@ function createAuditService({ db, FieldValue, vault, bucket = null, logger = con
     version: 1,
     operations: {
       'log.page': async ({ before = null, limit = 500 }, context) => {
-        await requireAdmin(context);
+        await requireAdmin(context, 'auditadmin');
         const size = Math.min(Math.max(Number(limit) || 500, 1), 1000);
         let query = events().orderBy('recordedAt', 'desc').limit(size);
         if (before) query = query.where('recordedAt', '<', Number(before));
@@ -260,7 +260,8 @@ function createAuditService({ db, FieldValue, vault, bucket = null, logger = con
     version: 1,
     operations: {
       reveal: async ({ grantId, reason, eventId, playerId, feedbackId }, context) => {
-        await requireAdmin(context);
+        // Whichever level looks after what's being revealed
+        await requireAdmin(context, eventId ? 'auditadmin' : playerId ? 'useradmin' : 'feedbackadmin');
         const why = String(reason || '').trim();
         if (why.length < REVEAL_REASON_MIN) throw new ApiError('invalid-argument', 'Say why you need to see this personal data');
         if (!(await identity.checkGrant(grantId, context.uid, 'pii'))) {

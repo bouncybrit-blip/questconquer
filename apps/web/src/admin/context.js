@@ -12,6 +12,7 @@ export const services = createServices();
 // Kept up to date by admin.js once an organiser has signed in
 export const state = {
     adminUser: null,
+    roles: [],         // this organiser's levels (organiser-roles.js)
     quests: [],
     territories: [],   // [{ id, userId, teamId, feature, ... }]
     players: {},       // userId -> { name, teamId }

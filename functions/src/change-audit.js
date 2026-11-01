@@ -72,6 +72,8 @@ export function createChangeAuditor({ audit, alerts = null }) {
       return log({ ...base, type: 'settings_change', settings: id, values });
     }
     if (collection === 'admins') {
+      // Changes through the identity API are audited there, with the caller's details and reason
+      if (by.authType === 'service_account') return null;
       if (before && after) {
         // Passkey enrolment opened by a project owner (or closed when the first passkey is added)
         const opened = keys.includes('passkeyEnrolUntil') && after.passkeyEnrolUntil;

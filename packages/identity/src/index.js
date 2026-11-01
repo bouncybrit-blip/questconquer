@@ -4,3 +4,4 @@ export { PUBLIC_FIELDS, ACCOUNT_FIELDS, PRIVATE_FIELDS, SHARE_LEVELS, SHARE_LABE
 export * as PrivateVault from './private-vault.js';
 export { deviceIdOf, verifySignature, makeDeviceKey } from './device-key.js';
 export { MAX_ZONES, ZONE_RADIUS_M, QUESTING_VISIBILITY, PRESENCE_TIMEOUT_MS, validateZones, questingVisibility } from './privacy.js';
+export { ORGANISER_ROLES, SECTION_ROLES, rolesOf, hasRole } from './organiser-roles.js';

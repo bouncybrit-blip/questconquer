@@ -369,6 +369,19 @@ Organiser tools
 ----------------------------------------------------------------
 Admin page: quests and quest builder, settings, teams, players (record review, suspension,
 appeals), alerts, audit log; every tool needs a passkey check.
+
+Organiser levels: an organiser can hold several, and only sees the tabs they open.
+- Super admin: everything, including adding and removing organisers
+- User admin: players; team admin: teams; quest admin: quests and the builder; settings admin:
+  settings; audit admin: the audit log and alerts; feedback admin: tester feedback
+- Personal data: revealed by whichever level looks after it (players: user admin; audit events:
+  audit admin; feedback: feedback admin). Awarding patches: user, team or quest admin
+
+Organisers tab (super admins): add an organiser and choose levels, change levels, remove one, and
+open passkey enrolment. Each needs a passkey check and a reason, is audited and raises an alert.
+A new organiser must have their own verified email, and gets 30 minutes to add their first passkey.
+Nobody can change their own record, and the last super admin with a passkey can't be removed.
+Everyone already an organiser became a super admin when levels arrived.
 - Settings → Teams, patches and paid features (built on 30 Oct): most players in a team; most
   patches from one activity (rarest first); captains' team quests (off / free / paid teams
   only) and their price; quest entry fees charged on or off (the existing payments switch,
@@ -636,8 +649,9 @@ To fix before a real launch (trust and cheating)
 Organiser tools
 ----------------------------------------------------------------
 To fix before a real launch
-- Organisers are made in the Firebase console, and need a project owner to open passkey
-  enrolment for their first passkey
+- The first super admin of a new project is still added in the Firebase console, with a project
+  owner opening their passkey enrolment (scripts/open-passkey-enrolment.mjs). That's also the way
+  back in if every super admin loses access
 - Organiser alerts appear only inside the app (F4)
 
 ----------------------------------------------------------------
