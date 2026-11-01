@@ -87,6 +87,8 @@
  *   player.suspend { playerId, grantId, reason, message } → { suspended }   a passkey check for that player
  *   player.unsuspend { playerId, grantId, reason } → { suspended: false }   ('account'). reason is the
  *   player.setVerified { playerId, grantId, reason, verified } → { verified }   an organiser verifies an account without its email ('account')
+ *   organiser.list {} / organiser.set { playerId, roles, grantId, reason } / organiser.remove { playerId, grantId, reason } /
+ *     organiser.openEnrolment { playerId, grantId, reason }   super admins manage organisers ('account' passkey check for that player)
  *   player.emailStatus {}                 → { unverified, verifiedByOrganiser }   player IDs, for the organisers' list
  *                                          organisers' own (audit log); message is what the player is told.
  *                                          A suspended player is signed out everywhere (sessions revoked) and,
@@ -122,6 +124,7 @@ import { captainOf, validateTeamName, maxTeamSize } from './teams.js';
 import { validateNickname, isQuestionableName } from './names.js';
 import { PRESENCE_TIMEOUT_MS, validateZones, questingVisibility } from './privacy.js';
 import crypto from 'node:crypto';
+import { ORGANISER_ROLES, rolesOf, hasRole } from './organiser-roles.js';
 
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const GRANT_TTL_MS = 5 * 60 * 1000;
@@ -138,6 +141,7 @@ const APPEAL_MAX = 2000;
 // What a suspended player can still do: see why, and appeal
 const OPEN_WHEN_SUSPENDED = ['account.status', 'account.appeal'];
 const VERIFIED_PROVIDERS = ['google.com', 'apple.com'];
+const ENROL_WINDOW_MS = 30 * 60 * 1000;   // How long an organiser has to add their first passkey
 
 // A time from Firestore (a Timestamp, or milliseconds) as milliseconds
 const millis = value => (value && typeof value.toMillis === 'function' ? value.toMillis() : Number(value) || 0);
@@ -284,13 +288,18 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
   }
 
   /**
-   * For every organiser tool: an organiser, with a live organiser session
+   * For every organiser tool: an organiser holding one of these levels (organiser-roles.js; a super admin
+   * holds them all, and only a super admin passes if none are named), with a live organiser session
    * @throws permission-denied (details.reason 'organiser-session-required' when only the passkey check is missing)
    */
-  async function requireOrganiser(context) {
+  async function requireOrganiser(context, ...wanted) {
     await requireAdminUser(context);
     if (!(await organiserSession(context))) {
       throw new ApiError('permission-denied', 'Confirm it\'s you with your passkey first', { reason: 'organiser-session-required' });
+    }
+    const roles = rolesOf((await db.collection('admins').doc(context.uid).get()).data());
+    if (!hasRole(roles, ...wanted)) {
+      throw new ApiError('permission-denied', 'Your organiser levels don\'t include this', { reason: 'organiser-level' });
     }
   }
 
@@ -431,9 +440,22 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
     }
   }
 
+  function assertNotSelf(userId, context) {
+    if (userId === context.uid) throw new ApiError('invalid-argument', 'Another super admin has to change your own organiser record');
+  }
+
+  // There's always a super admin who can still get in
+  async function assertAnotherSuperAdmin(userId) {
+    const others = (await db.collection('admins').get()).docs.filter(doc => doc.id !== userId && rolesOf(doc.data()).includes('superadmin'));
+    for (const doc of others) {
+      if ((await passkeysOf(doc.id)).length && await isAdmin(doc.id)) return;
+    }
+    throw new ApiError('failed-precondition', 'There has to be another super admin with a passkey first', { reason: 'last-superadmin' });
+  }
+
   // The reason given for a review or an account change, and the player-specific passkey check
-  async function requirePlayerAction(context, purpose, { playerId, grantId, reason }) {
-    await requireOrganiser(context);
+  async function requirePlayerAction(context, purpose, { playerId, grantId, reason }, role = 'useradmin') {
+    await requireOrganiser(context, role);
     if (typeof playerId !== 'string' || !playerId) throw new ApiError('invalid-argument', 'Which player?');
     const why = String(reason || '').trim();
     if (why.length < REASON_MIN) throw new ApiError('invalid-argument', 'Say why (at least a few words)');
@@ -636,7 +658,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         const userId = context.uid;
         if (confirm !== 'DELETE') throw new ApiError('invalid-argument', 'Type DELETE to confirm');
         if (await isAdmin(userId)) {
-          throw new ApiError('failed-precondition', 'Organisers can\'t delete their account here: ask a project owner to remove your organiser rights first', { reason: 'organiser' });
+          throw new ApiError('failed-precondition', 'Organisers can\'t delete their account here: ask a super admin to remove your organiser rights first', { reason: 'organiser' });
         }
         if (!context.token || !context.token.authTime || Date.now() - context.token.authTime > RECENT_SIGN_IN_MS) {
           throw new ApiError('failed-precondition', 'For your safety, sign out and in again, then delete your account within 10 minutes', { reason: 'recent-sign-in-required' });
@@ -722,7 +744,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         const why = await requirePlayerAction(context, 'account', payload);
         const userId = payload.playerId;
         if (userId === context.uid) throw new ApiError('invalid-argument', 'You can\'t suspend your own account');
-        if (await isAdmin(userId)) throw new ApiError('failed-precondition', 'Organisers can\'t be suspended: remove their organiser rights first (Firebase console)', { reason: 'organiser' });
+        if (await isAdmin(userId)) throw new ApiError('failed-precondition', 'Organisers can\'t be suspended: a super admin has to remove their organiser rights first (Organisers tab)', { reason: 'organiser' });
         const message = String(payload.message || '').trim();
         if (message.length < REASON_MIN) throw new ApiError('invalid-argument', 'Write the message the player will see (at least a few words)');
         const ref = db.collection('suspensions').doc(userId);
@@ -754,7 +776,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
 
       // Which accounts' emails aren't verified, for the organisers' player list
       'player.emailStatus': async (payload, context) => {
-        await requireOrganiser(context);
+        await requireOrganiser(context, 'useradmin');
         const ids = (await players().get()).docs.map(doc => doc.id);
         const unverified = [];
         for (let i = 0; authAdmin && authAdmin.getUsers && i < ids.length; i += 100) {
@@ -783,7 +805,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
       },
 
       'player.appealReply': async ({ playerId, response }, context) => {
-        await requireOrganiser(context);
+        await requireOrganiser(context, 'useradmin');
         const text = String(response || '').trim();
         if (text.length < REASON_MIN) throw new ApiError('invalid-argument', 'Write a reply the player will see (at least a few words)');
         const ref = db.collection('suspensions').doc(String(playerId || ''));
@@ -881,10 +903,83 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         const session = await organiserSession(context);
         return {
           admin: true,
+          roles: rolesOf(adminDoc.data()),
           hasPasskey: (await passkeysOf(context.uid)).length > 0,
           canEnrol: millis(adminDoc.data().passkeyEnrolUntil) > Date.now(),
           session: session ? { expiresAt: session.expiresAt } : null
         };
+      },
+
+      // --- Organisers, managed by super admins (passkey for that player, and a reason) ---
+
+      'organiser.list': async (payload, context) => {
+        await requireOrganiser(context, 'superadmin');
+        const snap = await db.collection('admins').get();
+        const organisers = [];
+        for (const doc of snap.docs) {
+          organisers.push({
+            uid: doc.id,
+            name: (await getPlayer(doc.id)).name || null,
+            roles: rolesOf(doc.data()),
+            hasPasskey: (await passkeysOf(doc.id)).length > 0,
+            enrolUntil: millis(doc.data().passkeyEnrolUntil),
+            emailVerified: Boolean(await emailVerifiedBy(doc.id))
+          });
+        }
+        return { organisers };
+      },
+
+      // Adds an organiser, or changes the levels of one. A new one can add their first passkey for the next 30 minutes
+      'organiser.set': async (payload, context) => {
+        const why = await requirePlayerAction(context, 'account', payload, 'superadmin');
+        const userId = payload.playerId;
+        assertNotSelf(userId, context);
+        const roles = [...new Set(payload.roles || [])];
+        if (!roles.length || roles.some(role => !ORGANISER_ROLES[role])) throw new ApiError('invalid-argument', 'Choose at least one level');
+        if (!(await players().doc(userId).get()).exists) throw new ApiError('not-found', 'No such player');
+        if (!(await emailVerifiedBy(userId))) {
+          throw new ApiError('failed-precondition', 'They need a verified email of their own first (the emailed link, or Google or Apple sign-in)', { reason: 'needs-verified-email' });
+        }
+        const ref = db.collection('admins').doc(userId);
+        const existing = await ref.get();
+        const before = existing.exists ? rolesOf(existing.data()) : null;
+        if (before && before.includes('superadmin') && !roles.includes('superadmin')) await assertAnotherSuperAdmin(userId);
+        const enrolUntil = Date.now() + ENROL_WINDOW_MS;
+        await ref.set({ roles, updatedBy: context.uid, updatedAt: Date.now(), ...(existing.exists ? {} : { passkeyEnrolUntil: enrolUntil }) }, { merge: true });
+        await audit.log({ type: existing.exists ? 'admin_changed' : 'admin_granted', userId: context.uid, targetUserId: userId,
+          roles, previousRoles: before, reason: why, severity: 'high' }, context);
+        return { roles };
+      },
+
+      'organiser.remove': async (payload, context) => {
+        const why = await requirePlayerAction(context, 'account', payload, 'superadmin');
+        const userId = payload.playerId;
+        assertNotSelf(userId, context);
+        const ref = db.collection('admins').doc(userId);
+        const existing = await ref.get();
+        if (!existing.exists) return { removed: false };
+        const before = rolesOf(existing.data());
+        if (before.includes('superadmin')) await assertAnotherSuperAdmin(userId);
+        await ref.delete();
+        await db.collection('organiserSessions').doc(userId).delete();
+        // Coming back means enrolling again
+        for (const key of await passkeysOf(userId)) await db.collection('passkeys').doc(key.id).delete();
+        await audit.log({ type: 'admin_removed', userId: context.uid, targetUserId: userId, previousRoles: before, reason: why, severity: 'high' }, context);
+        return { removed: true };
+      },
+
+      // Only for an organiser with no passkey: one who has one adds another with it
+      'organiser.openEnrolment': async (payload, context) => {
+        const why = await requirePlayerAction(context, 'account', payload, 'superadmin');
+        const userId = payload.playerId;
+        assertNotSelf(userId, context);
+        const ref = db.collection('admins').doc(userId);
+        if (!(await ref.get()).exists) throw new ApiError('not-found', 'They aren\'t an organiser');
+        if ((await passkeysOf(userId)).length) throw new ApiError('failed-precondition', 'They already have a passkey');
+        const until = Date.now() + ENROL_WINDOW_MS;
+        await ref.set({ passkeyEnrolUntil: until }, { merge: true });
+        await audit.log({ type: 'passkey_enrolment_opened', userId: context.uid, targetUserId: userId, until, reason: why, severity: 'high' }, context);
+        return { until };
       },
 
       'profile.setPublic': async (payload, context) => {
@@ -948,7 +1043,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
           // The first passkey: only while a project owner has opened enrolment for this organiser
           const adminDoc = await db.collection('admins').doc(context.uid).get();
           if (millis(adminDoc.data().passkeyEnrolUntil) <= Date.now()) {
-            throw new ApiError('failed-precondition', 'Ask a project owner to open passkey enrolment for your account first', { reason: 'enrolment-closed' });
+            throw new ApiError('failed-precondition', 'Ask a super admin to open passkey enrolment for your account first', { reason: 'enrolment-closed' });
           }
           if (!context.token || !context.token.authTime || Date.now() - context.token.authTime > RECENT_SIGN_IN_MS) {
             throw new ApiError('failed-precondition', 'Sign out and in again, then add your passkey within 10 minutes', { reason: 'recent-sign-in-required' });
@@ -1029,7 +1124,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         if (TARGETED_PURPOSES.includes(purpose) && !target) throw new ApiError('invalid-argument', 'Which player is this for?');
         const { rpID } = relyingParty(context);
         const keys = (await passkeysOf(context.uid)).filter(k => !k.rpID || k.rpID === rpID);
-        if (!keys.length) throw new ApiError('failed-precondition', 'Add a passkey first (Settings → Your passkeys)', { reason: 'no-passkey' });
+        if (!keys.length) throw new ApiError('failed-precondition', 'Add a passkey first (the Your passkeys tab)', { reason: 'no-passkey' });
         const options = await lib.generateAuthenticationOptions({
           rpID,
           allowCredentials: keys.map(k => ({ id: k.id, transports: k.transports || [] })),
@@ -1104,7 +1199,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
       }),
 
       'team.adminCreate': async ({ name: rawName, joinPolicy, captainId }, context) => {
-        await requireOrganiser(context);
+        await requireOrganiser(context, 'teamadmin');
         const name = String(rawName || '').trim();
         const check = validateTeamName(name);
         if (!check.valid) throw new ApiError('invalid-argument', check.error);
@@ -1132,7 +1227,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
       },
 
       'team.adminDissolve': async ({ teamId, reason }, context) => {
-        await requireOrganiser(context);
+        await requireOrganiser(context, 'teamadmin');
         const team = await loadTeam(teamId);
         const why = String(reason || '').trim().slice(0, 300) || 'dissolved by an organiser';
         await dissolve(team.id, context.uid, `organiser: ${why}`);
@@ -1142,7 +1237,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
 
       // Paid features (e.g. captains' team quests) for this team; nothing is charged yet
       'team.adminSetPaid': async ({ teamId, paid, reason }, context) => {
-        await requireOrganiser(context);
+        await requireOrganiser(context, 'teamadmin');
         const team = await loadTeam(teamId);
         const why = String(reason || '').trim().slice(0, 300);
         if (why.length < 5) throw new ApiError('invalid-argument', 'Say why (a few words)');

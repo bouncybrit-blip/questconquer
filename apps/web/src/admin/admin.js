@@ -16,6 +16,8 @@ import { startFeedback, showFeedback } from './feedback.js';
 import { startAlerts, alertsPeopleChanged } from './alerts.js';
 import { builderDataChanged, builderShown, builderNew, builderLoad } from './quest-builder.js';
 import { startAudit } from './audit.js';
+import { hasRole, SECTION_ROLES } from '@questconquer/identity';
+import { startOrganisers } from './organisers.js';
 
 const { identity, quests: questClient, territory: territoryClient } = services;
 const DEFAULT_MIN_PERIMETER_KM = RULES.MIN_PERIMETER_KM;
@@ -56,10 +58,11 @@ async function checkAccess() {
     showFormMessage($('gateError'), '', '');
     const status = await identity.organiser.status();
     if (!status.admin) return gate('This page is for organisers only.');
+    state.roles = status.roles || [];
     if (status.session) return openAdmin(status.session.expiresAt);
     if (status.hasPasskey) return gate('Organiser tools need a quick passkey check every 30 minutes.', 'confirm');
     if (status.canEnrol) return gate('Add a passkey to use the organiser tools: your phone or computer\'s fingerprint, face or PIN, or a security key.', 'enrol');
-    return gate('Organiser tools need a passkey. Adding your first one has to be opened by a project owner (node scripts/open-passkey-enrolment.mjs <project> <your email>). Then sign out of the game, sign in again, and come back here within 10 minutes.');
+    return gate('Organiser tools need a passkey. Adding your first one has to be opened by a super admin (Organisers tab), or a project owner if there isn\'t one (node scripts/open-passkey-enrolment.mjs <project> <your email>). Then sign out of the game, sign in again, and come back here within 10 minutes.');
 }
 
 function openAdmin(expiresAt) {
@@ -156,9 +159,12 @@ function startAdmin() {
     }, error => console.error('Failed to load who is out:', error));
 
     renderPasskeys();
-    startFeedback();
+    // Only the tabs this organiser's levels open, and only what they're allowed to load
+    document.querySelectorAll('.admin-tabs button').forEach((b) => { b.hidden = !canOpen(b.dataset.section); });
+    if (can('feedbackadmin')) startFeedback();
+    if (can('superadmin')) startOrganisers();
     // Alerts link to the team or player they're about
-    startAlerts((kind, id) => {
+    if (can('auditadmin')) startAlerts((kind, id) => {
         if (kind === 'quest') {
             const quest = state.quests.find(q => q.id === id);
             if (quest) { builderLoad(quest); showSection('builder'); }
@@ -188,8 +194,11 @@ document.querySelectorAll('.admin-tabs button').forEach(button => {
     button.addEventListener('click', () => showSection(button.dataset.section));
 });
 
+const can = role => hasRole(state.roles, role);
+const canOpen = section => section === 'passkeys' || can(SECTION_ROLES[section]);
+
 function showSection(name) {
-    if (!$(`section-${name}`)) name = 'quests';
+    if (!$(`section-${name}`) || !canOpen(name)) name = Object.keys(SECTION_ROLES).find(canOpen) || 'passkeys';
     document.querySelectorAll('.admin-tabs button').forEach(b => b.classList.toggle('active', b.dataset.section === name));
     document.querySelectorAll('.admin-section').forEach(s => s.classList.toggle('active', s.id === `section-${name}`));
     history.replaceState(null, '', `#${name}`);

@@ -676,6 +676,13 @@ a {
     border: 2px solid #d97706;
 }
 
+.role-boxes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 14px;
+    margin: 8px 0;
+}
+
 .verify-banner {
     display: flex;
     flex-wrap: wrap;

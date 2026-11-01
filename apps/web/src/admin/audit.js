@@ -318,7 +318,8 @@ function summaryText(e) {
             return `${escapeHtml(e.from || '(none)')} → ${escapeHtml(e.to || '(none)')}`;
         case 'admin_granted':
         case 'admin_removed':
-            return `${escapeHtml(playerName(e.targetUserId))} · by ${escapeHtml(actorText(e))}`;
+        case 'admin_changed':
+            return `${escapeHtml(playerName(e.targetUserId))} · by ${escapeHtml(actorText(e))}${e.roles ? ` · ${escapeHtml(e.roles.join(', '))}` : ''}${e.reason ? `<div class="reason">${escapeHtml(e.reason)}</div>` : ''}`;
         case 'pii_reveal':
             return `${escapeHtml((e.fieldsRevealed || []).join(', ') || 'nothing')} of ${e.eventId ? 'an event' : escapeHtml(playerName(e.playerId))}<div class="reason">${escapeHtml(e.reason || '')}</div>`;
         case 'passkey_added':

@@ -32,13 +32,13 @@ export function createGameServer({ db, FieldValue, logger = console, vault, buck
   installTerritoryQuests();
 
   const audit = createAuditService({ db, FieldValue, vault, bucket, logger });
-  const alerts = createAlertService({ db, requireOrganiser: context => identity.requireOrganiser(context) });
+  const alerts = createAlertService({ db, requireOrganiser: context => identity.requireOrganiser(context, 'auditadmin') });
   const identity = createIdentityService({ db, FieldValue, audit, vault, webauthn, alerts, authAdmin });
   audit.useIdentity(identity);
   audit.useAlerts(alerts);
   alerts.useAudit(audit);
   // Patches players and teams earn and keep (quest-engine patches.js; the game's own in territory patches.js)
-  const patches = createPatchService({ db, audit, requireOrganiser: context => identity.requireOrganiser(context) });
+  const patches = createPatchService({ db, audit, requireOrganiser: context => identity.requireOrganiser(context, 'useradmin', 'teamadmin', 'questadmin') });
   const questSources = {};   // filled in by the game below (quests read its activities, ledger and territories)
   const quests = createQuestService({
     db, identity, audit, logger, sources: questSources, patches,

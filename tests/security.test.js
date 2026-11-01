@@ -239,7 +239,7 @@ describe('identity: private data, passkeys and step-up', () => {
     expect((await errorOf(w.identityOp('pat', 'passkey.registerOptions'))).code).toBe('permission-denied');
     expect((await errorOf(w.identityOp('olive', 'passkey.registerOptions', {}, { origin: 'https://evil.example' }))).code).toBe('failed-precondition');
     // A stolen password alone: enrolment isn't open, so no passkey can be added
-    expect(await w.identityOp('olive', 'organiser.status')).toEqual({ admin: true, hasPasskey: false, canEnrol: false, session: null });
+    expect(await w.identityOp('olive', 'organiser.status')).toEqual({ admin: true, roles: ['superadmin'], hasPasskey: false, canEnrol: false, session: null });
     expect((await errorOf(w.identityOp('olive', 'passkey.registerOptions'))).details).toEqual({ reason: 'enrolment-closed' });
     w.write('admins/olive', { passkeyEnrolUntil: Date.now() - 1 });
     expect((await errorOf(w.identityOp('olive', 'passkey.registerOptions'))).details).toEqual({ reason: 'enrolment-closed' });
@@ -357,7 +357,7 @@ describe('direct database edits are audited with who made them', () => {
     await w.changes.record('admins', 'mallory', {}, { passkeyEnrolUntil: { toMillis: () => until } }, { authType: 'unknown', authId: 'owner@example.com' });
     await w.changes.record('admins', 'mallory', { passkeyEnrolUntil: until }, {}, { authType: 'service_account' });
     const added = w.events().slice(before);
-    expect(added.map(e => e.type)).toEqual(['passkey_enrolment_opened', 'admin_changed']);
+    expect(added.map(e => e.type)).toEqual(['passkey_enrolment_opened']);   // the server's own changes are audited by the identity API
     expect(added[0]).toMatchObject({ targetUserId: 'mallory', until, severity: 'high' });
     expect(w.docs('alerts').find(a => a.type === 'passkey_enrolment_opened')).toMatchObject({ severity: 'warning', subject: { kind: 'player', id: 'mallory' } });
   });

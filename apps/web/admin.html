@@ -44,6 +44,8 @@
             <button data-section="alerts">Alerts <span id="alertBadge" class="badge"></span></button>
             <button data-section="feedback">Feedback</button>
             <button data-section="audit">Audit log</button>
+            <button data-section="organisers">Organisers</button>
+            <button data-section="passkeys">Your passkeys</button>
         </nav>
 
         <section id="section-quests" class="admin-section active">
@@ -347,6 +349,22 @@
                     <div id="runoffEventsMessage" class="message"></div>
                 </form>
             </div>
+        </section>
+
+        <section id="section-organisers" class="admin-section">
+            <form id="organiserAddForm" class="admin-card admin-narrow">
+                <h3>Add an organiser</h3>
+                <p class="quest-meta">They must already play, with a verified email of their own. They then have 30 minutes to sign out and in again, open this page and add a passkey. Needs your passkey and a reason; it's in the audit log and raises an alert.</p>
+                <label class="field">Nickname or player ID <input type="text" id="organiserAddPlayer" maxlength="128" /></label>
+                <div id="organiserAddRoles" class="role-boxes"></div>
+                <label class="field">Reason <input type="text" id="organiserAddReason" maxlength="300" placeholder="e.g. Running the spring quests" /></label>
+                <button type="submit" class="small finish">Add organiser (passkey)</button>
+                <div id="organiserAddMessage" class="message"></div>
+            </form>
+            <div id="organiserList"><div class="empty">Loading…</div></div>
+        </section>
+
+        <section id="section-passkeys" class="admin-section">
             <div class="admin-card admin-narrow">
                 <h3>Your passkeys</h3>
                 <p class="quest-meta">The organiser tools need your passkey every 30 minutes, and seeing players' personal data (email, real name, IP address, device, GPS routes) in the audit log needs it each time. Use your phone or computer's fingerprint, face or PIN, or a security key. Adding a second passkey needs the first; a spare (e.g. on your phone as well as your computer) means losing one device doesn't lock you out.</p>

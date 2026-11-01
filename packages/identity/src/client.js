@@ -46,7 +46,8 @@
  *   identity.device.list() / .rename(deviceId, name) / .retire(deviceId)   the player's devices
  *   identity.account.status()                         → { suspended, since, message, appeals, appealsLeft }
  *   identity.account.appeal(text)                     a suspended player appeals
- *   identity.organiser.status()                       → { admin, hasPasskey, canEnrol, session: { expiresAt } | null }
+ *   identity.organiser.status()                       → { admin, roles, hasPasskey, canEnrol, session: { expiresAt } | null }
+ *   identity.organiser.list() / .set(playerId, roles, reason) / .remove(playerId, reason) / .openEnrolment(playerId, reason)   (super admins)
  *   identity.organiser.start()                        → { expiresAt }   asks for the passkey: organiser tools work for 30 minutes
  *
  * Each subscribe returns an unsubscribe function. Team changes go through the identity API
@@ -207,6 +208,10 @@ function createIdentityClient({ firebase, db, auth, api, nativeSignIn = null }) 
     },
     organiser: {
       status: () => api('organiser.status'),
+      list: async () => (await api('organiser.list')).organisers,
+      set: (playerId, roles, reason) => withGrant('account', playerId, grantId => api('organiser.set', { playerId, roles, grantId, reason })),
+      remove: (playerId, reason) => withGrant('account', playerId, grantId => api('organiser.remove', { playerId, grantId, reason })),
+      openEnrolment: (playerId, reason) => withGrant('account', playerId, grantId => api('organiser.openEnrolment', { playerId, grantId, reason })),
       start: async () => ({ expiresAt: (await passkeyCheck('organiser')).expiresAt })
     },
     passkeys: {
