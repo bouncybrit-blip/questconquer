@@ -15,7 +15,7 @@ const AUTH_TIME = Date.now() - 60e3;
 function world() {
   const fake = createFakeFirestore();
   const server = createGameServer({ db: fake.db, FieldValue: fake.FieldValue, logger: quiet, sleep: async () => {}, vault: createLocalVault(), webauthn: fakeWebauthn,
-    authAdmin: { getUser: async () => ({ metadata: {}, providerData: [] }), deleteUser: async () => {} } });
+    authAdmin: { getUser: async () => ({ metadata: {}, providerData: [], emailVerified: true }), deleteUser: async () => {} } });
   const ctx = uid => ({ uid, signInProvider: 'google.com', ip: '192.0.2.1', userAgent: 'Test', origin: ORIGIN, token: { authTime: AUTH_TIME } });
   const identityOp = (uid, op, payload = {}) => server.identity.api.handle(op, payload, ctx(uid));
   const register = async (uid, key, { platform = 'ios-app', signedAt = Date.now(), proofFor = uid } = {}) => identityOp(uid, 'device.register', {

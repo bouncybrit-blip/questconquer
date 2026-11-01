@@ -27,6 +27,8 @@ function record(w, id, userId, options) {
 
 // The route uploaded and finished, not yet processed
 function upload(w, id, userId, { x0 = 0, size = 1.2, kmh = 5, end, category = 'run', mode = 'gps' }) {
+  // Two real recordings never match exactly (an exact match is a replay): a metre or so apart per player
+  const shift = userId.charCodeAt(0) * 1e-5;
   const corners = [[x0, 0], [x0 + size, 0], [x0 + size, size], [x0, size], [x0, 0]];
   const steps = 60;
   const legMs = size / kmh * H;
@@ -37,11 +39,11 @@ function upload(w, id, userId, { x0 = 0, size = 1.2, kmh = 5, end, category = 'r
     const [ax, ay] = corners[i];
     const [bx, by] = corners[i + 1];
     for (let k = 0; k < steps; k++) {
-      pts.push(at(ax + (bx - ax) * k / steps, ay + (by - ay) * k / steps));
+      pts.push(at(ax + (bx - ax) * k / steps + shift, ay + (by - ay) * k / steps));
       ts.push(start + i * legMs + k * legMs / steps);
     }
   }
-  pts.push(at(x0, 0));
+  pts.push(at(x0 + shift, 0));
   ts.push(end);
   w.write(`sessions/${id}`, { userId, status: 'finished', mode, category, startedAt: ts[0], finishedAt: end, pointCount: pts.length });
   w.write(`sessions/${id}/chunks/000000`, { seq: 0, lat: pts.map(p => p[0]), lng: pts.map(p => p[1]), t: ts });

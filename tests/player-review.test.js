@@ -166,7 +166,7 @@ describe('suspending and unlocking a player', () => {
     const status = await w.identityOp('pat', 'account.status');
     expect(status).toMatchObject({ suspended: true, message: 'Your runs show GPS jumps that look like a spoofing app.', appeals: [], appealsLeft: 3 });
     expect(JSON.stringify(status)).not.toMatch(/Repeated GPS spoofing|olive/);
-    expect(await w.identityOp('kim', 'account.status')).toEqual({ suspended: false });
+    expect(await w.identityOp('kim', 'account.status')).toEqual({ suspended: false, verified: true });
 
     expect((await errorOf(w.identityOp('pat', 'account.appeal', { text: 'no' }))).code).toBe('invalid-argument');
     expect(await w.identityOp('pat', 'account.appeal', { text: 'My phone lost signal in the tunnel, it was not a spoofing app.' })).toEqual({ status: 'pending' });

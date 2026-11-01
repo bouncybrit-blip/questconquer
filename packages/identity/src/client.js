@@ -39,6 +39,8 @@
  *   identity.players.suspend(playerId, reason, message) / .unsuspend(playerId, reason)   (organisers; passkey for
  *                                                       that player; message is what the player is told)
  *   identity.players.appealReply(playerId, response)  (organisers) reply to an appeal without unlocking
+ *   identity.players.setVerified(playerId, reason, verified)   (organisers; passkey for that player) verify a testing account
+ *   identity.signIn.sendVerification() / .refreshVerification()   the emailed link, and noticing it was used
  *   identity.device.register(platform)                → deviceId (or null without storage)   on every sign-in
  *   identity.device.sign(text)                        → signature from this device's key (or null)
  *   identity.device.list() / .rename(deviceId, name) / .retire(deviceId)   the player's devices
@@ -115,7 +117,12 @@ function createIdentityClient({ firebase, db, auth, api, nativeSignIn = null }) 
       if (!anonymous) return auth.createUserWithEmailAndPassword(email, password);
       return anonymous.linkWithCredential(firebase.auth.EmailAuthProvider.credential(email, password));
     },
-    resetPassword: email => auth.sendPasswordResetEmail(email)
+    resetPassword: email => auth.sendPasswordResetEmail(email),
+    sendVerification: () => auth.currentUser.sendEmailVerification(),
+    async refreshVerification() {
+      await auth.currentUser.reload();
+      await auth.currentUser.getIdToken(true);
+    }
   };
 
   // A passkey check now: the server sends a challenge, the device signs it, the server returns a short grant
@@ -194,6 +201,7 @@ function createIdentityClient({ firebase, db, auth, api, nativeSignIn = null }) 
       review: (playerId, reason) => withGrant('review', playerId, grantId => api('player.review', { playerId, grantId, reason })),
       suspend: (playerId, reason, message) => withGrant('account', playerId, grantId => api('player.suspend', { playerId, grantId, reason, message })),
       appealReply: (playerId, response) => api('player.appealReply', { playerId, response }),
+      setVerified: (playerId, reason, verified) => withGrant('account', playerId, grantId => api('player.setVerified', { playerId, grantId, reason, verified })),
       unsuspend: (playerId, reason) => withGrant('account', playerId, grantId => api('player.unsuspend', { playerId, grantId, reason }))
     },
     organiser: {

@@ -3,7 +3,7 @@
  * tests can run it against an in-memory database (tests/support/fake-firestore.js) and a local vault.
  */
 
-import { createAuditService, createAlertService, createFeedbackService } from '@questconquer/platform/server';
+import { createAuditService, createAlertService, createFeedbackService, createRateLimiter } from '@questconquer/platform/server';
 import { guardApi } from '@questconquer/platform';
 import { createIdentityService } from '@questconquer/identity/server';
 import { createQuestService, createPatchService } from '@questconquer/quest-engine/server';
@@ -47,7 +47,8 @@ export function createGameServer({ db, FieldValue, logger = console, vault, buck
       return doc.exists ? doc.data() : {};
     }
   });
-  const territory = createTerritoryService({ db, FieldValue, identity, quests, audit, patches, logger, ...(sleep ? { sleep } : {}), ...(random ? { random } : {}) });
+  const rateLimits = createRateLimiter({ db, FieldValue, logger });
+  const territory = createTerritoryService({ db, FieldValue, identity, quests, audit, patches, rateLimits, logger, ...(sleep ? { sleep } : {}), ...(random ? { random } : {}) });
   Object.assign(questSources, territory.questRecordSources);
   const changes = createChangeAuditor({ audit, alerts });
   // A tester is matched to a player by the email they sign in with (Firebase Auth, not the sealed copy)
@@ -73,8 +74,12 @@ export function createGameServer({ db, FieldValue, logger = console, vault, buck
   identity.onPlayerFile('trail', uid => audit.eventsFor(uid));
   identity.onPlayerFile('alerts', uid => alerts.aboutPlayer(uid));
 
-  // A suspended player: every API refuses them before any operation runs, except seeing why and appealing
-  const active = (context, op) => identity.assertActive(context, op);
+  // A suspended player: every API refuses them before any operation runs, except seeing why and appealing.
+  // Then every caller's rate limits
+  const active = async (context, op) => {
+    await identity.assertActive(context, op);
+    await rateLimits.assertWithinLimits(context, op);
+  };
   for (const service of [identity, quests, audit, alerts, stravaService, feedback, patches]) {
     if (service) service.api = guardApi(service.api, active);
   }
@@ -82,5 +87,5 @@ export function createGameServer({ db, FieldValue, logger = console, vault, buck
 
   const migrations = createMigrations({ db, FieldValue, logger });
 
-  return { identity, quests, territory, audit, alerts, changes, strava: stravaService, feedback, migrations, patches };
+  return { identity, quests, territory, audit, alerts, changes, strava: stravaService, feedback, migrations, patches, rateLimits };
 }

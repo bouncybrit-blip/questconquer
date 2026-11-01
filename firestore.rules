@@ -21,7 +21,8 @@ service cloud.firestore {
     // quest totals are kept by the server.
     // Personal data (email, real name, sign-in details) is never here: it's encrypted in identityPrivate,
     // which, like passkeys, webauthnChallenges, stepUpGrants, organiserSessions, suspensions, auditChain,
-    // stravaLinks (encrypted Strava tokens) and stravaStates, only the server can reach (no rule = no access).
+    // stravaLinks (encrypted Strava tokens), stravaStates, verifiedAccounts, routeKeys and rateLimits, only the server
+    // can reach (no rule = no access).
     // So are a player's privacy zones (privacyZones), how each piece of land was won (claimRecords: times,
     // devices, sessions), presenceKeys, visits (each player's last visit) and migrations.
     // The public profile (description, pronouns, details shared with all players) is set by the server too,
@@ -137,6 +138,8 @@ service cloud.firestore {
       allow create: if member() && request.resource.data.userId == request.auth.uid
         && request.resource.data.status == 'recording'
         && !('result' in request.resource.data)
+        // Only the server says an activity was imported or finished automatically
+        && !request.resource.data.keys().hasAny(['importSource', 'autoFinished', 'processedAt', 'processingAt', 'retriedAt', 'signatureStatus'])
         // Click (test) mode is for organisers only
         && (request.resource.data.mode != 'click' || isAdmin());
       allow update: if member() && resource.data.userId == request.auth.uid
@@ -157,7 +160,13 @@ service cloud.firestore {
         // Chunks can only be added while the session is still recording
         allow create: if member()
           && getAfter(/databases/$(database)/documents/sessions/$(sessionId)).data.userId == request.auth.uid
-          && getAfter(/databases/$(database)/documents/sessions/$(sessionId)).data.status == 'recording';
+          && getAfter(/databases/$(database)/documents/sessions/$(sessionId)).data.status == 'recording'
+          // The app sends 50 readings or a minute's worth at a time: enough for any 8-hour activity
+          && request.resource.data.keys().hasOnly(['seq', 'lat', 'lng', 't'])
+          && request.resource.data.seq is int && request.resource.data.seq >= 0 && request.resource.data.seq < 2000
+          && request.resource.data.lat is list && request.resource.data.lat.size() <= 500
+          && request.resource.data.lng.size() == request.resource.data.lat.size()
+          && request.resource.data.t.size() == request.resource.data.lat.size();
       }
     }
     match /quests/{id} {

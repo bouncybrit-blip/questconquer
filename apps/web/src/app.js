@@ -375,6 +375,8 @@ async function enterGame(user) {
         return;
     }
     $('suspendedPanel').classList.remove('open');
+    $('verifyBanner').hidden = !account || account.verified !== false;
+    $('verifyMessage').textContent = '';
     userId = user.uid;
     // This device signs every activity it records, so disputes can check which device it was
     identity.device.register(devicePlatform())
@@ -404,6 +406,26 @@ async function enterGame(user) {
         checkUnfinishedSessions();
     }
 }
+
+// --- An account that isn't verified yet: the emailed link, and noticing it was used ---
+$('verifySendBtn').addEventListener('click', async () => {
+    try {
+        await identity.signIn.sendVerification();
+        $('verifyMessage').textContent = 'Sent: check your email, including spam.';
+    } catch (error) {
+        $('verifyMessage').textContent = error.code === 'auth/too-many-requests' ? 'Sent recently: please wait a few minutes.' : error.message;
+    }
+});
+$('verifyCheckBtn').addEventListener('click', async () => {
+    try {
+        await identity.signIn.refreshVerification();
+        const account = await identity.account.status();
+        $('verifyBanner').hidden = account.verified !== false;
+        $('verifyMessage').textContent = account.verified === false ? 'Not verified yet: use the link in the email first.' : '';
+    } catch (error) {
+        $('verifyMessage').textContent = error.message;
+    }
+});
 
 // --- A suspended account: the organisers' message, the appeals so far, and an appeal box ---
 

@@ -38,6 +38,8 @@ const FROM_AUDIT = {
   activity_finish: e => (e.signature === 'invalid'
     ? { severity: 'warning', title: 'Activity signature doesn\'t match', detail: `Session ${e.sessionId}: the route changed after the device signed it`, subject: { kind: 'player', id: e.userId }, key: `signature:${e.sessionId}` }
     : null),
+  account_verified: e => ({ severity: 'warning', title: 'Account verified by an organiser', detail: e.reason || null, subject: { kind: 'player', id: e.targetUserId }, key: `verified:${e.targetUserId}:${Date.now()}` }),
+  account_unverified: e => ({ severity: 'info', title: 'Organiser verification removed', detail: e.reason || null, subject: { kind: 'player', id: e.targetUserId }, key: `unverified:${e.targetUserId}:${Date.now()}` }),
   appeal_submitted: e => ({ severity: 'warning', title: 'Suspension appeal', detail: (e.appealText || '').slice(0, 200), subject: { kind: 'player', id: e.userId }, key: `appeal:${e.userId}:${e.appealNumber || 1}` }),
   player_unsuspended: e => ({ severity: 'warning', title: 'Player unlocked', detail: e.reason || null, subject: { kind: 'player', id: e.targetUserId }, key: `unsuspend:${e.targetUserId}:${Date.now()}` }),
   pii_reveal: e => ({ severity: 'info', title: 'Personal data viewed', detail: e.reason || null, subject: { kind: 'player', id: e.userId }, key: `pii:${e.userId}:${day()}` }),

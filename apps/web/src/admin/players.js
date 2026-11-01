@@ -130,12 +130,20 @@ function account() {
                 <span>Signed up</span><span>${escapeHtml(a ? time(a.createdAt) : '-')}</span>
                 <span>Last sign-in</span><span>${escapeHtml(a ? time(a.lastSignInAt) : '-')}</span>
                 <span>Signs in with</span><span>${escapeHtml(a && a.providers ? a.providers.map(id => id.replace('.com', '')).join(', ') || '-' : '-')}${a && a.emailVerified ? ' · email verified' : ''}</span>
+                <span>Verified</span><span>${verificationText()}</span>
                 <span>Organiser</span><span>${file.organiser ? 'Yes' : 'No'}</span>
                 <span>Team</span><span>${file.team ? `${escapeHtml(file.team.name || '')}${file.team.captain ? ' · captain' : ''}` : 'None'}</span>
                 <span>Strava</span><span>${file.strava ? (file.strava.connected ? `Connected ${escapeHtml(day(file.strava.connectedAt))}` : 'Not connected') : 'Not available here'}</span>
                 <span>Invitations</span><span>${file.invites.length ? file.invites.map(i => `${i.toUserId === selected ? 'to join' : 'sent for'} ${escapeHtml(i.teamName || 'a team')} <small>(${escapeHtml(i.status)}, ${escapeHtml(day(i.createdAt))})</small>`).join('<br>') : 'None'}</span>
             </div>
         </div>`;
+}
+
+function verificationText() {
+    const v = file.verification || {};
+    const how = { email: 'Yes, by email', provider: 'Yes, by Google or Apple sign-in', 'organiser-account': 'Yes, an organiser' };
+    if (v.override) return `Yes, by an organiser, ${escapeHtml(day(v.override.at))}: ${escapeHtml(v.override.reason || '')}`;
+    return how[v.by] || 'No: can record, but nothing claims or counts';
 }
 
 // The player's profile: public parts as players see them; private details only as which exist
@@ -370,7 +378,18 @@ function actions() {
     }
     if (file.account && file.account.deleted) return '';
     const suspended = Boolean(file.suspension);
-    return `${suspended ? appeals() : ''}
+    const verifiedByOrganiser = Boolean(file.verification && file.verification.override);
+    const verifyForm = !file.verification || (file.verification.by && !verifiedByOrganiser) ? '' : `
+        <form id="verifyActionForm" class="admin-card">
+            <h3>Account verification</h3>
+            <p class="quest-meta">${verifiedByOrganiser
+                ? 'Removing this puts them back to needing their email link.'
+                : 'For a testing account, or one whose email can\'t be used: lets them claim land, join teams and enter quests without the email link.'} Needs your passkey, and it's recorded in the audit log.</p>
+            <label class="field">Reason <input type="text" id="verifyActionReason" maxlength="300" placeholder="e.g. Test account for the loop quests" /></label>
+            <button type="submit" class="small finish" data-verify="${verifiedByOrganiser ? 'remove' : 'add'}">${verifiedByOrganiser ? 'Remove verification (passkey)' : 'Verify account (passkey)'}</button>
+            <div id="verifyActionMessage" class="message"></div>
+        </form>`;
+    return `${verifyForm}${suspended ? appeals() : ''}
         <form id="accountActionForm" class="admin-card">
             <h3>Account actions</h3>
             <p class="quest-meta">${suspended
@@ -441,6 +460,21 @@ $('playerDetail').addEventListener('submit', async (e) => {
             await openRecord(reason);
         } catch (error) {
             showFormMessage($('appealReplyMessage'), passkeyError(error), 'error');
+            button.disabled = false;
+        }
+        return;
+    }
+
+    if (form.id === 'verifyActionForm') {
+        const why = $('verifyActionReason').value.trim();
+        if (why.length < REASON_MIN) return showFormMessage($('verifyActionMessage'), 'Say why (at least a few words).', 'error');
+        button.disabled = true;
+        showFormMessage($('verifyActionMessage'), 'Confirm with your passkey…', '');
+        try {
+            await services.identity.players.setVerified(selected, why, button.dataset.verify === 'add');
+            await openRecord(reason);   // reload the record (its passkey check lasts 5 minutes)
+        } catch (error) {
+            showFormMessage($('verifyActionMessage'), passkeyError(error), 'error');
             button.disabled = false;
         }
         return;

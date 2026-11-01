@@ -117,7 +117,7 @@ describe('loops across sessions', () => {
     delete quest.id;
     w.write('quests/q', quest);
 
-    await record(w, 'mon', 'pat', through(A, B, C, A, B, C, A, B, C, A), 60 * H);
+    await record(w, 'mon', 'pat', through(A, B, C, A, B, C, A, B, C, A), 40 * H);
     expect(w.get('sessions/mon').result.loopsCompleted).toBe(3);
     await record(w, 'tue', 'pat', through(A, B, C, A), 30 * H);
     await record(w, 'part1', 'kim', through(A, B), 20 * H);

@@ -61,6 +61,8 @@ const EVENT_LABELS = {
     player_review: 'Opened a player\'s record',
     player_suspended: '⚠ Suspended a player',
     player_unsuspended: '⚠ Unlocked a player',
+    account_verified: '⚠ Verified an account',
+    account_unverified: '⚠ Removed account verification',
     account_deleted: 'Deleted their account',
     passkey_enrolment_opened: '⚠ Passkey enrolment opened',
     admin_changed: 'Organiser record changed',
@@ -327,6 +329,8 @@ function summaryText(e) {
         case 'player_review':
         case 'player_suspended':
         case 'player_unsuspended':
+        case 'account_verified':
+        case 'account_unverified':
             return `${escapeHtml(e.targetName || playerName(e.targetUserId))}<div class="reason">${escapeHtml(e.reason || '')}</div>`;
         case 'alert_update':
             return `${escapeHtml(e.alertType || '')} → ${escapeHtml(e.status || '')}${e.note ? `<div class="reason">${escapeHtml(e.note)}</div>` : ''}`;

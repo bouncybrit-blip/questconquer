@@ -16,7 +16,9 @@ const RULES = {
   MAX_SPEED_MPH: 15,         // No motorised assistance: sustained speed above this voids the activity
   SPEED_WINDOW_S: 60,        // Speed is averaged over this long, so single GPS jumps don't count
   PATH_WIDTH_M: 3,           // Ground covered by walking a path (out-and-backs count as a strip this wide)
-  GPX_MAX_AGE_HOURS: 48      // Uploaded GPX activities can be claimed if they finished this recently
+  GPX_MAX_AGE_HOURS: 48,     // Activities can be claimed if they finished this recently, however they were recorded
+  MAX_CLOCK_AHEAD_MS: 5 * 60 * 1000,   // A route's times can't be further ahead of the server than this
+  MAX_ROUTE_POINTS: 50000    // More than an 8-hour activity at one reading a second
 };
 
 class TerritoryLib {
