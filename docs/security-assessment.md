@@ -36,14 +36,14 @@ The weak points sit around that core:
 |---|---|---|---|
 | F1 | Session `diagnostics` overwrite audit event fields: forged "server" events and alerts | **High** | **Fixed** (17 Oct) |
 | F2 | `audit_v1.client.report` can use alert-raising event types | Medium | **Fixed** (17 Oct); rate limits still open |
-| F3 | Claim rules rely on device-set `mode`, `startedAt`/`finishedAt` and `gpx.trackId` | **High** (game integrity) | From code |
+| F3 | Claim rules rely on device-set `mode`, `startedAt`/`finishedAt` and `gpx.trackId` | **High** (game integrity) | **Mostly fixed** (1 Nov): times come from the route, age and replay checks apply to every activity. Spoofed GPS and fabricated tracks remain |
 | F4 | Admin login has no second factor; the first passkey is trust-on-first-use | **High** | **Mostly fixed** (17 Oct); out-of-app alert emails still open |
 | F5 | A compromised admin can cover their tracks: resolve alerts, change unaudited quest fields | Medium | From code |
 | F6 | The audit chain has no secret and the bucket retention isn't locked | Medium | From code |
 | F7 | No Content-Security-Policy, and the admin page shares the game's origin | Medium | From code |
 | F8 | Strava import doesn't check that the activity belongs to the player; the same run can count twice | Medium | Needs a live check |
 | F9 | Look-alike letters (e.g. Cyrillic і, с) get rude names past the filter | Medium | Confirmed |
-| F10 | No App Check, rate limits or email verification: free sock-puppet accounts and cost abuse | Medium | From code |
+| F10 | No App Check, rate limits or email verification: free sock-puppet accounts and cost abuse | Medium | **Partly fixed** (1 Nov): verified accounts, rate limits and upload caps. App Check not switched on; budget alerts and turning off anonymous sign-in are console steps |
 | F11 | Location privacy: territories, presence and activities are readable by every account | Low–Medium | **Mostly fixed** (24 Oct); anonymous sign-in still to disable |
 | F12 | Players can write extra fields to their own player and session records | Low | From code |
 | F13 | A step-up grant allows any number of reveals for 5 minutes | Low | From code |

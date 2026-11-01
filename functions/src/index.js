@@ -68,7 +68,7 @@ const vault = createKmsVault({
   keyVersion: `projects/${PROJECT}/locations/us-central1/keyRings/questconquer/cryptoKeys/pii/cryptoKeyVersions/1`
 });
 
-const { identity, quests, territory, audit, alerts, changes, strava, feedback, migrations, patches } = createGameServer({
+const { identity, quests, territory, audit, alerts, changes, strava, feedback, migrations, patches, rateLimits } = createGameServer({
   db: getFirestore(),
   FieldValue,
   logger,
@@ -84,18 +84,21 @@ const { identity, quests, territory, audit, alerts, changes, strava, feedback, m
 });
 
 const firebase = { onCall, HttpsError, logger };
+// App Check: set APP_CHECK_ENFORCE=true once the website and both phone apps send it (docs/security-assessment.md F10).
+// The public tester pages don't, so feedback_v1 never needs it
+const appCheck = process.env.APP_CHECK_ENFORCE === 'true' ? { enforceAppCheck: true } : {};
 
-export const identity_v1 = toCallable(identity.api, firebase);
-export const quests_v1 = toCallable(quests.api, firebase);
-export const audit_v1 = toCallable(audit.api, firebase);
-export const alerts_v1 = toCallable(alerts.api, firebase);
+export const identity_v1 = toCallable(identity.api, firebase, appCheck);
+export const quests_v1 = toCallable(quests.api, firebase, appCheck);
+export const audit_v1 = toCallable(audit.api, firebase, appCheck);
+export const alerts_v1 = toCallable(alerts.api, firebase, appCheck);
 // Tester feedback: a public page, so the API checks and limits what it accepts
 export const feedback_v1 = toCallable(feedback.api, firebase);
 // Patches organisers award by hand (the rest are awarded by the game itself)
-export const patches_v1 = toCallable(patches.api, firebase);
-export const strava_v1 = STRAVA_ENABLED ? toCallable(strava.api, firebase, { secrets: [STRAVA_CLIENT_SECRET] }) : undefined;
+export const patches_v1 = toCallable(patches.api, firebase, appCheck);
+export const strava_v1 = STRAVA_ENABLED ? toCallable(strava.api, firebase, { ...appCheck, secrets: [STRAVA_CLIENT_SECRET] }) : undefined;
 // The only function that runs as the account allowed to decrypt
-export const pii_v1 = toCallable(audit.piiApi, firebase, { serviceAccount: 'pii-reveal@' });
+export const pii_v1 = toCallable(audit.piiApi, firebase, { ...appCheck, serviceAccount: 'pii-reveal@' });
 
 // Waits up to ~75 s for anyone finishing at the same time (runoffs), so it gets longer than the default minute
 // A new session by a signed-up tester also gets its feedback email (never holds up the claim)
@@ -110,6 +113,7 @@ export const processSession = onDocumentWritten({ document: 'sessions/{sessionId
 export const finishStaleSessions = onSchedule('every 15 minutes', async () => {
   await migrations.run();
   await territory.finishStaleSessions();
+  await rateLimits.sweep();
 });
 export const evaluateQuests = onSchedule('every 5 minutes', () => quests.evaluateAll());
 export const sealAuditLog = onSchedule({ schedule: 'every 5 minutes', maxInstances: 1 }, () => audit.sealPending());

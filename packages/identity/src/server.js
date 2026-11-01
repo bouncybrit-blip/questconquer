@@ -86,6 +86,7 @@
  *                                          pii_v1 reveals it, with its own passkey check
  *   player.suspend { playerId, grantId, reason, message } → { suspended }   a passkey check for that player
  *   player.unsuspend { playerId, grantId, reason } → { suspended: false }   ('account'). reason is the
+ *   player.setVerified { playerId, grantId, reason, verified } → { verified }   an organiser verifies an account without its email ('account')
  *                                          organisers' own (audit log); message is what the player is told.
  *                                          A suspended player is signed out everywhere (sessions revoked) and,
  *                                          signing in again, sees only the suspension: every other API refuses
@@ -135,6 +136,7 @@ const MAX_APPEALS = 3;
 const APPEAL_MAX = 2000;
 // What a suspended player can still do: see why, and appeal
 const OPEN_WHEN_SUSPENDED = ['account.status', 'account.appeal'];
+const VERIFIED_PROVIDERS = ['google.com', 'apple.com'];
 
 // A time from Firestore (a Timestamp, or milliseconds) as milliseconds
 const millis = value => (value && typeof value.toMillis === 'function' ? value.toMillis() : Number(value) || 0);
@@ -377,6 +379,38 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
     }
   }
 
+  // --- Verified accounts ---
+
+  /**
+   * How an account is verified, or null. Google and Apple sign-ins count; email accounts verify by the
+   * emailed link; organisers can verify a testing account (verifiedAccounts/{uid}, server-only).
+   * Asks Firebase Auth rather than the caller's token, which is out of date until it's refreshed.
+   */
+  async function verifiedBy(userId) {
+    if (!authAdmin || !authAdmin.getUser) return 'unchecked';
+    if ((await db.collection('verifiedAccounts').doc(userId).get()).exists) return 'organiser';
+    if (await isAdmin(userId)) return 'organiser-account';
+    let user;
+    try {
+      user = await authAdmin.getUser(userId);
+    } catch (error) {
+      if (error.code === 'auth/user-not-found') return null;
+      throw error;
+    }
+    if ((user.providerData || []).some(p => VERIFIED_PROVIDERS.includes(p.providerId))) return 'provider';
+    return user.emailVerified ? 'email' : null;
+  }
+
+  async function isVerified(userId) {
+    return Boolean(await verifiedBy(userId));
+  }
+
+  async function assertVerified(userId) {
+    if (!(await isVerified(userId))) {
+      throw new ApiError('failed-precondition', 'Verify your email first: use the link we sent you', { reason: 'needs-verification' });
+    }
+  }
+
   // The reason given for a review or an account change, and the player-specific passkey check
   async function requirePlayerAction(context, purpose, { playerId, grantId, reason }) {
     await requireOrganiser(context);
@@ -596,6 +630,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         for (const doc of [...pending.docs, ...sent.docs]) await doc.ref.update({ status: 'cancelled', respondedAt: Date.now() });
         for (const doc of (await db.collection('passkeys').where('uid', '==', userId).get()).docs) await doc.ref.delete();
         await db.collection('organiserSessions').doc(userId).delete();
+        await db.collection('verifiedAccounts').doc(userId).delete();
         await db.collection('identityPrivate').doc(userId).delete();
         await db.collection('privacyZones').doc(userId).delete();
         await db.collection('visits').doc(userId).delete();
@@ -641,6 +676,8 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
             .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
         };
         file.devices = await devicesOf(userId);
+        const verifiedDoc = await db.collection('verifiedAccounts').doc(userId).get();
+        file.verification = { by: await verifiedBy(userId), override: verifiedDoc.exists ? verifiedDoc.data() : null };
         // The profile: public parts as players see them; private details only as which ones exist
         const [privateDoc, shareDoc] = await Promise.all([
           db.collection('privateProfiles').doc(userId).get(),
@@ -693,6 +730,20 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         await audit.log({ type: 'player_unsuspended', userId: context.uid, targetUserId: userId, targetName: player.name || null, reason: why,
           suspendedSince, appealAccepted: pendingAppeal, severity: 'high' }, context);
         return { suspended: false };
+      },
+
+      // A testing account, or one whose email can't be used: only with a passkey check and a reason
+      'player.setVerified': async (payload, context) => {
+        const why = await requirePlayerAction(context, 'account', payload);
+        const userId = payload.playerId;
+        const verified = Boolean(payload.verified);
+        const ref = db.collection('verifiedAccounts').doc(userId);
+        const player = await getPlayer(userId);
+        if (verified) await ref.set({ by: context.uid, at: Date.now(), reason: why });
+        else await ref.delete();
+        await audit.log({ type: verified ? 'account_verified' : 'account_unverified', userId: context.uid, targetUserId: userId,
+          targetName: player.name || null, reason: why, severity: 'high' }, context);
+        return { verified };
       },
 
       'player.appealReply': async ({ playerId, response }, context) => {
@@ -760,7 +811,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
 
       'account.status': async (payload, context) => {
         const doc = await db.collection('suspensions').doc(context.uid).get();
-        if (!doc.exists) return { suspended: false };
+        if (!doc.exists) return { suspended: false, verified: await isVerified(context.uid) };
         const { since, message, appeals = [] } = doc.data();
         return {
           suspended: true,
@@ -998,6 +1049,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
       },
 
       'team.create': withPlayer(async (data, userId, player, log) => {
+        await assertVerified(userId);
         const name = String(data.name || '').trim();
         const check = validateTeamName(name);
         if (!check.valid) throw new ApiError('invalid-argument', check.error);
@@ -1064,6 +1116,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
       },
 
       'team.join': withPlayer(async (data, userId, player, log) => {
+        await assertVerified(userId);
         const team = await loadTeam(data.teamId);
         if (player.teamId === team.id) return { teamId: team.id };
         if (team.joinPolicy === 'invite') {
@@ -1126,6 +1179,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
           await ref.update({ status: 'declined', respondedAt: Date.now() });
           return { teamId: player.teamId || null };
         }
+        await assertVerified(userId);
         const team = await loadTeam(invite.data().teamId);
         await assertRoom(team);
         const fromTeamId = player.teamId || null;
@@ -1184,6 +1238,8 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
     verifyActivitySignature,
     privacyZones,
     isSuspended,
+    isVerified,
+    assertVerified,
     assertActive
   };
 }

@@ -660,6 +660,21 @@ a {
     color: #991b1b;
 }
 
+.verify-banner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    background: #fef3c7;
+    color: #78350f;
+    font-size: 14px;
+}
+
+.verify-banner[hidden] {
+    display: none;
+}
+
 .marker-start {
     background-color: #22c55e;
     border-radius: 50%;

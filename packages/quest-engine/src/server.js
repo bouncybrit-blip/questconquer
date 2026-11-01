@@ -75,6 +75,7 @@ function createQuestService({ db, identity, audit, settings = async () => ({}), 
         const userId = context.uid;
         const quest = await loadQuest(questId);
         if (QuestRules.status(quest) === 'ended') throw new ApiError('failed-precondition', 'This quest has ended');
+        await identity.assertVerified(userId);
         const { paymentsEnabled } = await settings();
         if (QuestRules.paymentRequired(quest, { paymentsEnabled: Boolean(paymentsEnabled) })) {
           // Paid entry is designed in but not built yet; payments stay off during testing

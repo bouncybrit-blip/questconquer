@@ -9,6 +9,7 @@ import 'firebase/compat/auth';
 import { initializeAuth, indexedDBLocalPersistence } from 'firebase/auth';
 import 'firebase/compat/firestore';
 import 'firebase/compat/functions';
+import 'firebase/compat/app-check';
 
 import { createApiClient, firebaseCallable, createAuditClient, createAlertsClient } from '@questconquer/platform/client';
 import { createIdentityClient } from '@questconquer/identity/client';
@@ -31,6 +32,10 @@ function safeStorage() {
  */
 export function createServices({ offline = false } = {}) {
   const app = firebase.initializeApp(firebaseConfig);
+  // App Check, once the project has a reCAPTCHA Enterprise key (the phone apps need their own providers)
+  if (import.meta.env.VITE_APPCHECK_SITE_KEY) {
+    firebase.appCheck(app).activate(new firebase.appCheck.ReCaptchaEnterpriseProvider(import.meta.env.VITE_APPCHECK_SITE_KEY), true);
+  }
   const db = firebase.firestore();
   if (offline) {
     // Keep unsent writes (route uploads, finishes) on the device across reloads and send them when online
