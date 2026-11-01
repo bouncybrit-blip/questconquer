@@ -17,7 +17,7 @@
  *   finishStaleSessions  abandoned and unprocessed activities                         every 15 minutes
  *   evaluateQuests       quest standings, points and outcomes                         every 5 minutes
  *   sealAuditLog         hash-chain new audit events and copy them to the audit bucket every 5 minutes
- *   audit*Changes        direct database edits (quests, settings, nicknames, admins)   on write, with who did it
+ *   audit*Changes        direct database edits (quests, settings, nicknames, admins, passkeys, verifications, suspensions)   on write, with who did it
  *
  * Security setup (key, pii-reveal account, bucket): scripts/setup-security.mjs.
  */
@@ -136,6 +136,9 @@ export const auditQuestChanges = onDocumentWrittenWithAuthContext({ document: 'q
 });
 export const auditSettingsChanges = watch('settings');
 export const auditPlayerChanges = watch('players');
+export const auditPasskeyChanges = watch('passkeys');
+export const auditVerificationChanges = watch('verifiedAccounts');
+export const auditSuspensionChanges = watch('suspensions');
 // Organisers: audited, and an account without a verified email is refused
 export const auditAdminChanges = onDocumentWrittenWithAuthContext({ document: 'admins/{id}', retry: false }, async (event) => {
   const before = event.data.before.exists ? event.data.before.data() : null;

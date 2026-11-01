@@ -32,7 +32,7 @@ service cloud.firestore {
     // quest totals are kept by the server.
     // Personal data (email, real name, sign-in details) is never here: it's encrypted in identityPrivate,
     // which, like passkeys, webauthnChallenges, stepUpGrants, organiserSessions, suspensions, auditChain,
-    // stravaLinks (encrypted Strava tokens), stravaStates, verifiedAccounts, routeKeys and rateLimits, only the server
+    // stravaLinks (encrypted Strava tokens), stravaStates, verifiedAccounts, routeKeys, rateLimits and changeIntents, only the server
     // can reach (no rule = no access).
     // So are a player's privacy zones (privacyZones), how each piece of land was won (claimRecords: times,
     // devices, sessions), presenceKeys, visits (each player's last visit) and migrations.

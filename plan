@@ -362,6 +362,14 @@ Audit log
   running: counted, nothing gained, not eligible or not joined, with the reason, what it
   added and the markers passed in order
 
+Direct database changes
+- Changes to organisers, passkeys, verifications, suspensions and nicknames are always logged, with
+  how they were made (a service account, the Firebase console or a tool). The game's own tools leave
+  a note first, so their writes show as "Record written by the game's tools"
+- A service account change with no note shows as "Database changed outside the tools", with a critical
+  alert. Someone holding the server's own credentials could forge the note: this shows mistakes and
+  scripts, but isn't proof against a full compromise of the server
+
 Assessment: docs/security-assessment.md (what's still open is under Future plans)
 
 ----------------------------------------------------------------

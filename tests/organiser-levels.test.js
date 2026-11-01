@@ -146,6 +146,31 @@ describe('managing organisers', () => {
     expect((await errorOf(w.identityOp('bea', 'organiser.set', { playerId: 'sam', roles: ['questadmin'], grantId: beaGrant, reason: 'Taking this over now' }))).details).toMatchObject({ reason: 'last-superadmin' });
   });
 
+  test('every tool that writes a sensitive record leaves the note that marks it as the game\'s own', async () => {
+    const noted = id => w.get(`changeIntents/${id}`);
+    await w.identityOp('sue', 'organiser.set', { playerId: 'pat', roles: ['questadmin'], grantId: await w.passkey('sue', 'account', 'pat'), reason: REASON });
+    expect(noted('admins_pat')).toBeTruthy();
+    w.write('passkeys/key-pat', { uid: 'pat', publicKey: 'AQID', counter: 0, rpID: 'questconquer-dev.web.app' });
+    await w.identityOp('sue', 'organiser.remove', { playerId: 'pat', grantId: await w.passkey('sue', 'account', 'pat'), reason: REASON });
+    expect(noted('admins_pat').count).toBe(2);
+    expect(noted('passkeys_key-pat')).toBeTruthy();
+    w.write('admins/nia', { roles: ['questadmin'] });
+    await w.identityOp('sue', 'organiser.openEnrolment', { playerId: 'nia', grantId: await w.passkey('sue', 'account', 'nia'), reason: REASON });
+    expect(noted('admins_nia')).toBeTruthy();
+    await w.identityOp('sue', 'player.setVerified', { playerId: 'unverified', verified: true, grantId: await w.passkey('sue', 'account', 'unverified'), reason: REASON });
+    expect(noted('verifiedAccounts_unverified')).toBeTruthy();
+    await w.identityOp('sue', 'player.suspend', { playerId: 'pat', grantId: await w.passkey('sue', 'account', 'pat'), reason: REASON, message: 'Your runs look wrong to us' });
+    expect(noted('suspensions_pat')).toBeTruthy();
+    await w.identityOp('pat', 'account.appeal', { text: 'I did run these, here is why it looks odd' });
+    expect(noted('suspensions_pat').count).toBe(2);
+    await w.identityOp('sue', 'player.appealReply', { playerId: 'pat', response: 'We looked and it stands' });
+    expect(noted('suspensions_pat').count).toBe(3);
+    await w.identityOp('sue', 'player.unsuspend', { playerId: 'pat', grantId: await w.passkey('sue', 'account', 'pat'), reason: REASON });
+    expect(noted('suspensions_pat').count).toBe(4);
+    await w.identityOp('quinn', 'profile.setNickname', { name: 'QuinnTheQuick' });
+    expect(noted('players_quinn')).toBeTruthy();
+  });
+
   test('enrolment can be reopened only for someone without a passkey', async () => {
     w.write('players/nia', { name: 'nia' });
     w.write('admins/nia', { roles: ['questadmin'] });

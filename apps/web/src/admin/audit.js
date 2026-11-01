@@ -53,6 +53,8 @@ const EVENT_LABELS = {
     admin_granted: '⚠ Organiser rights granted',
     admin_removed: '⚠ Organiser rights removed',
     admin_refused: '⚠ Organiser refused: email not verified',
+    direct_db_change: '⚠ Database changed outside the tools',
+    server_record_change: 'Record written by the game\'s tools',
     passkey_added: '⚠ Passkey added',
     passkey_removed: '⚠ Passkey removed',
     step_up: 'Confirmed with passkey',
@@ -79,6 +81,8 @@ const EVENT_LABELS = {
     feedback_submitted: 'Sent tester feedback',
     appeal_rejected: 'Replied to an appeal'
 };
+
+const DB_CHANGE_HOW = { service_account: 'a service account', authenticated: 'a signed-in user', unauthenticated: 'no signed-in user', api_key: 'an API key', system: 'the system', unknown: 'the Firebase console or a tool' };
 
 const STEP_UP_PURPOSES = {
     pii: 'to view personal data', passkey: 'to manage passkeys', organiser: 'to open the organiser tools',
@@ -320,6 +324,9 @@ function summaryText(e) {
         case 'admin_removed':
         case 'admin_changed':
             return `${escapeHtml(playerName(e.targetUserId))} · by ${escapeHtml(actorText(e))}${e.roles ? ` · ${escapeHtml(e.roles.join(', '))}` : ''}${e.reason ? `<div class="reason">${escapeHtml(e.reason)}</div>` : ''}`;
+        case 'direct_db_change':
+        case 'server_record_change':
+            return `${escapeHtml(e.collection)} · ${escapeHtml(e.action)} · ${escapeHtml(playerName(e.targetUserId))}${(e.changedFields || []).length ? ` · ${escapeHtml(e.changedFields.join(', '))}` : ''} · made by ${escapeHtml(DB_CHANGE_HOW[e.how] || e.how)}`;
         case 'pii_reveal':
             return `${escapeHtml((e.fieldsRevealed || []).join(', ') || 'nothing')} of ${e.eventId ? 'an event' : escapeHtml(playerName(e.playerId))}<div class="reason">${escapeHtml(e.reason || '')}</div>`;
         case 'passkey_added':
