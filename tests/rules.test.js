@@ -7,7 +7,7 @@ import { test } from 'vitest';
 import * as turf from '@turf/turf';
 import { QUEST_METRICS, QUEST_SETTLE_GRACE_MS, QuestRules } from '@questconquer/quest-engine';
 import {
-  RULES, TerritoryLib, ConflictResolver, ClaimEngine, GPX, landLeaderboard,
+  RULES, TerritoryLib, ConflictResolver, ClaimEngine, GPX, landLeaderboard, activityCategories, categoryOf, minLoopKmOf,
   installTerritoryQuests, territoryQuestHooks, flagCaptures, flagHolder
 } from '@questconquer/territory';
 
@@ -1166,4 +1166,22 @@ test('Leaderboard sums by player ID, not name', () => {
     const board = landLeaderboard(rows);
     assert(board.length === 2, `expected 2 players, got ${board.length}`);
     assert(board[0].playerId === 'u1' && board[0].total === 3, 'wrong totals');
+});
+
+test('A category can have its own minimum loop', () => {
+    const cats = activityCategories({ categories: [
+        { id: 'walk', label: 'Walk', maxSpeedMph: 8, minLoopKm: 1 },
+        { id: 'run', label: 'Run', maxSpeedMph: 15, minLoopKm: null },
+        { id: 'swim', label: 'Swim', maxSpeedMph: 5, minLoopKm: -2 }
+    ] });
+    assert(minLoopKmOf(categoryOf('walk', cats)) === 1, 'walk has its own');
+    assert(minLoopKmOf(categoryOf('run', cats)) === RULES.MIN_PERIMETER_KM, 'empty uses the game minimum');
+    assert(minLoopKmOf(categoryOf('swim', cats)) === RULES.MIN_PERIMETER_KM, 'a bad value uses the game minimum');
+    assert(minLoopKmOf(categoryOf('walk')) === RULES.MIN_PERIMETER_KM, 'defaults use the game minimum');
+    const side = 0.5;   // km: 2 km around
+    const route = [at(0, 0), at(side, 0), at(side, side), at(0, side), at(0, 0)];
+    assert(ConflictResolver.planClaim(route, [], 'alice').valid === false, 'too short at the game minimum');
+    const short = ConflictResolver.planClaim(route, [], 'alice', [], null, { minLoopKm: 1 });
+    assert(short.valid, short.errors && short.errors.join());
+    assert(ConflictResolver.planClaim(route, [], 'alice', [], null, { minLoopKm: 5 }).errors[0].includes('minimum 5 km'), 'says the minimum');
 });

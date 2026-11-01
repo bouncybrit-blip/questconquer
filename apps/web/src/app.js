@@ -11,7 +11,7 @@ import './styles.css';
 
 import { QUEST_METRICS, QUEST_SETTLE_GRACE_MS, QuestRules, CAPTAIN_QUEST_METRICS, captainQuestsAllowed, captainQuestsMode } from '@questconquer/quest-engine';
 import { RULES, TerritoryLib, ConflictResolver, MIN_LEFTOVER_KM2, GPX, flagHolder, landLeaderboard, routeText,
-    DEFAULT_CATEGORIES, activityCategories, categoryOf, categoryFromStrava, categoryFromGpxType, RUNOFF_KINDS } from '@questconquer/territory';
+    DEFAULT_CATEGORIES, activityCategories, categoryOf, minLoopKmOf, categoryFromStrava, categoryFromGpxType, RUNOFF_KINDS } from '@questconquer/territory';
 import { captainOf, validateTeamName, displayName, maxTeamSize, DEFAULT_MAX_TEAM_SIZE, PRESENCE_TIMEOUT_MS, ZONE_RADIUS_M } from '@questconquer/identity';
 import { createServices } from './services.js';
 import { isNative, watchLocation, openExternal, recorderStatus, recordedReadings, clearRecorder, devicePlatform, batteryStatus, openBatterySettings } from './native.js';
@@ -1157,7 +1157,7 @@ function updateStats() {
         const territory = TerritoryLib.buildTerritory(routePoints);
         areaEl.textContent = !territory || territory.loops === 0
             ? 'no loop yet'
-            : `${territory.area.toFixed(3)} km² · ${territory.loopPerimeterKm.toFixed(2)}/${RULES.MIN_PERIMETER_KM} km around`;
+            : `${territory.area.toFixed(3)} km² · ${territory.loopPerimeterKm.toFixed(2)}/${minLoopKmOf(categoryOf(mode === 'gps' ? category : 'run', categories))} km around`;
     }
 
     // Live speed (GPS only): once over the limit for a minute the activity can't count
@@ -1464,7 +1464,7 @@ function checkGpx(upload) {
         rulesIssues.push(`Longer than ${RULES.TIME_LIMIT_HOURS} hours (${QuestRules.formatDuration(stats.durationS * 1000)})`);
     }
     const plan = ConflictResolver.planClaim(points, allTerritories, userId, teammateIds(), times,
-        { maxSpeedMph: limit.maxSpeedMph, category: limit.label.toLowerCase() });
+        { maxSpeedMph: limit.maxSpeedMph, category: limit.label.toLowerCase(), minLoopKm: minLoopKmOf(limit) });
     if (!plan.valid) {
         rulesIssues.push(...plan.errors);
     } else {
@@ -1530,7 +1530,7 @@ function renderGpxResult() {
                 : `<select data-gpx-category aria-label="Kind of activity">${categories.map(c => `<option value="${escapeHtml(c.id)}" ${c.id === upload.category ? 'selected' : ''}>${escapeHtml(c.label)}</option>`).join('')}</select>`}
                 <small>(limit ${categoryOf(upload.category, categories).maxSpeedMph} mph)</small></dd>
             <dt>Top speed</dt><dd>${check.maxSpeedMph != null ? `${check.maxSpeedMph.toFixed(1)} mph (1-min average)` : '-'}</dd>
-            <dt>Loops found</dt><dd>${check.loops}${check.loops ? ` (${check.loopPerimeterKm.toFixed(2)} km around, minimum ${RULES.MIN_PERIMETER_KM} km; ${check.enclosedKm2.toFixed(2)} km² covered)` : ''}</dd>
+            <dt>Loops found</dt><dd>${check.loops}${check.loops ? ` (${check.loopPerimeterKm.toFixed(2)} km around, minimum ${minLoopKmOf(categoryOf(upload.category, categories))} km; ${check.enclosedKm2.toFixed(2)} km² covered)` : ''}</dd>
             <dt>End to start</dt><dd>${st.endToStartM} m</dd>
         </dl>
         ${rules}

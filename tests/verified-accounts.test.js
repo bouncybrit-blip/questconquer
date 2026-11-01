@@ -205,6 +205,16 @@ describe('what the server believes about an activity', () => {
     expect(resultOf(w, 's1').result).toBe('claimed');
   });
 
+  test('the category\'s own minimum loop decides the claim, and is what the audit log records', async () => {
+    w.write('settings/game', { categories: [{ id: 'run', label: 'Run', maxSpeedMph: 15, minLoopKm: 6 }] });
+    await record(w, 's1', 'mail');   // 4.8 km around, enough for the game's 3 km
+    expect(resultOf(w, 's1')).toMatchObject({ result: 'rejected', reason: expect.stringMatching(/minimum 6 km/) });
+    expect(w.docs('events').find(e => e.type === 'activity_finish' && e.sessionId === 's1').minPerimeterKm).toBe(6);
+    w.write('settings/game', { minPerimeterKm: 10, categories: [{ id: 'run', label: 'Run', maxSpeedMph: 15, minLoopKm: 2 }] });
+    await record(w, 's2', 'google', { shift: 0.001 });   // short of the game's 10 km, enough for the category
+    expect(resultOf(w, 's2').result).toBe('claimed');
+  });
+
   test('readings without times, and absurdly long routes, are refused', async () => {
     w.write('sessions/s1', { userId: 'mail', status: 'finished', mode: 'gps', category: 'run', startedAt: 1, finishedAt: Date.now() });
     w.write('sessions/s1/chunks/000000', { seq: 0, lat: [41, 41.1], lng: [-73, -73.1], t: [Date.now(), null] });

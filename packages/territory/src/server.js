@@ -32,7 +32,7 @@ import crypto from 'node:crypto';
 import { ClaimEngine, NO_QUEST_HOOKS } from './claim-engine.js';
 import { territoryQuestHooks } from './quest-plugin.js';
 import { routeText } from './route-signature.js';
-import { activityCategories, categoryOf } from './activity-categories.js';
+import { activityCategories, categoryOf, minLoopKmOf } from './activity-categories.js';
 import { claimPatches, teamPatches, maxPatchesPerActivity, rarestFirst } from './patches.js';
 import { ConflictResolver } from './conflict-resolver.js';
 import { RUNOFF_WINDOW_MS, runoffEvents, runoffResult, runoffWinner, isBetter } from './runoffs.js';
@@ -332,7 +332,7 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
       const team = teamOf(s.userId);
       const teammates = team ? Object.keys(players).filter(id => id !== s.userId && teamOf(id) === team) : [];
       const plan = ConflictResolver.planClaim(points, territories, s.userId, teammates, s.mode === 'click' ? null : times,
-        { maxSpeedMph: categoryOf(s.category, categories).maxSpeedMph });
+        { maxSpeedMph: categoryOf(s.category, categories).maxSpeedMph, minLoopKm: minLoopKmOf(categoryOf(s.category, categories)) });
       if (plan.valid) rivals.push({ userId: s.userId, sessionId: doc.id, feature: plan.feature });
     }
     return rivals;
