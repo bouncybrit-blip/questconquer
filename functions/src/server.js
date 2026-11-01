@@ -3,7 +3,7 @@
  * tests can run it against an in-memory database (tests/support/fake-firestore.js) and a local vault.
  */
 
-import { createAuditService, createAlertService, createFeedbackService, createRateLimiter } from '@questconquer/platform/server';
+import { createAuditService, createAlertService, createFeedbackService, createRateLimiter, createChangeIntents } from '@questconquer/platform/server';
 import { guardApi } from '@questconquer/platform';
 import { createIdentityService } from '@questconquer/identity/server';
 import { createQuestService, createPatchService } from '@questconquer/quest-engine/server';
@@ -33,7 +33,8 @@ export function createGameServer({ db, FieldValue, logger = console, vault, buck
 
   const audit = createAuditService({ db, FieldValue, vault, bucket, logger });
   const alerts = createAlertService({ db, requireOrganiser: context => identity.requireOrganiser(context, 'auditadmin') });
-  const identity = createIdentityService({ db, FieldValue, audit, vault, webauthn, alerts, authAdmin });
+  const changeIntents = createChangeIntents({ db, FieldValue });
+  const identity = createIdentityService({ db, FieldValue, audit, vault, webauthn, alerts, authAdmin, changeIntents });
   audit.useIdentity(identity);
   audit.useAlerts(alerts);
   alerts.useAudit(audit);
@@ -50,7 +51,7 @@ export function createGameServer({ db, FieldValue, logger = console, vault, buck
   const rateLimits = createRateLimiter({ db, FieldValue, logger });
   const territory = createTerritoryService({ db, FieldValue, identity, quests, audit, patches, rateLimits, logger, ...(sleep ? { sleep } : {}), ...(random ? { random } : {}) });
   Object.assign(questSources, territory.questRecordSources);
-  const changes = createChangeAuditor({ audit, alerts });
+  const changes = createChangeAuditor({ audit, alerts, changeIntents });
   // A tester is matched to a player by the email they sign in with (Firebase Auth, not the sealed copy)
   const emailOf = authAdmin && authAdmin.getUser
     ? async uid => (await authAdmin.getUser(uid).catch(() => null))?.email || null

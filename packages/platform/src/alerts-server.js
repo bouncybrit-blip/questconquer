@@ -28,6 +28,7 @@ const STATUSES = ['open', 'acknowledged', 'resolved'];
 const FROM_AUDIT = {
   admin_granted: e => ({ severity: 'critical', title: 'Organiser rights granted', subject: { kind: 'player', id: e.targetUserId }, key: `admin:${e.targetUserId}:granted` }),
   admin_changed: e => (e.roles ? { severity: 'warning', title: 'Organiser levels changed', detail: e.roles.join(', '), subject: { kind: 'player', id: e.targetUserId }, key: `admin:${e.targetUserId}:changed:${Date.now()}` } : null),
+  direct_db_change: e => ({ severity: 'critical', title: `Database changed outside the game's tools: ${e.collection}`, detail: `${e.action} ${e.docId} (${(e.changedFields || []).join(', ')}) by ${e.how}`, subject: { kind: 'player', id: e.targetUserId }, key: `direct:${e.collection}:${e.docId}:${Date.now()}` }),
   admin_refused: e => ({ severity: 'critical', title: 'Organiser refused: email not verified', detail: e.reason || null, subject: { kind: 'player', id: e.targetUserId }, key: `admin:${e.targetUserId}:refused:${Date.now()}` }),
   admin_removed: e => ({ severity: 'warning', title: 'Organiser rights removed', subject: { kind: 'player', id: e.targetUserId }, key: `admin:${e.targetUserId}:removed` }),
   passkey_enrolment_opened: e => ({ severity: 'warning', title: 'Passkey enrolment opened', subject: { kind: 'player', id: e.targetUserId }, key: `enrol:${e.targetUserId}:${e.until}` }),

@@ -155,7 +155,7 @@ const millis = value => (value && typeof value.toMillis === 'function' ? value.t
  *   webauthn: { origins: [allowed page origins], rpName } (+ library functions, replaceable in tests)
  *   authAdmin: { deleteUser(uid) } Firebase Auth (admin), for account deletion (optional)
  */
-function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, alerts = null, authAdmin = null }) {
+function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, alerts = null, authAdmin = null, changeIntents = { expect: async () => {} } }) {
   const deleteHooks = [];
   const teamJoinHooks = [];   // async (userId, teamId) => …, e.g. the "first team" patch
   const fileSources = [];   // [name, async uid => section] for player.review
@@ -425,6 +425,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
   async function refuseUnverifiedOrganiser(userId) {
     const ref = db.collection('admins').doc(userId);
     if (!(await ref.get()).exists || await emailVerifiedBy(userId)) return false;
+    await changeIntents.expect('admins', userId);
     await ref.delete();
     await audit.log({ type: 'admin_refused', userId, targetUserId: userId, reason: 'The account\'s email isn\'t verified', severity: 'high' });
     return true;
@@ -596,6 +597,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         const isRealName = player.name && token.name && player.name.trim().toLowerCase() === token.name.trim().toLowerCase();
         const breaksRules = player.name && !validateNickname(player.name).valid;
         if (isRealName || breaksRules) {
+          await changeIntents.expect('players', userId);
           await players().doc(userId).set({ name: null }, { merge: true });
           await audit.log({ type: 'nickname_cleared', userId, from: breaksRules ? player.name : null,
             reason: breaksRules ? 'breaks the name rules' : 'was the account\'s real name' }, context);
@@ -622,6 +624,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         }
         const player = await getPlayer(context.uid);
         if (player.name === value) return { name: value };
+        await changeIntents.expect('players', context.uid);
         await players().doc(context.uid).set({ name: value, nameChangedAt: Date.now() }, { merge: true });
         await audit.log({ type: 'nickname_change', userId: context.uid, userName: value, from: player.name || null, to: value }, context);
         await flagName('player', context.uid, value);
@@ -670,8 +673,12 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         const pending = await invites().where('toUserId', '==', userId).where('status', '==', 'pending').get();
         const sent = await invites().where('fromUserId', '==', userId).where('status', '==', 'pending').get();
         for (const doc of [...pending.docs, ...sent.docs]) await doc.ref.update({ status: 'cancelled', respondedAt: Date.now() });
-        for (const doc of (await db.collection('passkeys').where('uid', '==', userId).get()).docs) await doc.ref.delete();
+        for (const doc of (await db.collection('passkeys').where('uid', '==', userId).get()).docs) {
+          await changeIntents.expect('passkeys', doc.id);
+          await doc.ref.delete();
+        }
         await db.collection('organiserSessions').doc(userId).delete();
+        await changeIntents.expect('verifiedAccounts', userId);
         await db.collection('verifiedAccounts').doc(userId).delete();
         await db.collection('identityPrivate').doc(userId).delete();
         await db.collection('privacyZones').doc(userId).delete();
@@ -690,6 +697,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
           if (others.length) await doc.ref.update({ userIds: others, users: rest });
           else await doc.ref.delete();
         }
+        await changeIntents.expect('players', userId);
         await players().doc(userId).delete();
         await audit.log({ type: 'account_deleted', userId, userName: player.name || null, teamId: player.teamId || null }, context);
         if (authAdmin) await authAdmin.deleteUser(userId);
@@ -750,6 +758,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         const ref = db.collection('suspensions').doc(userId);
         if ((await ref.get()).exists) return { suspended: true };
         const player = await getPlayer(userId);
+        await changeIntents.expect('suspensions', userId);
         await ref.set({ since: Date.now(), by: context.uid, reason: why, message: message.slice(0, 500), appeals: [] });
         // Signed out everywhere; signing in again, they see the suspension and can appeal
         if (authAdmin && authAdmin.revokeRefreshTokens) await authAdmin.revokeRefreshTokens(userId);
@@ -767,6 +776,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         const suspendedSince = existing.data().since || null;
         const pendingAppeal = (existing.data().appeals || []).some(a => a.status === 'pending');
         const player = await getPlayer(userId);
+        await changeIntents.expect('suspensions', userId);
         await ref.delete();
         if (authAdmin && authAdmin.updateUser) await authAdmin.updateUser(userId, { disabled: false });
         await audit.log({ type: 'player_unsuspended', userId: context.uid, targetUserId: userId, targetName: player.name || null, reason: why,
@@ -797,6 +807,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         const verified = Boolean(payload.verified);
         const ref = db.collection('verifiedAccounts').doc(userId);
         const player = await getPlayer(userId);
+        await changeIntents.expect('verifiedAccounts', userId);
         if (verified) await ref.set({ by: context.uid, at: Date.now(), reason: why });
         else await ref.delete();
         await audit.log({ type: verified ? 'account_verified' : 'account_unverified', userId: context.uid, targetUserId: userId,
@@ -814,6 +825,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         const last = appeals[appeals.length - 1];
         if (!last || last.status !== 'pending') throw new ApiError('failed-precondition', 'There\'s no appeal waiting for a reply');
         appeals[appeals.length - 1] = { ...last, status: 'rejected', response: text.slice(0, 1000), respondedAt: Date.now(), respondedBy: context.uid };
+        await changeIntents.expect('suspensions', String(playerId));
         await ref.update({ appeals });
         await audit.log({ type: 'appeal_rejected', userId: context.uid, targetUserId: playerId, response: text.slice(0, 1000), severity: 'high' }, context);
         return { status: 'rejected' };
@@ -891,6 +903,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         const appeals = doc.data().appeals || [];
         if (appeals.some(a => a.status === 'pending')) throw new ApiError('failed-precondition', 'Your appeal is waiting for a reply');
         if (appeals.length >= MAX_APPEALS) throw new ApiError('failed-precondition', 'You\'ve used all your appeals for this suspension');
+        await changeIntents.expect('suspensions', context.uid);
         await ref.update({ appeals: [...appeals, { text: appealText, submittedAt: Date.now(), status: 'pending' }] });
         const player = await getPlayer(context.uid);
         await audit.log({ type: 'appeal_submitted', userId: context.uid, userName: player.name || null, appealText, appealNumber: appeals.length + 1 }, context);
@@ -945,6 +958,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         const before = existing.exists ? rolesOf(existing.data()) : null;
         if (before && before.includes('superadmin') && !roles.includes('superadmin')) await assertAnotherSuperAdmin(userId);
         const enrolUntil = Date.now() + ENROL_WINDOW_MS;
+        await changeIntents.expect('admins', userId);
         await ref.set({ roles, updatedBy: context.uid, updatedAt: Date.now(), ...(existing.exists ? {} : { passkeyEnrolUntil: enrolUntil }) }, { merge: true });
         await audit.log({ type: existing.exists ? 'admin_changed' : 'admin_granted', userId: context.uid, targetUserId: userId,
           roles, previousRoles: before, reason: why, severity: 'high' }, context);
@@ -960,10 +974,14 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         if (!existing.exists) return { removed: false };
         const before = rolesOf(existing.data());
         if (before.includes('superadmin')) await assertAnotherSuperAdmin(userId);
+        await changeIntents.expect('admins', userId);
         await ref.delete();
         await db.collection('organiserSessions').doc(userId).delete();
         // Coming back means enrolling again
-        for (const key of await passkeysOf(userId)) await db.collection('passkeys').doc(key.id).delete();
+        for (const key of await passkeysOf(userId)) {
+          await changeIntents.expect('passkeys', key.id);
+          await db.collection('passkeys').doc(key.id).delete();
+        }
         await audit.log({ type: 'admin_removed', userId: context.uid, targetUserId: userId, previousRoles: before, reason: why, severity: 'high' }, context);
         return { removed: true };
       },
@@ -977,6 +995,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         if (!(await ref.get()).exists) throw new ApiError('not-found', 'They aren\'t an organiser');
         if ((await passkeysOf(userId)).length) throw new ApiError('failed-precondition', 'They already have a passkey');
         const until = Date.now() + ENROL_WINDOW_MS;
+        await changeIntents.expect('admins', userId);
         await ref.set({ passkeyEnrolUntil: until }, { merge: true });
         await audit.log({ type: 'passkey_enrolment_opened', userId: context.uid, targetUserId: userId, until, reason: why, severity: 'high' }, context);
         return { until };
@@ -1085,8 +1104,10 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
           if (millis(adminDoc.data().passkeyEnrolUntil) <= Date.now()) {
             throw new ApiError('failed-precondition', 'Passkey enrolment has closed: ask a project owner to open it again', { reason: 'enrolment-closed' });
           }
+          await changeIntents.expect('admins', context.uid);
           await db.collection('admins').doc(context.uid).update({ passkeyEnrolUntil: FieldValue.delete() });
         }
+        await changeIntents.expect('passkeys', credential.id);
         await db.collection('passkeys').doc(credential.id).set({
           uid: context.uid,
           publicKey: Buffer.from(credential.publicKey).toString('base64url'),
@@ -1111,6 +1132,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         const ref = db.collection('passkeys').doc(String(id || ''));
         const doc = await ref.get();
         if (!doc.exists || doc.data().uid !== context.uid) throw new ApiError('not-found', 'No such passkey');
+        await changeIntents.expect('passkeys', doc.id);
         await ref.delete();
         await audit.log({ type: 'passkey_removed', userId: context.uid, passkeyId: doc.id, severity: 'high' }, context);
         return { removed: true };
