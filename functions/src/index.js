@@ -136,7 +136,13 @@ export const auditQuestChanges = onDocumentWrittenWithAuthContext({ document: 'q
 });
 export const auditSettingsChanges = watch('settings');
 export const auditPlayerChanges = watch('players');
-export const auditAdminChanges = watch('admins');
+// Organisers: audited, and an account without a verified email is refused
+export const auditAdminChanges = onDocumentWrittenWithAuthContext({ document: 'admins/{id}', retry: false }, async (event) => {
+  const before = event.data.before.exists ? event.data.before.data() : null;
+  const after = event.data.after.exists ? event.data.after.data() : null;
+  await changes.record('admins', event.params.id, before, after, { authType: event.authType, authId: event.authId });
+  if (after) await identity.refuseUnverifiedOrganiser(event.params.id);
+});
 
 // Keep the exported names in step with the API versions
 if (functionName(identity.api) !== 'identity_v1' || functionName(quests.api) !== 'quests_v1'

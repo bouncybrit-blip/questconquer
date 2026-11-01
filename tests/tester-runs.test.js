@@ -16,7 +16,7 @@ function world() {
   const vault = createLocalVault();
   const sent = [];
   const authEmails = { sam: 'Sam@Example.com', pat: 'pat@example.com' };
-  const authAdmin = { getUser: async uid => ({ uid, email: authEmails[uid] || null, metadata: {}, providerData: [] }) };
+  const authAdmin = { getUser: async uid => ({ emailVerified: true, uid, email: authEmails[uid] || null, metadata: {}, providerData: [] }) };
   const server = createGameServer({
     db: fake.db, FieldValue: fake.FieldValue, logger: quiet, sleep: async () => {}, vault, webauthn: fakeWebauthn,
     authAdmin, mailer: { send: async message => sent.push(message) }, siteUrl: SITE
@@ -125,7 +125,7 @@ describe('tester sign-up and run emails', () => {
   test('without a mailer the run is still recorded', async () => {
     const fake = createFakeFirestore();
     const server = createGameServer({ db: fake.db, FieldValue: fake.FieldValue, logger: quiet, sleep: async () => {}, vault: createLocalVault(), webauthn: fakeWebauthn,
-      authAdmin: { getUser: async uid => ({ uid, email: 'sam@example.com' }) } });
+      authAdmin: { getUser: async uid => ({ emailVerified: true, uid, email: 'sam@example.com' }) } });
     await server.feedback.api.handle('tester.signUp', signUp, { ip: '1.2.3.4' });
     await server.feedback.onSessionWritten('s1', null, { mode: 'gps', userId: 'sam', startedAt: 1 });
     expect(fake.get('testerRuns/s1')).toMatchObject({ userId: 'sam', emailedAt: null });
@@ -134,7 +134,7 @@ describe('tester sign-up and run emails', () => {
   test('a failing mailer never breaks the activity', async () => {
     const fake = createFakeFirestore();
     const server = createGameServer({ db: fake.db, FieldValue: fake.FieldValue, logger: quiet, sleep: async () => {}, vault: createLocalVault(), webauthn: fakeWebauthn,
-      authAdmin: { getUser: async uid => ({ uid, email: 'sam@example.com' }) }, mailer: { send: async () => { throw new Error('SMTP down'); } } });
+      authAdmin: { getUser: async uid => ({ emailVerified: true, uid, email: 'sam@example.com' }) }, mailer: { send: async () => { throw new Error('SMTP down'); } } });
     await server.feedback.api.handle('tester.signUp', signUp, { ip: '1.2.3.4' });
     await expect(server.feedback.onSessionWritten('s1', null, { mode: 'gps', userId: 'sam' })).resolves.toBeUndefined();
     expect(fake.get('testerRuns/s1').emailedAt).toBeNull();

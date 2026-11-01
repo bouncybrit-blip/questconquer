@@ -7,7 +7,12 @@ service cloud.firestore {
       return signedIn() && request.auth.token.firebase.sign_in_provider != 'anonymous'
         && !exists(/databases/$(database)/documents/suspensions/$(request.auth.uid));
     }
-    function isAdmin() { return member() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)); }
+    // Organisers need a verified email of their own (Google and Apple sign-ins count)
+    function isAdmin() {
+      return member() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        && (request.auth.token.get('email_verified', false) == true
+            || request.auth.token.firebase.sign_in_provider in ['google.com', 'apple.com']);
+    }
     // Organiser tools need a live organiser session: a passkey check in the last 30 minutes, from this
     // same sign-in (identity stepUp 'organiser' writes organiserSessions/{uid}, server-only)
     function sessionPath() { return /databases/$(database)/documents/organiserSessions/$(request.auth.uid); }

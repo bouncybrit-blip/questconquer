@@ -19,9 +19,14 @@ function world() {
     mail: { providerData: [{ providerId: 'password' }], emailVerified: true },
     fresh: { providerData: [{ providerId: 'password' }], emailVerified: false },
     tester: { providerData: [{ providerId: 'password' }], emailVerified: false },
-    olive: { providerData: [{ providerId: 'password' }], emailVerified: false }
+    olive: { providerData: [{ providerId: 'password' }], emailVerified: true },
+    newbie: { providerData: [{ providerId: 'password' }], emailVerified: false }
   };
-  const authAdmin = { getUser: async uid => ({ uid, metadata: {}, ...users[uid] }), deleteUser: async () => {} };
+  const authAdmin = {
+    getUser: async uid => ({ uid, metadata: {}, ...users[uid] }),
+    getUsers: async ids => ({ users: ids.map(({ uid }) => ({ uid, ...users[uid] })), notFound: [] }),
+    deleteUser: async () => {}
+  };
   const server = createGameServer({ db: fake.db, FieldValue: fake.FieldValue, logger: quiet, sleep: async () => {}, vault: createLocalVault(), webauthn: fakeWebauthn, authAdmin });
   const ctx = uid => ({ uid, signInProvider: 'password', ip: '192.0.2.1', userAgent: 'Test', origin: ORIGIN, token: { authTime: AUTH_TIME } });
   const identityOp = (uid, op, payload = {}) => server.identity.api.handle(op, payload, ctx(uid));
@@ -110,6 +115,55 @@ describe('verified accounts', () => {
 
     await w.identityOp('olive', 'player.setVerified', { playerId: 'tester', verified: false, grantId: await w.passkey('olive', 'account', 'tester'), reason: 'Testing finished' });
     expect((await w.identityOp('tester', 'account.status')).verified).toBe(false);
+  });
+});
+
+describe('organisers need a verified email of their own', () => {
+  let w;
+  beforeEach(() => { w = world(); });
+  const seedOrganiser = (uid) => {
+    w.write(`admins/${uid}`, {});
+    w.write(`passkeys/key-${uid}`, { uid, publicKey: 'AQID', counter: 0, rpID: 'questconquer-dev.web.app' });
+    w.write(`organiserSessions/${uid}`, { expiresAt: Date.now() + 30 * 60e3, authTime: AUTH_TIME });
+  };
+
+  test('an unverified account added as an organiser is refused, removed and alerted', async () => {
+    w.write('admins/fresh', {});
+    expect(await w.identity.refuseUnverifiedOrganiser('fresh')).toBe(true);
+    expect(w.get('admins/fresh')).toBeFalsy();
+    expect(w.docs('events').find(e => e.type === 'admin_refused')).toMatchObject({ targetUserId: 'fresh' });
+    expect(w.docs('alerts').find(a => a.type === 'admin_refused')).toMatchObject({ severity: 'critical' });
+    w.write('admins/mail', {});
+    expect(await w.identity.refuseUnverifiedOrganiser('mail')).toBe(false);
+    expect(w.get('admins/mail')).toBeTruthy();
+  });
+
+  test('an organiser whose email isn\'t verified has no organiser powers, whatever the records say', async () => {
+    seedOrganiser('fresh');
+    expect((await errorOf(w.identityOp('fresh', 'player.emailStatus'))).code).toBe('permission-denied');
+    expect(await w.identity.isAdmin('fresh')).toBe(false);
+  });
+
+  test('an organiser\'s verification lets someone play but doesn\'t qualify them as an organiser', async () => {
+    const grantId = await w.passkey('olive', 'account', 'tester');
+    await w.identityOp('olive', 'player.setVerified', { playerId: 'tester', verified: true, grantId, reason: 'Test account for quests' });
+    expect((await w.identityOp('tester', 'account.status')).verified).toBe(true);
+    seedOrganiser('tester');
+    expect(await w.identity.isAdmin('tester')).toBe(false);
+    expect(await w.identity.refuseUnverifiedOrganiser('tester')).toBe(true);
+  });
+
+  test('organisers can\'t verify their own account', async () => {
+    const grantId = await w.passkey('olive', 'account', 'olive');
+    expect((await errorOf(w.identityOp('olive', 'player.setVerified', { playerId: 'olive', verified: true, grantId, reason: 'Verifying myself now' }))).code).toBe('invalid-argument');
+  });
+
+  test('the player list is told which emails aren\'t verified', async () => {
+    expect((await errorOf(w.identityOp('mail', 'player.emailStatus'))).code).toBe('permission-denied');
+    w.write('verifiedAccounts/tester', { by: 'olive' });
+    const status = await w.identityOp('olive', 'player.emailStatus');
+    expect(status.unverified.sort()).toEqual(['fresh', 'tester']);
+    expect(status.verifiedByOrganiser).toEqual(['tester']);
   });
 });
 

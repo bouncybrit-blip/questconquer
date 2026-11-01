@@ -660,6 +660,22 @@ a {
     color: #991b1b;
 }
 
+.player-row.unverified {
+    border-left: 4px solid #d97706;
+    background: #fef3c7;
+    color: #78350f;
+}
+
+.player-row .email-note {
+    display: block;
+    color: #92400e;
+    font-weight: 600;
+}
+
+.unverified-card {
+    border: 2px solid #d97706;
+}
+
 .verify-banner {
     display: flex;
     flex-wrap: wrap;

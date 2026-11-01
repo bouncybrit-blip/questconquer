@@ -87,6 +87,7 @@
  *   player.suspend { playerId, grantId, reason, message } → { suspended }   a passkey check for that player
  *   player.unsuspend { playerId, grantId, reason } → { suspended: false }   ('account'). reason is the
  *   player.setVerified { playerId, grantId, reason, verified } → { verified }   an organiser verifies an account without its email ('account')
+ *   player.emailStatus {}                 → { unverified, verifiedByOrganiser }   player IDs, for the organisers' list
  *                                          organisers' own (audit log); message is what the player is told.
  *                                          A suspended player is signed out everywhere (sessions revoked) and,
  *                                          signing in again, sees only the suspension: every other API refuses
@@ -201,9 +202,11 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
     });
   }
 
+  // An organiser must have a verified email of their own; an organiser's say-so doesn't count for this
   async function isAdmin(userId) {
     if (!userId) return false;
-    return (await db.collection('admins').doc(userId).get()).exists;
+    if (!(await db.collection('admins').doc(userId).get()).exists) return false;
+    return Boolean(await emailVerifiedBy(userId));
   }
 
   // --- Location privacy: privacy zones and "questing now" (privacy.js) ---
@@ -387,18 +390,35 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
    * Asks Firebase Auth rather than the caller's token, which is out of date until it's refreshed.
    */
   async function verifiedBy(userId) {
+    const own = await emailVerifiedBy(userId);
+    if (own) return own;
+    return (await db.collection('verifiedAccounts').doc(userId).get()).exists ? 'organiser' : null;
+  }
+
+  // The account's own email: 'provider' (Google, Apple), 'email' (the emailed link), or null
+  async function emailVerifiedBy(userId) {
     if (!authAdmin || !authAdmin.getUser) return 'unchecked';
-    if ((await db.collection('verifiedAccounts').doc(userId).get()).exists) return 'organiser';
-    if (await isAdmin(userId)) return 'organiser-account';
-    let user;
     try {
-      user = await authAdmin.getUser(userId);
+      return emailStatus(await authAdmin.getUser(userId));
     } catch (error) {
       if (error.code === 'auth/user-not-found') return null;
       throw error;
     }
+  }
+
+  function emailStatus(user) {
     if ((user.providerData || []).some(p => VERIFIED_PROVIDERS.includes(p.providerId))) return 'provider';
     return user.emailVerified ? 'email' : null;
+  }
+
+  // Organisers are added in the Firebase console, so this can't be stopped there: an unverified email
+  // is taken straight back out (admins/{uid} written: functions/src/index.js)
+  async function refuseUnverifiedOrganiser(userId) {
+    const ref = db.collection('admins').doc(userId);
+    if (!(await ref.get()).exists || await emailVerifiedBy(userId)) return false;
+    await ref.delete();
+    await audit.log({ type: 'admin_refused', userId, targetUserId: userId, reason: 'The account\'s email isn\'t verified', severity: 'high' });
+    return true;
   }
 
   async function isVerified(userId) {
@@ -732,10 +752,26 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         return { suspended: false };
       },
 
+      // Which accounts' emails aren't verified, for the organisers' player list
+      'player.emailStatus': async (payload, context) => {
+        await requireOrganiser(context);
+        const ids = (await players().get()).docs.map(doc => doc.id);
+        const unverified = [];
+        for (let i = 0; authAdmin && authAdmin.getUsers && i < ids.length; i += 100) {
+          const batch = ids.slice(i, i + 100);
+          const { users } = await authAdmin.getUsers(batch.map(uid => ({ uid })));
+          const found = new Map(users.map(user => [user.uid, user]));
+          unverified.push(...batch.filter(uid => found.has(uid) && !emailStatus(found.get(uid))));
+        }
+        const overrides = await db.collection('verifiedAccounts').get();
+        return { unverified, verifiedByOrganiser: overrides.docs.map(doc => doc.id) };
+      },
+
       // A testing account, or one whose email can't be used: only with a passkey check and a reason
       'player.setVerified': async (payload, context) => {
         const why = await requirePlayerAction(context, 'account', payload);
         const userId = payload.playerId;
+        if (userId === context.uid) throw new ApiError('invalid-argument', 'You can\'t verify your own account');
         const verified = Boolean(payload.verified);
         const ref = db.collection('verifiedAccounts').doc(userId);
         const player = await getPlayer(userId);
@@ -1240,6 +1276,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
     isSuspended,
     isVerified,
     assertVerified,
+    refuseUnverifiedOrganiser,
     assertActive
   };
 }

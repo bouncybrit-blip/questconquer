@@ -47,8 +47,31 @@ function passkeyError(error) {
 
 // --- The list ---
 
+// Which accounts' emails aren't verified (from Firebase Auth, through the server); fetched again as players join
+let emailStatus = { unverified: new Set(), verifiedByOrganiser: new Set() };
+let emailStatusFor = -1;
+
+async function loadEmailStatus(force = false) {
+    const count = Object.keys(state.players).length;
+    if (!force && emailStatusFor === count) return;
+    emailStatusFor = count;
+    try {
+        const status = await services.identity.players.emailStatus();
+        emailStatus = { unverified: new Set(status.unverified), verifiedByOrganiser: new Set(status.verifiedByOrganiser) };
+        renderPlayers();
+    } catch (error) {
+        console.warn('Could not load which emails are verified:', error);
+    }
+}
+
+function emailNote(uid) {
+    if (!emailStatus.unverified.has(uid)) return '';
+    return emailStatus.verifiedByOrganiser.has(uid) ? 'Email not verified · verified by an organiser' : 'Email not verified';
+}
+
 export function renderPlayers() {
     if (!$('playerList')) return;
+    loadEmailStatus();
     const search = $('playerSearch').value.trim().toLowerCase();
     const now = Date.now();
     const rows = Object.entries(state.players)
@@ -57,10 +80,11 @@ export function renderPlayers() {
         .sort((a, b) => playerLabel(a[0]).localeCompare(playerLabel(b[0])));
     $('playerCount').textContent = `${rows.length} of ${Object.keys(state.players).length}`;
     $('playerList').innerHTML = rows.length === 0 ? '<div class="empty">No players match</div>' : rows.map(([uid, p]) => `
-        <button class="player-row ${uid === selected ? 'active' : ''}" data-player="${escapeHtml(uid)}">
+        <button class="player-row ${uid === selected ? 'active' : ''} ${emailStatus.unverified.has(uid) ? 'unverified' : ''}" data-player="${escapeHtml(uid)}">
             ${isQuestingNow(uid, now) ? '<span class="live-dot" title="Out now"></span>' : ''}
             <b>${escapeHtml(playerLabel(uid))}</b>
             <small>${p.teamId ? escapeHtml(teamLabel(p.teamId)) : 'no team'}</small>
+            ${emailNote(uid) ? `<small class="email-note">⚠ ${escapeHtml(emailNote(uid))}</small>` : ''}
         </button>`).join('');
     if (selected) renderDetail();
 }
@@ -99,7 +123,7 @@ function renderDetail() {
                 <span><b>${Math.round(p.questPoints || 0)}</b> quest pts</span>
                 <span><b>${p.questsWon || 0} / ${p.questsCompleted || 0} / ${p.questsFailed || 0}</b> won / completed / failed</span>
             </div>
-        </div>`;
+        </div>${verifyCard()}`;
     if (!file) {
         detail.innerHTML = `${header}${patchesCard()}
             <form id="openRecordForm" class="admin-card">
@@ -139,9 +163,25 @@ function account() {
         </div>`;
 }
 
+// An account whose email isn't verified: highlighted, with the button to verify it (no need to open the record)
+function verifyCard() {
+    if (!emailStatus.unverified.has(selected)) return '';
+    const byOrganiser = emailStatus.verifiedByOrganiser.has(selected);
+    return `
+        <form id="verifyActionForm" class="admin-card unverified-card">
+            <h3>⚠ Email not verified</h3>
+            <p class="quest-meta">${byOrganiser
+                ? 'An organiser has verified this account, so it can play. Removing that puts them back to needing their email link.'
+                : 'They can look around and record, but nothing claims or counts until they use the email link or you verify them here.'} Needs your passkey, and it's recorded in the audit log. This never makes an account eligible to be an organiser: that needs their own verified email.</p>
+            <label class="field">Reason <input type="text" id="verifyActionReason" maxlength="300" placeholder="e.g. Test account for the loop quests" /></label>
+            <button type="submit" class="small finish" data-verify="${byOrganiser ? 'remove' : 'add'}">${byOrganiser ? 'Remove verification (passkey)' : 'Verify account (passkey)'}</button>
+            <div id="verifyActionMessage" class="message"></div>
+        </form>`;
+}
+
 function verificationText() {
     const v = file.verification || {};
-    const how = { email: 'Yes, by email', provider: 'Yes, by Google or Apple sign-in', 'organiser-account': 'Yes, an organiser' };
+    const how = { email: 'Yes, by email', provider: 'Yes, by Google or Apple sign-in' };
     if (v.override) return `Yes, by an organiser, ${escapeHtml(day(v.override.at))}: ${escapeHtml(v.override.reason || '')}`;
     return how[v.by] || 'No: can record, but nothing claims or counts';
 }
@@ -378,18 +418,7 @@ function actions() {
     }
     if (file.account && file.account.deleted) return '';
     const suspended = Boolean(file.suspension);
-    const verifiedByOrganiser = Boolean(file.verification && file.verification.override);
-    const verifyForm = !file.verification || (file.verification.by && !verifiedByOrganiser) ? '' : `
-        <form id="verifyActionForm" class="admin-card">
-            <h3>Account verification</h3>
-            <p class="quest-meta">${verifiedByOrganiser
-                ? 'Removing this puts them back to needing their email link.'
-                : 'For a testing account, or one whose email can\'t be used: lets them claim land, join teams and enter quests without the email link.'} Needs your passkey, and it's recorded in the audit log.</p>
-            <label class="field">Reason <input type="text" id="verifyActionReason" maxlength="300" placeholder="e.g. Test account for the loop quests" /></label>
-            <button type="submit" class="small finish" data-verify="${verifiedByOrganiser ? 'remove' : 'add'}">${verifiedByOrganiser ? 'Remove verification (passkey)' : 'Verify account (passkey)'}</button>
-            <div id="verifyActionMessage" class="message"></div>
-        </form>`;
-    return `${verifyForm}${suspended ? appeals() : ''}
+    return `${suspended ? appeals() : ''}
         <form id="accountActionForm" class="admin-card">
             <h3>Account actions</h3>
             <p class="quest-meta">${suspended
@@ -472,7 +501,9 @@ $('playerDetail').addEventListener('submit', async (e) => {
         showFormMessage($('verifyActionMessage'), 'Confirm with your passkey…', '');
         try {
             await services.identity.players.setVerified(selected, why, button.dataset.verify === 'add');
-            await openRecord(reason);   // reload the record (its passkey check lasts 5 minutes)
+            await loadEmailStatus(true);
+            if (file) await openRecord(reason);   // reload the record (its passkey check lasts 5 minutes)
+            else renderDetail();
         } catch (error) {
             showFormMessage($('verifyActionMessage'), passkeyError(error), 'error');
             button.disabled = false;
