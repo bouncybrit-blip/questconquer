@@ -105,7 +105,7 @@
  *                                          time; organisers get an alert
  *
  * Other engines use the service directly (same server): getPlayer, getPlayers, teamOf, membersOf,
- * isAdmin, requireOrganiser, checkGrant, privateEnvelope, addTotals, privacyZones(uid), onAccountDelete(async uid => …),
+ * isAdmin, requireOrganiser, organiserSession(context) → { expiresAt } | null, checkGrant, privateEnvelope, addTotals, privacyZones(uid), onAccountDelete(async uid => …),
  * onPlayerFile(name, async uid => section), isSuspended(uid), assertActive(context),
  * verifyActivitySignature({ deviceId, userId, text, signature }) → 'verified' | 'unsigned' | 'invalid' | 'unknown_device' (running totals such as quest points or a team's
  * land score, inside their transaction).
@@ -1384,7 +1384,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
   });
 
   return {
-    api, getPlayer, getPlayers, teamOf, membersOf, addTotals, isAdmin, requireOrganiser, checkGrant, privateEnvelope,
+    api, getPlayer, getPlayers, teamOf, membersOf, addTotals, isAdmin, requireOrganiser, organiserSession, checkGrant, privateEnvelope,
     onAccountDelete(hook) { deleteHooks.push(hook); },
     onTeamJoined(hook) { teamJoinHooks.push(hook); },
     onPlayerFile(name, load) { fileSources.push([name, load]); },

@@ -65,6 +65,7 @@ export function createGameServer({ db, FieldValue, logger = console, vault, buck
   identity.onAccountDelete(uid => territory.forgetPlayer(uid));
   identity.onAccountDelete(uid => quests.forgetPlayer(uid));
   identity.onAccountDelete(uid => patches.forget('player', uid));
+  identity.onAccountDelete(uid => audit.forgetAppLogs(uid));
   identity.onTeamJoined(uid => patches.award('player', uid, firstPatch('first-team')));
   if (stravaService) identity.onAccountDelete(uid => stravaService.forgetPlayer(uid));
 

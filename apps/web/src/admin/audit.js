@@ -20,6 +20,8 @@ let events = [];          // newest first
 let cursor = null;        // recordedAt of the oldest event loaded
 let grant = null;         // { grantId, expiresAt } from the last passkey check
 const revealed = {};      // event or player ID -> decrypted fields (this page view only)
+const appLogs = {};       // app_log event ID -> its opened segments (this page view only)
+let appLogsUnlocked = false;   // phone logs unlocked for this organiser session (the server decides)
 let selectedId = null;
 let detailMap = null;
 let detailLayer = null;
@@ -77,6 +79,8 @@ const EVENT_LABELS = {
     strava_disconnected: 'Disconnected Strava',
     strava_import: 'Imported from Strava',
     recording_trace: 'Recording trace (device)',
+    app_log: 'Sent app logs (device)',
+    app_logs_unlocked: '⚠ Unlocked phone logs',
     appeal_submitted: '⚠ Appealed a suspension',
     feedback_submitted: 'Sent tester feedback',
     appeal_rejected: 'Replied to an appeal'
@@ -354,6 +358,10 @@ function summaryText(e) {
             return `${escapeHtml(playerName(e.targetUserId))}<div class="reason">${escapeHtml(e.response || '')}</div>`;
         case 'recording_trace':
             return `${escapeHtml(e.outcome || '')} · ${(e.lines || []).length} steps · ${escapeHtml(e.recorder || '')}`;
+        case 'app_log':
+            return `${e.lines || 0} lines · ${escapeHtml(e.recorder || '')}${e.note ? `<div class="reason">${escapeHtml(e.note)}</div>` : ''}`;
+        case 'app_logs_unlocked':
+            return `<div class="reason">${escapeHtml(e.reason || '')}</div>`;
         case 'strava_import':
             return `${escapeHtml(e.sportType || '')} · ${e.points || 0} points`;
         case 'gpx_check': {
@@ -462,6 +470,7 @@ function renderDetail(e) {
             ${field('App reopened', e.appRestarts ? 'yes: resumed after the app was closed or reloaded' : null)}
             ${field('Memory warnings', e.memoryWarnings || null)}
             ${field('Steps', e.type === 'recording_trace' && e.lines ? `<pre class="trace">${escapeHtml(e.lines.join('\n'))}</pre>` : null)}
+            ${field('Player\'s note', e.type === 'app_log' && e.note ? escapeHtml(e.note) : null)}
             ${field('Claim', e.result === 'claimed' ? `${escapeHtml(e.kind)} · ${escapeHtml(e.claimType)} · ${e.claimArea.toFixed(2)} km² (territory now ${e.territoryArea.toFixed(2)} km²)` : null)}
             ${field('Credited to', e.ownerId && e.ownerId !== e.userId ? escapeHtml(playerName(e.ownerId)) : null)}
             ${field('Won for team', e.result === 'claimed' ? escapeHtml(teamName(e.creditTeamId)) : null)}
@@ -472,6 +481,7 @@ function renderDetail(e) {
             ${field('Message shown', e.result === 'claimed' ? escapeHtml(e.reason) : null)}
             ${field('Audit chain', e.sealed ? `#${e.seq} · <code>${escapeHtml(e.hash.slice(0, 16))}…</code>` : 'waiting to be sealed')}
         </dl>
+        ${e.type === 'app_log' ? appLogPanel(e) : ''}
         ${privacyPanel(e, shown, account)}
         <div id="detailMap" class="detail-map" ${route ? '' : 'hidden'}></div>
         ${route ? '<div class="quest-meta">Route as recorded (simplified). Blue dashes: the territory as it is now, if it still exists.</div>' : ''}
@@ -481,7 +491,87 @@ function renderDetail(e) {
         </details>`;
 
     if (route) drawRoute(e, JSON.parse(route));
+    if (e.type === 'app_log' && !appLogs[e.id] && appLogsUnlocked) openAppLog(e);
 }
+
+// --- Phone logs (app_log): sealed on the phone; unlocked once per organiser session ---
+
+function appLogPanel(e) {
+    const opened = appLogs[e.id];
+    if (opened) {
+        const line = ([time, kind, sessionId, text]) => `${time} ${kind === 'trace' ? `▶ activity ${String(sessionId).slice(0, 6)}` : kind} ${text}`;
+        return `
+            <div class="privacy-panel">
+                <h4>📱 Phone logs</h4>
+                ${opened.map((s, i) => `
+                    <div class="quest-meta">Part ${i + 1}${s.error ? `: ${escapeHtml(s.error)}` : ` · ${s.entries.length} lines`}</div>
+                    ${s.entries.length ? `<pre class="trace">${escapeHtml(s.entries.map(line).join('\n'))}</pre>` : ''}`).join('')}
+            </div>`;
+    }
+    return `
+        <div class="privacy-panel">
+            <h4>🔒 Phone logs</h4>
+            <div class="quest-meta">Sealed on the player's phone: ${e.lines || 0} lines in ${e.segments || 0} parts.</div>
+            ${appLogsUnlocked ? '<div class="quest-meta">Opening…</div>' : `
+                <label class="field">Why do you need to see phone logs? (recorded in the audit log)
+                    <input type="text" id="appLogReason" maxlength="200" placeholder="e.g. Troubleshooting slow loading on this player's phone" />
+                </label>
+                <button class="small finish" id="appLogUnlock">Unlock phone logs</button>
+                <div class="quest-meta">Needs your passkey once: phone logs then stay unlocked until your organiser session ends. Each one you open is logged.</div>`}
+            <div id="appLogMessage" class="message"></div>
+        </div>`;
+}
+
+function setMessage(el, text, type) {
+    el.className = `message ${type}`;
+    el.textContent = text;
+}
+
+const needsUnlock = error => ['unlock-required', 'step-up-required'].includes(error.details && error.details.reason);
+
+// Opens without asking while this organiser session's unlock lasts
+async function openAppLog(e) {
+    try {
+        appLogs[e.id] = (await services.audit.openAppLog({ eventId: e.id })).segments;
+    } catch (error) {
+        if (!needsUnlock(error)) {
+            const message = $('appLogMessage');
+            if (message) setMessage(message, error.message, 'error');
+            return;
+        }
+        appLogsUnlocked = false;
+    }
+    if (selectedId === e.id) renderDetail(e);
+}
+
+$('detail').addEventListener('click', async (ev) => {
+    const button = ev.target.closest('#appLogUnlock');
+    if (!button) return;
+    const e = events.find(x => x.id === selectedId);
+    const reason = $('appLogReason').value.trim();
+    const message = $('appLogMessage');
+    if (reason.length < 8) {
+        setMessage(message, 'Say why you need to see phone logs (at least a few words).', 'error');
+        return;
+    }
+    button.disabled = true;
+    try {
+        let result;
+        try {
+            result = await services.audit.openAppLog({ eventId: e.id, grantId: await stepUpGrant(), reason });
+        } catch (error) {
+            if (!(error.details && error.details.reason === 'step-up-required')) throw error;
+            grant = null;
+            result = await services.audit.openAppLog({ eventId: e.id, grantId: await stepUpGrant(), reason });
+        }
+        appLogs[e.id] = result.segments;
+        appLogsUnlocked = true;
+        renderDetail(e);
+    } catch (error) {
+        setMessage(message, error.name === 'NotAllowedError' ? 'The passkey check was cancelled.' : error.message, 'error');
+        button.disabled = false;
+    }
+});
 
 function actorText(e) {
     const a = e.actor || {};
