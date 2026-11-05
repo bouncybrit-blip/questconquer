@@ -3,7 +3,7 @@
  * tests can run it against an in-memory database (tests/support/fake-firestore.js) and a local vault.
  */
 
-import { createAuditService, createAlertService, createFeedbackService } from '@questconquer/platform/server';
+import { createAuditService, createAlertService, createFeedbackService, createRateLimiter, createChangeIntents } from '@questconquer/platform/server';
 import { guardApi } from '@questconquer/platform';
 import { createIdentityService } from '@questconquer/identity/server';
 import { createQuestService, createPatchService } from '@questconquer/quest-engine/server';
@@ -32,13 +32,14 @@ export function createGameServer({ db, FieldValue, logger = console, vault, buck
   installTerritoryQuests();
 
   const audit = createAuditService({ db, FieldValue, vault, bucket, logger });
-  const alerts = createAlertService({ db, requireOrganiser: context => identity.requireOrganiser(context) });
-  const identity = createIdentityService({ db, FieldValue, audit, vault, webauthn, alerts, authAdmin });
+  const alerts = createAlertService({ db, requireOrganiser: context => identity.requireOrganiser(context, 'auditadmin') });
+  const changeIntents = createChangeIntents({ db, FieldValue });
+  const identity = createIdentityService({ db, FieldValue, audit, vault, webauthn, alerts, authAdmin, changeIntents });
   audit.useIdentity(identity);
   audit.useAlerts(alerts);
   alerts.useAudit(audit);
   // Patches players and teams earn and keep (quest-engine patches.js; the game's own in territory patches.js)
-  const patches = createPatchService({ db, audit, requireOrganiser: context => identity.requireOrganiser(context) });
+  const patches = createPatchService({ db, audit, requireOrganiser: context => identity.requireOrganiser(context, 'useradmin', 'teamadmin', 'questadmin') });
   const questSources = {};   // filled in by the game below (quests read its activities, ledger and territories)
   const quests = createQuestService({
     db, identity, audit, logger, sources: questSources, patches,
@@ -47,9 +48,10 @@ export function createGameServer({ db, FieldValue, logger = console, vault, buck
       return doc.exists ? doc.data() : {};
     }
   });
-  const territory = createTerritoryService({ db, FieldValue, identity, quests, audit, patches, logger, ...(sleep ? { sleep } : {}), ...(random ? { random } : {}) });
+  const rateLimits = createRateLimiter({ db, FieldValue, logger });
+  const territory = createTerritoryService({ db, FieldValue, identity, quests, audit, patches, rateLimits, logger, ...(sleep ? { sleep } : {}), ...(random ? { random } : {}) });
   Object.assign(questSources, territory.questRecordSources);
-  const changes = createChangeAuditor({ audit, alerts });
+  const changes = createChangeAuditor({ audit, alerts, changeIntents });
   // A tester is matched to a player by the email they sign in with (Firebase Auth, not the sealed copy)
   const emailOf = authAdmin && authAdmin.getUser
     ? async uid => (await authAdmin.getUser(uid).catch(() => null))?.email || null
@@ -63,6 +65,7 @@ export function createGameServer({ db, FieldValue, logger = console, vault, buck
   identity.onAccountDelete(uid => territory.forgetPlayer(uid));
   identity.onAccountDelete(uid => quests.forgetPlayer(uid));
   identity.onAccountDelete(uid => patches.forget('player', uid));
+  identity.onAccountDelete(uid => audit.forgetAppLogs(uid));
   identity.onTeamJoined(uid => patches.award('player', uid, firstPatch('first-team')));
   if (stravaService) identity.onAccountDelete(uid => stravaService.forgetPlayer(uid));
 
@@ -73,8 +76,12 @@ export function createGameServer({ db, FieldValue, logger = console, vault, buck
   identity.onPlayerFile('trail', uid => audit.eventsFor(uid));
   identity.onPlayerFile('alerts', uid => alerts.aboutPlayer(uid));
 
-  // A suspended player: every API refuses them before any operation runs, except seeing why and appealing
-  const active = (context, op) => identity.assertActive(context, op);
+  // A suspended player: every API refuses them before any operation runs, except seeing why and appealing.
+  // Then every caller's rate limits
+  const active = async (context, op) => {
+    await identity.assertActive(context, op);
+    await rateLimits.assertWithinLimits(context, op);
+  };
   for (const service of [identity, quests, audit, alerts, stravaService, feedback, patches]) {
     if (service) service.api = guardApi(service.api, active);
   }
@@ -82,5 +89,5 @@ export function createGameServer({ db, FieldValue, logger = console, vault, buck
 
   const migrations = createMigrations({ db, FieldValue, logger });
 
-  return { identity, quests, territory, audit, alerts, changes, strava: stravaService, feedback, migrations, patches };
+  return { identity, quests, territory, audit, alerts, changes, strava: stravaService, feedback, migrations, patches, rateLimits };
 }

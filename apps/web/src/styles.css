@@ -660,6 +660,44 @@ a {
     color: #991b1b;
 }
 
+.player-row.unverified {
+    border-left: 4px solid #d97706;
+    background: #fef3c7;
+    color: #78350f;
+}
+
+.player-row .email-note {
+    display: block;
+    color: #92400e;
+    font-weight: 600;
+}
+
+.unverified-card {
+    border: 2px solid #d97706;
+}
+
+.role-boxes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 14px;
+    margin: 8px 0;
+}
+
+.verify-banner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    background: #fef3c7;
+    color: #78350f;
+    font-size: 14px;
+}
+
+.verify-banner[hidden] {
+    display: none;
+}
+
 .marker-start {
     background-color: #22c55e;
     border-radius: 50%;

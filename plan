@@ -1,427 +1,705 @@
-Running Conquest (bad name)
+PATCH QUEST - PLAN
+(Earlier names: Running Conquest, Territory Conquest, QuestConquer, QuestClaim)
 
-TERRITORY CONQUEST - COMPLETE RULESET v1.1
-(v1.0 updated with the decisions made while building v0.1)
-
-Territory Creation:
-Loops: Every loop made during an activity counts. A loop closes wherever the route crosses itself or comes back within 10m of a point it passed earlier. The activity can finish anywhere (e.g. loop a park, pass the start, carry on to a destination)
-Initial Territory: A player's first territory must include a loop
-Covered Area: The route is traced as a 3m (10ft) wide path; territory = that path plus everything its loops enclose. Only the path from the first loop to the last counts: the way to the first loop and away from the last isn't claimed, so land never leads to where the activity started or finished (often home)
-Out-and-Back Segments: Between loops, count as a 3m wide strip. An out-and-back walk has no loop, so it never claims land on its own; it only adds to a loop or expansion
-Crossovers: Routes that cross themselves (intersecting streets/trails) count every enclosed pocket
-Expansion Territory: An open route that starts and ends on your own or a teammate's boundary claims everything enclosed between the route and those boundaries (plus its path). Only available once you own land
-Expansion Territory (new players): a player with no land of their own can expand a teammate's boundary
-Expansion Credit: If the expansion touches any of your own land it is yours; if it touches only a teammate's land, it joins the territory of the teammate whose boundary it started on and the credit is shared: 50% of its area counts for you, 50% for them, all of it for the team. When that land is taken, both shares are lost
-Minimum Loop: The loops in an activity must measure >= 3 km around in total (perimeter, measured along the outside of the path). Two or three loops joined by out-and-back sections combine into one total; the out-and-back sections themselves don't count towards it. Organisers can change the minimum on the admin page (Settings); the change applies to every player immediately
-Expansion Minimum: An expansion is judged on the distance actually walked: if the walk is shorter than the minimum, it doesn't count, even if it would add to existing territory
-Captured Area: Territory is scored by the area inside the loops (plus the 3m path), not by the distance walked - e.g. a 3 km walk making two 1.5 km loops scores the area inside those two loops
-Boundary Definition: Your touching territories (within 10m) won for the same team merge into one territory; land won for different teams stays separate
-Time Limit: Activity must be completed within 8 hours of start; longer activities are void
-Recording Gaps: If recording pauses (e.g. the phone paused the web page), the gap is joined with a straight line from the last point before it to the first point after it, rather than losing the loop. The speed limit still applies across the gap
-GPX Uploads: Activities recorded with another app or device (Strava, Garmin…) can be uploaded as GPX. Any file can be checked against the rules; it can be claimed once, within 48 hours of finishing, and only if it has timestamps (so the speed and time limits apply). Claims are made at upload time; distance counts for quests by the activity's finish time
-Strava Import (dev only for now): players connect Strava (read-only) and claim recent activities with the same rules as GPX uploads; the server fetches the route from Strava. Motor-assisted activity types (e-bikes) can't claim land
-Territory Claims:
-Isolated Claims: No connection requirement - create territory anywhere
-Resistance Movements: A loop entirely inside an opponent's territory claims an enclave, taken from the surrounding owner
-Edge Breakthrough: A loop crossing an opponent's boundary - you claim what's inside, they keep what's outside
-Enclave Expansion: Expanding a resistance enclave consumes the original holder's territory
-Teammate Protection: Claims never take a current teammate's land; it is cut out of your claim
-Valid Activities:
-Any human-powered movement: walking, running, cycling, swimming, skiing, skating, paddleboarding, kayaking, wheelchair, etc.
-No motorized assistance: the player picks an activity category at Start (walk or hike 8 mph, run 15, cycle 30, wheelchair 20, skate/ski 40, paddle 10, swim 5; organisers change these on the admin page). Averaging over the category's top speed across any 60-second stretch voids the activity (no land, no quest distance). Imports use the category the other app recorded (Strava sport type, GPX <type>)
-Conflict Resolution:
-Simultaneous Claims: Last timestamp wins - a new claim always takes the ground it covers, except:
-Runoffs: players from different teams who claim the same ground at the same time (activities overlapping in time, finishing within a minute) don't get that ground; it stays as it was until a runoff event, picked at random from the organisers' list (fastest 100 m, largest solo claim, largest loop perimeter, each within 48 hours), decides it. The winner claims it for their team; a tie or no result goes to the first claim; teammates never have a runoff (the team gets it)
-GPS Drift: Overlaps no deeper than 10m stay with the existing holder; your own land within 10m counts as touching
-Polygon Processing: Douglas-Peucker algorithm, 10m tolerance
-Leftovers: Opponent land cut into pieces by a claim stays with them, whatever the size
-Teams:
-Players can join one team at a time
-Individual Ownership: Territory is held by the individual player...
-Team Credit: ...but belongs to the team it was won for first. Every territory records that team
-Teams can close loops on teammate boundaries (see Expansion Credit)
-Betrayal Allowed: Players can defect and act independently; to attack former teammates they must leave the team first
-Defectors: Land won for a team keeps counting for that team after the player leaves; when it is taken, both the holder and that team lose it
-Scoring:
-Primary Metric: Total territory claimed (square kilometers)
-Individual Score: Your current holdings
-Team Score: Running ledger - teams gain the land members win for them and lose it when it is taken, regardless of current membership
-No Decay/Maintenance: Territory persists until taken by opponent
-Players:
-Accounts: Sign in with Google or email/password; Sign in with Apple in the iPhone app (no anonymous play; players from before logins are linked)
-Nicknames: required, public, checked against name rules (no swearing, slurs or sexual names; cheeky-but-allowed names are flagged to organisers); a real name is never used as a nickname
-Profile: public (about me, pronouns); account details the game needs (email, real name, sign-in method) kept encrypted, revealed to organisers only with a passkey check and a stated reason, always audited; private details (date of birth, age, gender identity, address, phone…) encrypted on the player's device with their passphrase, readable by nobody else unless the player shares them with teammates or all players
-Account deletion: players can delete their account (their land goes back on the map; anonymous score history stays)
-Location privacy: in a public game about places, each player decides how much of where and when they play others can see:
-  - Privacy zones: up to 3 circles (100-500 m, e.g. home, work). Land claimed inside them counts for the player and their team but is never shown to anyone else and can't be taken; only the player sees their zones (stored server-only)
-  - Questing now: shown by name only to the player's team or everyone if they choose; by default others only see how many are out
-  - Public records hold IDs and scores only: territories (owner, team, shape, area, when), activities (distance, top speed, finish time, for quests). Start times, durations, devices and sessions are kept server-only (claim records) for disputes; nicknames come from the player record
-Suspension: organisers can suspend a player (with a passkey check); the player sees the organisers' message and can appeal (up to 3 times per suspension)
-Account Verification (planned): a player must verify their account before their play affects anyone else (claiming land, joining or creating a team, entering quests). Google and Apple sign-ins count as verified; email-and-password accounts verify by the emailed link. Until then they can look around and record, but nothing claims or counts. Organisers can mark a testing account as verified without the email (passkey check, a reason, audited, alert, shown on the player's record, can be removed)
-Owned Devices (planned): a verifiable record of which device recorded each activity, so a disputed claim or quest result can be checked:
-  - Each device a player uses (an iPhone app install or a browser) gets its own signing key the first time it's used. The key stays on the device and can't be copied off it. The device is registered to the player, who can name it
-  - Every activity is signed by the device that recorded it: its route (every point and timestamp), start and finish times, and session. The server checks the signature and records the device on the activity, the claim it makes, its quest events and the audit log. A signed activity can't be altered afterwards without that showing
-  - Switching devices is fine (e.g. a new phone mid-way through a long event): each activity records its own device, nothing is blocked
-  - Disputes: for any territory, claim or quest result, organisers can see which device recorded each activity behind it, whether every signature checks out, and whether it all came from one device or several (with when each was used)
-  - Players see their devices on their Profile, can name them, and can retire one (its past activities keep their record)
-  - Device details (model, browser) are personal data: stored encrypted, revealed only like the other account details
-  - Later, optionally: the iPhone app also proves it's the genuine app on a real iPhone (Apple App Attest), which strengthens the evidence and enables Firebase App Check
-  - An activity from a device without a key (an old app version, a browser with storage blocked, or one the server finished automatically) still claims, marked "unsigned" so disputes can see it
-  - A device used by several accounts (a shared family phone) is recorded against each, and shown in disputes; nothing is blocked
-  - What it doesn't prove: that the GPS readings themselves are real (a GPS-spoofing app on the same phone is still that phone). It proves which device recorded and submitted them, and that nothing changed since
-Game Structure:
-Open-Ended: Continuous gameplay, no end date
-Quests/Events: Organisers build time-limited quests in the quest builder, with live standings, winners and points:
-  - What's measured: distance, number of activities, GPS markers reached, land gained (gains minus losses), land held, flag captures, flag hold time
-  - For players or for teams; open to everyone or entry required (a team quest needs a team)
-  - Goal: leaderboard (highest total wins), target (everyone who reaches it completes), or race (first to the target wins)
-  - Rules per quest: which activity types count (GPS, GPX, test-mode click), a maximum speed, a minimum activity distance, marker order; flags, markers and a quest area on the map; kilometres or miles
-  - Rewards: points for places and for completing; outcomes won / completed / failed on the scoreboard; each player keeps a lasting result (even if the quest is later deleted)
-  - Capture the flag: a flag is held by whoever's territory contains it (credited to the team the land was won for); two kinds: holds longest (longest total hold time wins) and holds last (whoever holds it when the quest ends wins)
-  - Entry fees can be set but payments are switched off (not built)
-  Players see new quests in the app (badge on the Quests tab; no push notifications yet)
-What this enables:
-Sprint races to claim virgin territory
-Guerrilla tactics (resistance movements)
-Alliance politics with betrayal risk
-Accessibility across fitness levels (walking vs cycling yield same territorial value)
-Events that keep the map moving (capture the flag, distance challenges, team land grabs)
-
-
-V0.1 PLATFORM (as built)
-- Website (Firebase Hosting) and an iPhone app (the same web app in Capacitor, with native sign-in
-  and a native background GPS recorder), built on Codemagic, tested through TestFlight
-- Server: Firebase Cloud Functions, organised as reusable engines with APIs (identity, quest
-  engine, territory game, platform: audit log, alerts, PII vault); Cloud Firestore; Cloud KMS
-- Environments: dev (questconquer-dev, develop branch) and QA (territory-conquest-a668b, qa
-  branch, invited testers). No production yet
-- Organiser tools (admin page): quests and quest builder, settings, teams, players (record review,
-  suspension, appeals), alerts, tamper-evident audit log; every tool needs a passkey check
-- Details: docs/architecture.md, docs/quest-engine.md, docs/ios-app.md, docs/security-assessment.md
-
-
+Contents
+  OVERVIEW
+  1. BUILT
+  2. OPEN QUESTIONS
+  3. FUTURE PLANS
+Sections 1 to 3 use the same areas, in the same order. An area is left out where it has
+nothing to say:
+  Rules · Quests · Teams · Patches and tapestries · Players and identity · Privacy ·
+  Security and audit · Organiser tools · Player alerts · Imports and connectors ·
+  Apps and platform
 
 
 ================================================================
-LONG-TERM GOAL
+OVERVIEW
 ================================================================
-A GPS territory game played with your feet (or wheels, paddles, skis), where
-teams compete for real-world ground and organisers run time-limited quests and
-events to keep the game moving.
+Long-term goal
+A GPS territory game played with your feet (or wheels, paddles, skis), where teams compete
+for real-world ground and organisers run time-limited quests and events to keep the game
+moving.
 
-v0.1 is a playable proof of concept: every element of the concept is present
-and demonstrable end to end, even though it won't scale or resist cheating yet.
+v0.1 is a playable proof of concept: every element of the concept is present and
+demonstrable end to end, even though it won't scale or resist cheating yet.
 
-Elements the proof of concept must demonstrate:
+Elements the proof of concept must demonstrate
 - Claiming land by loops, expanding it, breakthroughs and resistance enclaves
 - Teams, team scoring, defection and betrayal
 - Player accounts (login)
 - Leaderboards for players and teams
-- Quests/events: published occasionally by organisers, time limited, with live
-  standings and winners
+- Quests/events: published occasionally by organisers, time limited, with live standings
+  and winners
 - Works on desktop (click test mode) and phone (GPS)
 
+What this enables
+- Sprint races to claim virgin territory
+- Guerrilla tactics (resistance movements)
+- Alliance politics with betrayal risk
+- Accessibility across fitness levels (walking vs cycling yield same territorial value)
+- Events that keep the map moving (capture the flag, distance challenges, team land grabs)
+
 
 ================================================================
-OPEN QUESTIONS
+1. BUILT
 ================================================================
-(Answered so far: see DECIDED, TO BUILD below)
+
+----------------------------------------------------------------
 Rules
-- Expansion between two different teammates' boundaries: who gets credit?
-  (currently the teammate where the route started)
-- Leftover fragments of a clipped territory: minimum size? (currently any size
-  is kept)
-- What happens when an activity runs past 8 hours: discard or submit the
-  first 8 hours? (currently discarded)
-- GPX and Strava: is 48 hours the right claim window? Should uploads count for
-  quests exactly like live GPS (they are easier to fake)? (Each quest can
-  already choose which activity types count.)
+----------------------------------------------------------------
+Ruleset v1.1 (v1.0 updated with the decisions made while building v0.1)
 
-Quests and rewards
-- Quest rewards beyond points and won/completed/failed: answered by patches
-  (see Patches under FUTURE ENHANCEMENTS)
-- Paid entry and prizes: in the iPhone app Apple requires in-app purchase for
-  paid digital entry; a contest with prizes needs legal advice. Build it, and how?
+Territory creation
+- Loops: every loop made during an activity counts. A loop closes wherever the route crosses
+  itself or comes back within 10 m of a point it passed earlier. The activity can finish
+  anywhere (e.g. loop a park, pass the start, carry on to a destination)
+- Initial territory: a player's first territory must include a loop
+- Covered area: the route is traced as a 3 m (10 ft) wide path; territory = that path plus
+  everything its loops enclose. Only the path from the first loop to the last counts: the
+  way to the first loop and away from the last isn't claimed, so land never leads to where
+  the activity started or finished (often home)
+- Out-and-back segments: between loops, count as a 3 m wide strip. An out-and-back walk has
+  no loop, so it never claims land on its own; it only adds to a loop or expansion
+- Crossovers: routes that cross themselves (intersecting streets/trails) count every
+  enclosed pocket
+- Expansion: an open route that starts and ends on your own or a teammate's boundary claims
+  everything enclosed between the route and those boundaries (plus its path)
+- Expansion by new players: a player with no land of their own can expand a teammate's
+  boundary, so new players can help their team from the start
+- Expansion credit: if the expansion touches any of your own land it is yours. If it
+  touches only a teammate's land, it joins the territory of the teammate whose boundary it
+  started on and the credit is shared: 50% of its area counts for you, 50% for them, all of
+  it for the team. When that land is taken, both shares are lost. Leaving the team works as
+  for any other land (it keeps counting for the team it was won for)
+- Minimum loop: the loops in an activity must measure >= 3 km around in total (perimeter,
+  measured along the outside of the path). Two or three loops joined by out-and-back
+  sections combine into one total; the out-and-back sections themselves don't count towards
+  it. Organisers can change the minimum on the admin page (Settings); the change applies to
+  every player immediately
+- Expansion minimum: an expansion is judged on the distance actually walked: if the walk is
+  shorter than the minimum, it doesn't count, even if it would add to existing territory
+- Captured area: territory is scored by the area inside the loops (plus the 3 m path), not
+  by the distance walked, e.g. a 3 km walk making two 1.5 km loops scores the area inside
+  those two loops
+- Boundary definition: your touching territories (within 10 m) won for the same team merge
+  into one territory; land won for different teams stays separate
+- Time limit: an activity must be completed within 8 hours of its start; longer activities
+  are void
+- Recording gaps: if recording pauses (e.g. the phone paused the web page), the gap is
+  joined with a straight line from the last point before it to the first point after it,
+  rather than losing the loop. The speed limit still applies across the gap
 
-Players and privacy
-- Verification: what can an unverified player do (look around and record, but
-  not claim or join teams?), and is there a deadline after which an unverified
-  account is removed?
-- Verification: beyond email, is a phone number (SMS) check wanted later, e.g.
-  for prize quests? And age checks for prizes, given private details are only
-  readable by the player?
-- Should a suspended player be able to delete their account? (currently no:
-  they can only appeal)
-- How long is the audit log kept? (the privacy policy promises a retention
-  period; none is set, and its locked copy's retention isn't locked yet)
+Territory claims
+- Isolated claims: no connection requirement; create territory anywhere
+- Resistance movements: a loop entirely inside an opponent's territory claims an enclave,
+  taken from the surrounding owner
+- Edge breakthrough: a loop crossing an opponent's boundary: you claim what's inside, they
+  keep what's outside
+- Enclave expansion: expanding a resistance enclave consumes the original holder's territory
+- Teammate protection: claims never take a current teammate's land; it is cut out of your
+  claim
+
+Valid activities
+- Any human-powered movement: walking, running, cycling, swimming, skiing, skating,
+  paddleboarding, kayaking, wheelchair, etc.
+- No motorised assistance: the player picks an activity category at Start, each with its own
+  top speed: walk or hike 8 mph, run 15, cycle 30, wheelchair 20, skate/ski 40, paddle 10,
+  swim 5. Organisers set the categories and limits on the admin page. Averaging over the
+  category's top speed across any 60-second stretch voids the activity (no land, no quest
+  distance)
+- A category can have its own minimum loop, which also sets its expansion minimum, so a long
+  walk (say, walking the dog) can claim land. Without one, the game's minimum loop applies
+
+Conflict resolution
+- Simultaneous claims: otherwise claims keep the order the server processes them. A new
+  claim always takes the ground it covers, except for runoffs (below)
+- GPS drift: overlaps no deeper than 10 m stay with the existing holder; your own land
+  within 10 m counts as touching
+- Polygon processing: Douglas-Peucker algorithm, 10 m tolerance
+- Leftovers: opponent land cut into pieces by a claim stays with them, whatever the size
+
+Runoffs (replace "last timestamp wins" for simultaneous claims)
+- When: two or more players claim the same ground over the same time period (the server
+  compares the routes' timestamps) and finish within a minute of each other
+- Same team: no runoff; the team gets the claim straight away
+- Different teams: a runoff decides it. Neither team gets credit until one player wins; then
+  the land and the credit go to the winner and their team
+- The event is picked at random from a list organisers manage on the admin page: fastest
+  100 m, largest territory claimed solo, largest loop perimeter, each within 48 hours (more
+  to come)
+- A tie, or nobody completing the event: the land goes to the player whose claim the server
+  processed first
+- Three or more players: the same rules (one runoff between them all)
+- While the runoff is on, the ground stays as it was: unclaimed ground stays unclaimed, and
+  ground someone already held stays theirs until the runoff is decided
+- Players are told through player alerts (see Player alerts)
+
+Scoring and game structure
+- Primary metric: total territory claimed (square kilometres)
+- Individual score: your current holdings
+- Team score: running ledger: teams gain the land members win for them and lose it when it
+  is taken, regardless of current membership
+- No decay or maintenance: territory persists until taken by an opponent
+- Open-ended: continuous gameplay, no end date
+
+----------------------------------------------------------------
+Quests
+----------------------------------------------------------------
+Organisers build time-limited quests in the quest builder, with live standings, winners and
+points.
+
+What a quest can be
+- What's measured: distance, number of activities, GPS markers reached, loops of a course,
+  land gained (gains minus losses), land held, flag captures, flag hold time
+- For players or for teams; open to everyone or entry required (a team quest needs a team)
+- Goal: leaderboard (highest total wins), target (everyone who reaches it completes), or
+  race (first to the target wins)
+- Rules per quest: which activity types count (GPS, GPX, test-mode click), which categories
+  count, a maximum speed, a minimum activity distance, marker order; flags, markers and a
+  quest area on the map; kilometres or miles
+- Rewards: points for places and for completing; outcomes won / completed / failed on the
+  scoreboard; each player keeps a lasting result (even if the quest is later deleted)
+- Entry fees can be set but payments are switched off (not built)
+- The quest card shows every quest-specific rule before joining (activity categories and
+  speed limits that count, minimum distance, marker order, the capture-the-flag variant,
+  entry, rewards), with each explained in plain words
+- Players see new quests in the app (badge on the Quests tab; no push notifications yet)
+
+Timing
+- Anything a player does from the moment they enter counts; there's no wait between entering
+  and winning. Activities finished before a quest's start don't count
+- New quests default to starting at the next quarter hour, not when published
+- The server updates standings every 5 minutes. Target and race wins count at the next
+  update; leaderboard results and failures wait until 15 minutes after the quest ends, for
+  late uploads
+
+Capture the flag
+- A flag is held by whoever's territory contains it (credited to the team the land was won
+  for). Two kinds: holds longest (longest total hold time wins) and holds last (whoever
+  holds it when the quest ends wins)
+
+Courses of markers
+- Speed loops: nothing to build. The checkpoint course is this: markers in order, race to
+  all of them, timed (decided 30 Oct)
+- Loop counts (built on 30 Oct): a course of at least 3 separate markers; one loop is every
+  marker in order and back to the first. Ranked by loops completed in the quest's period (or
+  a target, or first to a number)
+- Organisers can allow the course either way round: with markers 1234, 12341, 14321 and
+  123414321 (two loops) all count
+- Several loops in one activity each count, and loops from different activities add up: 3
+  on Monday and 1 on Tuesday makes 4
+- A loop must finish in the activity it started in: a part-loop doesn't carry over, and
+  teammates' parts don't join up
+- Passing a marker again only counts after going 1.5 times its radius away (GPS drift).
+  Passing the first marker before finishing a loop starts that loop again
+- The line between two route points counts as passing a marker, so sparse GPS readings or a
+  clicked test route can't step over one
+
+Captains' quests (built on 30 Oct): see Teams
+
+----------------------------------------------------------------
+Teams
+----------------------------------------------------------------
+- Players can join one team at a time
+- Individual ownership: territory is held by the individual player...
+- Team credit: ...but belongs first to the team it was won for. Every territory records that
+  team
+- Teams can close loops on teammate boundaries (see Expansion credit under Rules)
+- Betrayal allowed: players can defect and act independently; to attack former teammates
+  they must leave the team first
+- Defectors: land won for a team keeps counting for that team after the player leaves; when
+  it is taken, both the holder and that team lose it
+- Team size: up to 10 players by default (admin page: 2 to 100). A full team takes no one
+  else (joining, invitations, accepting one); teams already over keep their members
+- Team land on the map is in the team's colour with each member's part in its own hatching
+  (angled lines, crossed lines or dots), seen by everyone; tap for the name. The Team page
+  shows each member's hatching next to their name. A member keeps theirs as others join
+  (given out in the order members first claimed land)
+
+Captains' quests
+- Inside the team (Team page): what counts (distance, activities or territory gained),
+  most-when-it-ends or a target, 1 day to 4 weeks, starting now; up to 5 at a time; the
+  captain can cancel one
+- Only members' activities for the team count, ranked against each other
+- Each player who takes part earns their own quest patch (upgraded for completing or
+  winning; decided 30 Oct); no quest points, no team patch and no wins/losses, so they can't
+  be farmed for the team
+- Other teams don't see them in the app (the quest data is readable by any signed-in player,
+  like every quest)
+- A pay-to-use feature: off / free for every team / paid teams only (organisers mark a team
+  as paid on the admin Teams page, with a reason, audited). Off by default
+- The price is set on the admin page (amount, currency; per month, per year or one payment).
+  Captains of unpaid teams see it. Nothing is charged yet
+
+----------------------------------------------------------------
+Patches and tapestries
+----------------------------------------------------------------
+Patches answer "quest rewards beyond points" (decided 28 Oct).
+- Players and teams earn patches and keep them for good, even if the land behind them is
+  later claimed by a rival. Each patch is a square of its own fabric (no two alike in one
+  tapestry), stitched into the player's or team's tapestry: the Tapestries tab, and the
+  player card (tap a name). Was "quilts" on 29 Oct; renamed tapestries on 30 Oct to fit the
+  questing theme
+- Organisers can cap how many patches one activity earns (admin page; no limit by default).
+  The rarest are kept: the longest race distance, then quests, firsts and the biggest-loop
+  update; the rest can be earned by a later activity
+- Organisers can award a patch they design (name, icon, colour) to a player, with a reason
+  (audited), and give a quest its own patch in the quest builder
+- Patches are drawn by the app from a colour and an icon (no artwork needed), and show the
+  month they were earned, not the day or time (privacy)
+- New patches appear in the "Since your last visit" summary
+
+Player patches
+- Firsts: first loop, first expansion, first team, first quest
+- Loop distance, at typical race distances from 3K to 100K: 3K, 5K, 10K, 15K, 10 mile, half
+  marathon, 25K, 30K, marathon, 50K, 50 mile, 100K (measured around the loop, as for the
+  minimum loop). Over 20 km needs the run signed by the phone that recorded it (a verified
+  device signature)
+- Biggest loop: a personal best patch showing the biggest loop, updated as it's beaten
+- Quests: "Took part in <quest>" for every quest, upgraded for completing or winning
+
+Team patches
+- First land, land milestones, and quests the team took part in, completed or won
+
+----------------------------------------------------------------
+Players and identity
+----------------------------------------------------------------
+- Accounts: sign in with Google or email/password; Sign in with Apple in the iPhone app (no
+  anonymous play; players from before logins are linked)
+- Nicknames: required, public, checked against name rules (no swearing, slurs or sexual
+  names; cheeky-but-allowed names are flagged to organisers); a real name is never used as a
+  nickname
+- Profile: public (about me, pronouns); account details the game needs (email, real name,
+  sign-in method) kept encrypted, revealed to organisers only with a passkey check and a
+  stated reason, always audited; private details (date of birth, age, gender identity,
+  address, phone...) encrypted on the player's device with their passphrase, readable by
+  nobody else unless the player shares them with teammates or all players
+- Account deletion: immediate and permanent. The player's land goes back on the map, quest
+  entries are withdrawn, teams, invites, passkeys, devices and private details are removed,
+  the sign-in account is deleted, and anonymous score history and the audit log stay
+- Suspension: organisers can suspend a player (with a passkey check); the player sees the
+  organisers' message and can appeal (up to 3 times per suspension)
+- Account verification: a player must verify their account before their play affects anyone
+  else (claiming land, creating or joining a team, entering quests). Google and Apple sign-ins
+  count as verified; email-and-password accounts verify by the emailed link. Until then they
+  can look around and record, but nothing claims or counts
+- Test accounts: organisers can mark an account as verified without the email (passkey check, a
+  reason, audited, alert, shown on the player's record, can be removed). Accounts with an
+  unverified email are highlighted in the admin Players list, with the button on the player
+- Organisers must have a verified email of their own (the email link, or Google or Apple sign-in);
+  an organiser's verification doesn't count, and they can't verify themselves. An unverified account
+  added as an organiser in the Firebase console is removed straight away, with a critical alert
+
+----------------------------------------------------------------
+Privacy
+----------------------------------------------------------------
+In a public game about places, each player decides how much of where and when they play
+others can see.
+- Privacy zones: up to 3 circles (100-500 m, e.g. home, work). Land claimed inside them
+  counts for the player and their team but is never shown to anyone else and can't be taken;
+  only the player sees their zones (stored server-only)
+- Drawing a zone: press the middle and drag outwards, any size from 100 to 500 m (10 m
+  steps), then save or redraw. "Add where I am now" stays, with a size choice; "middle of the
+  map" is gone
+- Removing a zone: on Profile → Location privacy (land claimed there so far stays private)
+- Questing now: shown by name only to the player's team or everyone if they choose; by
+  default others only see how many are out
+- Public records hold IDs and scores only: territories (owner, team, shape, area, when),
+  activities (distance, top speed, finish time, for quests). Start times, durations, devices
+  and sessions are kept server-only (claim records) for disputes; nicknames come from the
+  player record
+
+----------------------------------------------------------------
+Security and audit
+----------------------------------------------------------------
+Owned devices: a verifiable record of which device recorded each activity, so a disputed
+claim or quest result can be checked.
+- Each device a player uses (an iPhone app install or a browser) gets its own signing key the
+  first time it's used. The key stays on the device and can't be copied off it. The device is
+  registered to the player, who can name it
+- Every activity is signed by the device that recorded it: its route (every point and
+  timestamp), start and finish times, and session. The server checks the signature and
+  records the device on the activity, the claim it makes, its quest events and the audit log.
+  A signed activity can't be altered afterwards without that showing
+- Switching devices is fine (e.g. a new phone mid-way through a long event): each activity
+  records its own device, nothing is blocked
+- Disputes: for any territory, claim or quest result, organisers can see which device
+  recorded each activity behind it, whether every signature checks out, and whether it all
+  came from one device or several (with when each was used)
+- Players see their devices on their Profile, can name them, and can retire one (its past
+  activities keep their record)
+- Device details (model, browser) are personal data: stored encrypted, revealed only like the
+  other account details
+- An activity from a device without a key (an old app version, a browser with storage
+  blocked, or one the server finished automatically) still claims, marked "unsigned" so
+  disputes can see it
+- A device used by several accounts (a shared family phone) is recorded against each, and
+  shown in disputes; nothing is blocked
+- What it doesn't prove: that the GPS readings themselves are real (a GPS-spoofing app on the
+  same phone is still that phone). It proves which device recorded and submitted them, and
+  that nothing changed since
+
+Activity checks
+- A timed activity's start and finish come from its route's own readings, not from what the
+  device says about them
+- Every activity, however it was recorded, must finish within the last 48 hours and not be in
+  the future. Readings without a time, or more than 50,000 points, are refused
+- The exact same route can only be claimed once, by anyone (a replay). Refused activities don't
+  count for quests either
+- Only the server can mark an activity as imported or finished automatically; route uploads are
+  limited in size by the database rules
+- Faked GPX files are still possible (accepted): each quest can choose not to count GPX
+
+Rate limits
+- 300 requests a minute per player; 60 a minute per address for those not signed in; 30
+  activities an hour per player (organisers' test drawings aside); tighter hourly limits on
+  creating and joining teams, invitations, entering quests, nicknames and tester sign-ups
+
+Audit log
+- Tamper-evident audit log, with personal data sealed in it
+- Quest during an activity (built on 30 Oct): when an activity finishes, one row per quest
+  running: counted, nothing gained, not eligible or not joined, with the reason, what it
+  added and the markers passed in order
+
+Direct database changes
+- Changes to organisers, passkeys, verifications, suspensions and nicknames are always logged, with
+  how they were made (a service account, the Firebase console or a tool). The game's own tools leave
+  a note first, so their writes show as "Record written by the game's tools"
+- A service account change with no note shows as "Database changed outside the tools", with a critical
+  alert. Someone holding the server's own credentials could forge the note: this shows mistakes and
+  scripts, but isn't proof against a full compromise of the server
+
+Assessment: docs/security-assessment.md (what's still open is under Future plans)
+
+----------------------------------------------------------------
+Organiser tools
+----------------------------------------------------------------
+Admin page: quests and quest builder, settings, teams, players (record review, suspension,
+appeals), alerts, audit log; every tool needs a passkey check.
+
+Organiser levels: an organiser can hold several, and only sees the tabs they open.
+- Super admin: everything, including adding and removing organisers
+- User admin: players; team admin: teams; quest admin: quests and the builder; settings admin:
+  settings; audit admin: the audit log and alerts; feedback admin: tester feedback
+- Personal data: revealed by whichever level looks after it (players: user admin; audit events:
+  audit admin; feedback: feedback admin). Awarding patches: user, team or quest admin
+
+Organisers tab (super admins): add an organiser and choose levels, change levels, remove one, and
+open passkey enrolment. Each needs a passkey check and a reason, is audited and raises an alert.
+A new organiser must have their own verified email, and gets 30 minutes to add their first passkey.
+Nobody can change their own record, and the last super admin with a passkey can't be removed.
+Everyone already an organiser became a super admin when levels arrived.
+- Settings → Teams, patches and paid features (built on 30 Oct): most players in a team; most
+  patches from one activity (rarest first); captains' team quests (off / free / paid teams
+  only) and their price; quest entry fees charged on or off (the existing payments switch,
+  now on the page). Every change is in the audit log
+- The admin page also holds the minimum loop, activity categories and speed limits, and the
+  runoff event list
+
+----------------------------------------------------------------
+Player alerts
+----------------------------------------------------------------
+First version built 24 Oct.
+- "Since your last visit" on sign-in: land won and lost, by you and your team, who took it,
+  with "show" links
+- Runoff prompts to review at sign-in: one starting (the event and deadline) and who won
+
+----------------------------------------------------------------
+Imports and connectors
+----------------------------------------------------------------
+- GPX uploads: activities recorded with another app or device (Strava, Garmin...) can be
+  uploaded as GPX. Any file can be checked against the rules; it can be claimed once, within
+  48 hours of finishing, and only if it has timestamps (so the speed and time limits apply).
+  Claims are made at upload time; distance counts for quests by the activity's finish time
+- Strava import (dev only for now, hidden in QA): players connect Strava (read-only) and
+  claim recent activities with the same rules as GPX uploads; the server fetches the route
+  from Strava. Motor-assisted activity types (e-bikes) can't claim land
+- Imports use the category the other app recorded (Strava sport type, GPX <type>)
+
+----------------------------------------------------------------
+Apps and platform
+----------------------------------------------------------------
+- Website (Firebase Hosting)
+- iPhone app: the same web app in Capacitor, with native sign-in and a native background GPS
+  recorder, built on Codemagic, tested through TestFlight. Recording confirmed on several real
+  runs on an iPhone
+- Android app: the same web app in Capacitor, recording with the screen off through a
+  foreground service, sent to testers through Firebase App Distribution
+- Server: Firebase Cloud Functions, organised as reusable engines with APIs (identity, quest
+  engine, territory game, platform: audit log, alerts, PII vault); Cloud Firestore; Cloud KMS
+- Environments: dev (questconquer-dev, develop branch) and QA (territory-conquest-a668b, qa
+  branch, invited testers). No production yet
+- Testers: a public sign-up page, a feedback page, and a Feedback tab for organisers
+- Details: docs/architecture.md, docs/quest-engine.md, docs/ios-app.md, docs/android-app.md,
+  docs/security-assessment.md
+
+
+================================================================
+2. OPEN QUESTIONS
+================================================================
+
+----------------------------------------------------------------
+Rules
+----------------------------------------------------------------
+- Expansion between two different teammates' boundaries: who gets credit? (currently the
+  teammate where the route started)
+- Leftover fragments of a clipped territory: minimum size? (currently any size is kept)
+- What happens when an activity runs past 8 hours: discard or submit the first 8 hours?
+  (currently discarded)
+
+Relays (see Future plans)
+- How legs are linked (a relay started by one player, teammates join it)
+- How close leg ends must meet (e.g. 10 m, as for loops)
+- The time limit for the whole relay (8 hours, or longer?)
+- Whether the minimum loop is judged on the whole loop
+- Who the land goes to (the starter, the player who closes it, or shared)
+- How each leg's speed check and device record apply
+
+Mass start events (see Future plans)
+- How does the land go to the winner, whatever order players finish or upload in?
+- How is everyone else credited (finisher credit, a share of the land's score, a patch)?
+- Should runoffs be part of it, e.g. for a close finish, and how would that fit with the current
+  rules?
+
+Threads (see Future plans)
+- Does this mean a significant change in the rules engine?
+
+----------------------------------------------------------------
+Quests
+----------------------------------------------------------------
+- Paid entry and prizes: in the iPhone app Apple requires in-app purchase for paid digital
+  entry; a contest with prizes needs legal advice. Build it, and how?
+- Should a new quest default to starting immediately, rather than at the next quarter hour?
+  And should players who've joined be told that activities won't count until it starts?
+- Loop quests: an out-and-back along one trail (1-2-3-2-1) still counts as a loop. Add a
+  minimum-area rule?
+- A GPS dropout's straight line can now count as passing a marker. Rare and accepted for now:
+  does it need a limit?
+
+Fox and hounds (see Future plans)
+- How closely hounds must follow (e.g. within 10-20 m of the fox's route, a share of it, or
+  checkpoints along it)
+- Whether the course is hidden until it's run or revealed as the fox goes
+- A head start for the fox
+- Whether hounds win by finishing in time or by catching the fox
+
+----------------------------------------------------------------
+Players and identity
+----------------------------------------------------------------
+Verification
+- Is there a deadline after which an unverified account is removed?
+- Beyond email, is a phone number (SMS) check wanted later, e.g. for prize quests? And age
+  checks for prizes, given private details are only readable by the player?
+
+Account deletion
+- Should a suspended player be able to delete their account? (currently no: they can only
+  appeal.) And players under investigation: hold deletion until it's resolved?
+- A grace period (e.g. 30 days) during which the player can sign in and undo it, with the
+  account hidden and frozen meanwhile; after that it's gone?
+- What can be recovered after deletion: nothing by the player? Organisers only from the audit
+  log and archive, for disputes or legal requests?
+- What the audit log keeps about a deleted player: their sealed personal data (email, IP
+  addresses) could be erased by destroying its key while the entries stay, so the hash chain
+  still checks out
+- Land, quest results and leaderboards: history shown as "deleted player", and whether past
+  quest winners keep their place
+- Team captains, teammate shares of their private details, and devices shared with other
+  accounts
+- Exporting your data before deleting, and what the privacy policy promises
+
+----------------------------------------------------------------
+Privacy
+----------------------------------------------------------------
 - Who fills in the privacy policy's contact details, and does it need legal review?
 
-Strava
-- Strava's API terms restrict showing one athlete's data to others, and
-  territories from Strava runs are public. Keep Strava, or rely on GPX uploads?
-- Ask for "activity:read" instead of "read_all", so privacy zones (often around
-  home) are respected?
-- QA (testers) needs its own Strava app or the callback domain moved; new Strava
-  apps allow one athlete until Strava reviews them
+----------------------------------------------------------------
+Security and audit
+----------------------------------------------------------------
+- How long is the audit log kept? (the privacy policy promises a retention period; none is
+  set, and its locked copy's retention isn't locked yet)
 
-iPhone app and launch
+----------------------------------------------------------------
+Player alerts
+----------------------------------------------------------------
+- How far back does the summary go for someone who's been away a long time?
+- Should many small losses be grouped?
+- Should team losses show which teammate lost them?
+
+----------------------------------------------------------------
+Imports and connectors
+----------------------------------------------------------------
+GPX and Strava
+- Is 48 hours the right claim window? Should uploads count for quests exactly like live GPS
+  (they are easier to fake)? (Each quest can already choose which activity types count.)
+
+Strava
+- Strava's API terms restrict showing one athlete's data to others, and territories from
+  Strava runs are public. Keep Strava, or rely on GPX uploads?
+- Ask for "activity:read" instead of "read_all", so privacy zones (often around home) are
+  respected?
+- QA (testers) needs its own Strava app or the callback domain moved; new Strava apps allow
+  one athlete until Strava reviews them
+
+Social connectors
+- Per connector: sharing out (posting routes, land or quest results) or importing activities
+  in, and what personal data each one brings with it
+
+----------------------------------------------------------------
+Apps and platform
+----------------------------------------------------------------
 - Map tile provider for the app (OpenStreetMap's own server doesn't allow app use)
 
 
 ================================================================
-DECIDED (built on dev, 24 Oct 2026)
+3. FUTURE PLANS
 ================================================================
-Answers to open rules questions (24 Oct 2026); built and on dev for review:
-- Quest rules on the quest card: every quest-specific rule (activity
-  categories and speed limits that count, minimum distance, marker order, the
-  capture-the-flag variant, entry, rewards) is shown clearly on the quest card
-  before joining. (The card already shows rule chips; make it complete and
-  explain each in plain words)
-- Expanding a teammate's boundary with no land of your own: allowed, so new
-  players can help their team from the start. The land joins the teammate's
-  territory (whose boundary it started on), and the credit is shared: the new
-  player gets 50% of the expansion's area in their score, the teammate the
-  other 50%; the team score counts all of it. This applies to every expansion
-  of a teammate's boundary, whether or not the player owns land (it changes
-  Expansion Credit: an expansion touching only a teammate's land is shared
-  50/50, not all the teammate's). The shared credit goes with the land: when
-  that land is taken, both shares are lost. Leaving the team works as for any
-  other land (it keeps counting for the team it was won for)
-- "Last timestamp wins": settled by runoffs (below). Otherwise claims keep
-  the order the server processes them
-- Speed limit by activity category: the player picks a category at Start
-  (e.g. walk/hike, run, cycle, skate/ski, paddle, wheelchair), and each has its
-  own maximum speed (hiking lower, cycling higher). Organisers set the
-  categories and limits on the admin page. Imports (Strava, Apple Health,
-  Health Connect, GPX where it says) use the category the other app recorded.
-  Quests can still set their own maximum speed and which categories count
-- Capture the flag: two quest types, "holds last" (whoever holds the flag
-  when the quest ends wins) and "holds longest" (longest total hold time, as
-  now)
-- Runoff claims (replace "last timestamp wins" for simultaneous claims):
-  - When: two or more players claim the same ground over the same time period
-    (the server compares the routes' timestamps) and finish within a minute of
-    each other
-  - Same team: no runoff; the team gets the claim straight away
-  - Different teams: a runoff decides it. Neither team gets credit until one
-    player wins; then the land and the credit go to the winner and their team
-  - The runoff event is picked at random from a list organisers manage on the
-    admin page, e.g.: fastest 100 m in the next 48 hours, largest territory
-    claimed solo in the next 48 hours, largest loop perimeter claimed in the
-    next 48 hours (more to come)
-  - A tie, or nobody completing the event: the land goes to the player whose
-    claim the server processed first
-  - Three or more players: the same rules (one runoff between them all; a tie
-    or no result goes to the first claim)
-  - Players are told through Player alerts: the runoff starting (which event,
-    the deadline) and who won, shown as a prompt to review at sign-in
-  - While the runoff is on, the ground stays as it was: unclaimed ground stays
-    unclaimed, and ground someone already held stays theirs until the runoff
-    is decided
 
+----------------------------------------------------------------
+Rules
+----------------------------------------------------------------
+Relays
+- Teammates take "legs" of one loop: each runs part of it, and when the legs join up into a
+  closed loop the team claims the land
 
-================================================================
-PROOF-OF-CONCEPT LIMITS (to fix before a real launch)
-================================================================
-Trust and cheating
-- The server makes every claim, but it trusts what the device says about GPS:
-  the readings, their timestamps and the activity mode. A spoofed GPS, a
-  fabricated GPX file or a changed clock can still fake a route, and an old
-  route can be replayed (docs/security-assessment.md F3)
-- No App Check, rate limits or email verification: anyone can make accounts
-  and script the APIs (F10). Planned: account verification and owned devices
-  (see Players), which also cover App Check for the iPhone app
-- Activities aren't tied to a device, so a disputed claim or quest result can't
-  be checked against the device that recorded it (planned: owned devices)
+Mass start events
+- A race around a loop course, with many players recording it or importing it afterwards, all
+  claiming the same land. The aim: the winner owns the land and everyone else gets credit
+- Today's rules don't suit this: a later claim takes the ground, so the last to finish or upload
+  would end up with it. Only rivals finishing within a minute of each other go to a runoff
 
-Scale
-- Every client downloads all territories, ledger entries and activities, and
-  each claim reads every territory; fine for tens of players, not thousands
-- Quest scoring re-reads every activity since each quest started, every 5 minutes
+Threads
+- Players earn threads for out-and-back or point-to-point sections, which claim no land on their
+  own today
+- Threads might also be useful for tracking relay legs
 
-Recording
-- The iPhone app records GPS natively in the background (new; the build that
-  does this still needs its first check on Codemagic and a real run)
-- With the phone locked, the iPhone app may upload nothing until it's unlocked.
-  The server waits for app recordings until the 8-hour limit has passed (browser
-  recordings: 1 hour of silence), so long locked runs aren't cut short; but
-  "questing now" stops showing for a player whose phone is locked
-- The Android app records with the screen off through a foreground service (new;
-  tested on an emulator, testers on Samsung phones next). Samsung and some other
-  phones stop background apps to save battery: the app asks to be left running
-- No push notifications (new quests only show when the app is open)
-
-Organisers and data
-- Organisers are made in the Firebase console, and need a project owner to open
-  passkey enrolment for their first passkey
-- Private details can't be recovered if a player loses both their passphrase
-  and recovery code. Teammates who haven't set up private details can't receive
-  teammate shares
-- Open items from the security assessment: device-set activity fields (F3),
-  organiser alerts only inside the app (F4), quest standings fields editable by
-  organisers without an audit event (F5), audit retention not locked (F6), no
-  Content-Security-Policy and the admin page shares the game's address (F7),
-  Strava ownership checks (F8), look-alike letters in names (F9), plus the
-  lower ones (docs/security-assessment.md)
-
-
-================================================================
-FUTURE ENHANCEMENTS
-================================================================
-Territory engine: relays
-- Teammates take "legs" of one loop: each runs part of it, and when the legs
-  join up into a closed loop the team claims the land
-- To decide: how legs are linked (a relay started by one player, teammates
-  join it), how close leg ends must meet (e.g. 10m, as for loops), the time
-  limit for the whole relay (8 hours, or longer?), whether the minimum loop is
-  judged on the whole loop, who the land goes to (the starter, the player who
-  closes it, or shared), and how each leg's speed check and device record apply
-
-Game engine: new game types
-Built on the quest engine (which already measures distance, markers in order,
+----------------------------------------------------------------
+Quests
+----------------------------------------------------------------
+New game types, built on the quest engine (which already measures distance, markers in order,
 land and flags, with time limits, speed limits and live standings).
-- Fox and hounds: one runner (the fox) sets a course; the others (hounds) must
-  follow it within a set time. To decide: how closely hounds must follow (e.g.
-  within 10-20m of the fox's route, a share of it, or checkpoints along it),
-  whether the course is hidden until it's run or revealed as the fox goes, a
-  head start for the fox, and whether hounds win by finishing in time or by
-  catching the fox
-- Speed loops: nothing to build. The checkpoint course is this: markers in order,
-  race to all of them, timed (decided 30 Oct)
-- Loop counts: built on dev 30 Oct. A course of at least 3 separate markers; one loop is
-  every marker in order and back to the first (decided 30 Oct). Organisers can allow
-  the course either way round: with markers 1234, 12341, 14321 and 123414321 (two loops)
-  all count. Ranked by loops completed in the quest's period (or a target,
-  or first to a number). Several loops in one activity each count, and loops from
-  different activities add up: 3 on Monday and 1 on Tuesday makes 4. A loop must finish
-  in the activity it started in: a part-loop doesn't carry over, and teammates' parts
-  don't join up. Passing a marker again only counts after going 1.5 times its radius
-  away (GPS drift)
+- Fox and hounds: one runner (the fox) sets a course; the others (hounds) must follow it
+  within a set time
 
-Patches (answers "quest rewards beyond points", decided 28 Oct 2026)
-- Players and teams earn patches and keep them for good, even if the land behind
-  them is later claimed by a rival. Each patch is a square of its own fabric (no two
-  alike in one tapestry), stitched into the player's or team's tapestry: the
-  Tapestries tab, and the player card (tap a name). Was "quilts" on 29 Oct; renamed
-  tapestries on 30 Oct to fit the questing theme
-- Organisers can cap how many patches one activity earns (admin page; no limit by
-  default). The rarest are kept: the longest race distance, then quests, firsts and
-  the biggest-loop update; the rest can be earned by a later activity (30 Oct)
-- Player patches:
-  - Firsts: first loop, first expansion, first team, first quest
-  - Loop distance, at typical race distances from 3K to 100K: 3K, 5K, 10K, 15K,
-    10 mile, half marathon, 25K, 30K, marathon, 50K, 50 mile, 100K (measured around
-    the loop, as for the minimum loop). Over 20 km needs the run signed by the
-    phone that recorded it (a verified device signature)
-  - Biggest loop: a personal best patch showing the biggest loop, updated as it's beaten
-  - Quests: "Took part in <quest>" for every quest, upgraded for completing or winning
-- Team patches: first land, land milestones, and quests the team took part in,
-  completed or won
-- Organisers can award a patch they design (name, icon, colour) to a player, with a
-  reason (audited), and give a quest its own patch in the quest builder
-- Patches are drawn by the app from a colour and an icon (no artwork needed), and
-  show the month they were earned, not the day or time (privacy)
-- New patches appear in the "Since your last visit" summary
+Multi-quest events
+- A series of quests: complete several of them to earn a larger patch
+- Dedicated tapestry quests: earn patches in a series, each one a piece of a famous tapestry or
+  painting, until the picture is complete. Copyright: stick to public-domain works such as the
+  Bayeux Tapestry or older paintings, because newer works may still be under copyright. Even for
+  old works, a particular photo of them can have its own rights, so check the image source too
 
-Player alerts: what changed since you last played (first version on dev 24 Oct: the
-sign-in summary of land won and lost, by you and your team, who took it, with "show"
-links; and runoff prompts. Still to do: team news, quest results, push notifications)
-- On opening the app, a summary since the player's last visit: land won and lost by
-  them and by their team (km², and which pieces, shown on the map), who took it
-  (nickname and team) and where it happened, plus team news (joins, leaves, captain
-  changes), quest results, and runoffs (one starting: the event and deadline;
-  one finished: who won), as a prompt to review at sign-in
-- Later, the same as push notifications (e.g. "Blue Foxes took 0.4 km² of your land"),
-  each kind switchable in Profile
-- Built from the ledger and conflicts, which already record every gain and loss by player
-  and team; "last visit" is kept per player
-- To decide: how far back it goes for someone who's been away a long time, whether to
-  group many small losses, and whether team losses show which teammate lost them
-- Privacy: name only what's already public (nicknames, team, the land on the map).
-  Private land in privacy zones can't be lost, and never shows where anyone was or when
+Paid entry
+- Entry fees can be set, but taking payment is still to build
 
-Social connectors
-- Share and import through: TikTok, Instagram (and Reels), Discord, Strava
-  (import exists in dev, hidden in QA; see Strava above), Apple Health (and
-  Health Connect on Android)
-- To decide per connector: sharing out (posting routes, land or quest results)
-  or importing activities in, and what personal data each one brings with it
-- Health imports (Apple Health, Health Connect, Strava): import only activity
-  routes that work with the game (a GPS track of a walk, run, ride, paddle or
-  ski, with its times). Nothing else is read or stored: no heart rate,
-  calories, weight, sleep or other health data, which stays private to the
-  player. Ask the phone only for route and workout permissions
+To fix before a real launch
+- Quest scoring re-reads every activity since each quest started, every 5 minutes
+- Quest standings fields can be edited by organisers without an audit event (F5)
 
+----------------------------------------------------------------
+Teams
+----------------------------------------------------------------
 Team communications
 - Team chat and messages between teammates
 - All team communications kept encrypted in the database
-- If kept, they must be discoverable: organisers can retrieve them for a
-  dispute, abuse report or legal request (sealed like personal data and revealed
-  with a passkey check and a reason, audited), so not end-to-end encrypted.
-  Needs a retention period and a mention in the privacy policy
+- If kept, they must be discoverable: organisers can retrieve them for a dispute, abuse report
+  or legal request (sealed like personal data and revealed with a passkey check and a reason,
+  audited), so not end-to-end encrypted. Needs a retention period and a mention in the privacy
+  policy
+
+Paid features
+- Taking payment for captains' quests is still to build
+
+----------------------------------------------------------------
+Patches and tapestries
+----------------------------------------------------------------
+- Different quests can earn different sized patches
+- Players can arrange the patches in their own tapestry the way they want
+
+----------------------------------------------------------------
+Players and identity
+----------------------------------------------------------------
+To fix before a real launch
+- Private details can't be recovered if a player loses both their passphrase and recovery
+  code. Teammates who haven't set up private details can't receive teammate shares
+- Look-alike letters in names (F9)
+
+----------------------------------------------------------------
+Security and audit
+----------------------------------------------------------------
+Device proof
+- Later, optionally: the iPhone app also proves it's the genuine app on a real iPhone (Apple
+  App Attest), which strengthens the evidence and enables Firebase App Check
 
 Audit controls
-- Choose what is audited and for what purpose, and turn categories on or off:
-  personal data (PII), debugging, and other actions by type
-- Security events, organiser actions and PII reveals should stay always on;
-  each change to the settings is itself audited
+- Choose what is audited and for what purpose, and turn categories on or off: personal data
+  (PII), debugging, and other actions by type
+- Security events, organiser actions and PII reveals should stay always on; each change to the
+  settings is itself audited
 
 Log archive and recovery
-- Archive older audit log entries (e.g. to locked storage) and recover them
-  when needed, keeping the hash chain checkable across the archive
+- Archive older audit log entries (e.g. to locked storage) and recover them when needed,
+  keeping the hash chain checkable across the archive
 - Ties in with the open question on how long the audit log is kept (F6)
 
-Account deletion by the player
-- Today: deleting is immediate and permanent. The player's land goes back on
-  the map, quest entries are withdrawn, teams, invites, passkeys, devices and
-  private details are removed, the sign-in account is deleted, and anonymous
-  score history and the audit log stay
-- To think about:
-  - A grace period (e.g. 30 days) during which the player can sign in and undo
-    it, with the account hidden and frozen meanwhile; after that it's gone
-  - What can be recovered after deletion: nothing by the player? Organisers
-    only from the audit log and archive, for disputes or legal requests?
-  - What the audit log keeps about a deleted player: their sealed personal data
-    (email, IP addresses) could be erased by destroying its key while the
-    entries stay, so the hash chain still checks out
-  - Land, quest results and leaderboards: history shown as "deleted player",
-    and whether past quest winners keep their place
-  - Team captains, teammate shares of their private details, and devices
-    shared with other accounts
-  - Suspended players (currently can't delete: only appeal), and players under
-    investigation: hold deletion until it's resolved?
-  - Exporting your data before deleting, and what the privacy policy promises
+To fix before a real launch (trust and cheating)
+- The server makes every claim, but it still has to believe the GPS readings themselves. A
+  spoofed GPS or a fabricated track can fake a route, and a route's timestamps can be shifted if
+  its points are changed too (F3, partly fixed)
+- App Check: the website and server are ready but it's switched off. It needs a reCAPTCHA
+  Enterprise key, Play Integrity and App Attest set up, and support added to both phone apps,
+  before it can be enforced (F10)
+- Any signed-in account, verified or not, can still read public territories and activities
+  (F11). Requiring verification to read them would need the verified state in the database rules
+- Open items from docs/security-assessment.md: audit retention not locked (F6), no Content-Security-Policy and the admin page shares the game's address
+  (F7), Strava ownership checks (F8), plus the lower ones
 
-Private Area (privacy zones) - built on dev 30 Oct
-- Drawn on the map: press the middle and drag outwards, any size from 100 to 500 m
-  (10 m steps), then save or redraw. "Add where I am now" stays, with a size choice;
-  "middle of the map" is gone
-- Remove a zone: on Profile → Location privacy (land claimed there so far stays private)
+----------------------------------------------------------------
+Organiser tools
+----------------------------------------------------------------
+To fix before a real launch
+- The first super admin of a new project is still added in the Firebase console, with a project
+  owner opening their passkey enrolment (scripts/open-passkey-enrolment.mjs). That's also the way
+  back in if every super admin loses access
+- Organiser alerts appear only inside the app (F4)
 
-Team functions and limits - built on dev 30 Oct
-- Team size: up to 10 players by default (admin page: 2 to 100). A full team takes
-  no one else (joining, invitations, accepting one); teams already over keep members
-- Captains' quests inside the team (Team page): what counts (distance, activities or
-  territory gained), most-when-it-ends or a target, 1 day to 4 weeks, starting now;
-  up to 5 at a time; the captain can cancel one. Only members' activities for the
-  team count, ranked against each other. Each player who takes part earns their own
-  quest patch (upgraded for completing or winning; decided 30 Oct); no quest points,
-  no team patch and no wins/losses, so they can't be farmed for the team. Other teams don't see them in the app (the quest data is
-  readable by any signed-in player, like every quest)
-- A pay-to-use feature: off / free for every team / paid teams only (organisers mark
-  a team as paid on the admin Teams page, with a reason, audited). Off by default.
-  Nothing is charged yet: real payment is still to build
-- Its price is set on the admin page (amount, currency; per month, per year or one
-  payment). Captains of unpaid teams see it. Taking the money is still to build
+----------------------------------------------------------------
+Player alerts
+----------------------------------------------------------------
+Still to do in the summary since the player's last visit
+- Team news (joins, leaves, captain changes) and quest results. The land summary is built from
+  the ledger and conflicts, which already record every gain and loss by player and team; "last
+  visit" is kept per player
+- Privacy: name only what's already public (nicknames, team, the land on the map). Private land
+  in privacy zones can't be lost, and never shows where anyone was or when
 
-Admin page - built on dev 30 Oct (Settings → Teams, patches and paid features)
-- Most players in a team; most patches from one activity (rarest first); captains'
-  team quests (off / free / paid teams only) and their price; quest entry fees charged on or off
-  (the existing payments switch, now on the page). Every change is in the audit log
+Push notifications
+- The same alerts sent as push notifications (e.g. "Blue Foxes took 0.4 km² of your land"), each
+  kind switchable in Profile. Today there are none: new quests only show when the app is open
 
-Tapestry theme - built on dev 30 Oct
-- Team land on the map is in the team's colour with each member's part in its own
-  hatching (angled lines, crossed lines or dots), seen by everyone; tap for the name.
-  The Team page shows each member's hatching next to their name. A member keeps
-  theirs as others join (given out in the order members first claimed land)
-- Quilts renamed tapestries
+----------------------------------------------------------------
+Imports and connectors
+----------------------------------------------------------------
+Social connectors
+- Share and import through: TikTok, Instagram (and Reels), Discord, Strava (import exists in
+  dev, hidden in QA), Apple Health (and Health Connect on Android)
+- Health imports (Apple Health, Health Connect, Strava): import only activity routes that work
+  with the game (a GPS track of a walk, run, ride, paddle or ski, with its times). Nothing else
+  is read or stored: no heart rate, calories, weight, sleep or other health data, which stays
+  private to the player. Ask the phone only for route and workout permissions
+- Imports use the category the other app recorded (Apple Health and Health Connect too)
+
+----------------------------------------------------------------
+Apps and platform
+----------------------------------------------------------------
+To fix before a real launch (scale)
+- Every client downloads all territories, ledger entries and activities, and each claim reads
+  every territory; fine for tens of players, not thousands
+
+To fix before a real launch (recording)
+- With the phone locked, the iPhone app may upload nothing until it's unlocked. The server waits
+  for app recordings until the 8-hour limit has passed (browser recordings: 1 hour of silence),
+  so long locked runs aren't cut short; but "questing now" stops showing for a player whose
+  phone is locked
+- The Android app's foreground service is new: tested on an emulator, testers on Samsung phones
+  next. Samsung and some other phones stop background apps to save battery: the app asks to be
+  left running

@@ -44,6 +44,8 @@
             <button data-section="alerts">Alerts <span id="alertBadge" class="badge"></span></button>
             <button data-section="feedback">Feedback</button>
             <button data-section="audit">Audit log</button>
+            <button data-section="organisers">Organisers</button>
+            <button data-section="passkeys">Your passkeys</button>
         </nav>
 
         <section id="section-quests" class="admin-section active">
@@ -322,9 +324,10 @@
             <div class="admin-card admin-narrow">
                 <h3>Activity categories</h3>
                 <p class="quest-meta">Players choose one when they start (imports use the kind the other app recorded). Each has its own top speed: faster than this for a minute and the activity doesn't claim land or count for quests. Untick to stop offering one.</p>
+                <p class="quest-meta">Minimum loop: leave it empty to use the game's minimum loop, or set a different one for this category (it applies to expansions too). A lower one for a walk lets a dog walk claim land.</p>
                 <form id="categoriesForm">
                     <table class="audit-table settings-table">
-                        <thead><tr><th>On</th><th>Name</th><th>Top speed (mph)</th></tr></thead>
+                        <thead><tr><th>On</th><th>Name</th><th>Top speed (mph)</th><th>Minimum loop (km)</th></tr></thead>
                         <tbody id="categoryRows"></tbody>
                     </table>
                     <button type="button" class="small secondary" id="categoryAdd">Add a category</button>
@@ -346,6 +349,22 @@
                     <div id="runoffEventsMessage" class="message"></div>
                 </form>
             </div>
+        </section>
+
+        <section id="section-organisers" class="admin-section">
+            <form id="organiserAddForm" class="admin-card admin-narrow">
+                <h3>Add an organiser</h3>
+                <p class="quest-meta">They must already play, with a verified email of their own. They then have 30 minutes to sign out and in again, open this page and add a passkey. Needs your passkey and a reason; it's in the audit log and raises an alert.</p>
+                <label class="field">Nickname or player ID <input type="text" id="organiserAddPlayer" maxlength="128" /></label>
+                <div id="organiserAddRoles" class="role-boxes"></div>
+                <label class="field">Reason <input type="text" id="organiserAddReason" maxlength="300" placeholder="e.g. Running the spring quests" /></label>
+                <button type="submit" class="small finish">Add organiser (passkey)</button>
+                <div id="organiserAddMessage" class="message"></div>
+            </form>
+            <div id="organiserList"><div class="empty">Loading…</div></div>
+        </section>
+
+        <section id="section-passkeys" class="admin-section">
             <div class="admin-card admin-narrow">
                 <h3>Your passkeys</h3>
                 <p class="quest-meta">The organiser tools need your passkey every 30 minutes, and seeing players' personal data (email, real name, IP address, device, GPS routes) in the audit log needs it each time. Use your phone or computer's fingerprint, face or PIN, or a security key. Adding a second passkey needs the first; a spare (e.g. on your phone as well as your computer) means losing one device doesn't lock you out.</p>

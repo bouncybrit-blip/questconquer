@@ -27,6 +27,9 @@ const STATUSES = ['open', 'acknowledged', 'resolved'];
 // Audit events that raise an alert
 const FROM_AUDIT = {
   admin_granted: e => ({ severity: 'critical', title: 'Organiser rights granted', subject: { kind: 'player', id: e.targetUserId }, key: `admin:${e.targetUserId}:granted` }),
+  admin_changed: e => (e.roles ? { severity: 'warning', title: 'Organiser levels changed', detail: e.roles.join(', '), subject: { kind: 'player', id: e.targetUserId }, key: `admin:${e.targetUserId}:changed:${Date.now()}` } : null),
+  direct_db_change: e => ({ severity: 'critical', title: `Database changed outside the game's tools: ${e.collection}`, detail: `${e.action} ${e.docId} (${(e.changedFields || []).join(', ')}) by ${e.how}`, subject: { kind: 'player', id: e.targetUserId }, key: `direct:${e.collection}:${e.docId}:${Date.now()}` }),
+  admin_refused: e => ({ severity: 'critical', title: 'Organiser refused: email not verified', detail: e.reason || null, subject: { kind: 'player', id: e.targetUserId }, key: `admin:${e.targetUserId}:refused:${Date.now()}` }),
   admin_removed: e => ({ severity: 'warning', title: 'Organiser rights removed', subject: { kind: 'player', id: e.targetUserId }, key: `admin:${e.targetUserId}:removed` }),
   passkey_enrolment_opened: e => ({ severity: 'warning', title: 'Passkey enrolment opened', subject: { kind: 'player', id: e.targetUserId }, key: `enrol:${e.targetUserId}:${e.until}` }),
   passkey_added: e => ({ severity: 'warning', title: 'Passkey added', detail: e.label || null, subject: { kind: 'player', id: e.userId }, key: `passkey:${e.passkeyId}:added` }),
@@ -38,6 +41,8 @@ const FROM_AUDIT = {
   activity_finish: e => (e.signature === 'invalid'
     ? { severity: 'warning', title: 'Activity signature doesn\'t match', detail: `Session ${e.sessionId}: the route changed after the device signed it`, subject: { kind: 'player', id: e.userId }, key: `signature:${e.sessionId}` }
     : null),
+  account_verified: e => ({ severity: 'warning', title: 'Account verified by an organiser', detail: e.reason || null, subject: { kind: 'player', id: e.targetUserId }, key: `verified:${e.targetUserId}:${Date.now()}` }),
+  account_unverified: e => ({ severity: 'info', title: 'Organiser verification removed', detail: e.reason || null, subject: { kind: 'player', id: e.targetUserId }, key: `unverified:${e.targetUserId}:${Date.now()}` }),
   appeal_submitted: e => ({ severity: 'warning', title: 'Suspension appeal', detail: (e.appealText || '').slice(0, 200), subject: { kind: 'player', id: e.userId }, key: `appeal:${e.userId}:${e.appealNumber || 1}` }),
   player_unsuspended: e => ({ severity: 'warning', title: 'Player unlocked', detail: e.reason || null, subject: { kind: 'player', id: e.targetUserId }, key: `unsuspend:${e.targetUserId}:${Date.now()}` }),
   pii_reveal: e => ({ severity: 'info', title: 'Personal data viewed', detail: e.reason || null, subject: { kind: 'player', id: e.userId }, key: `pii:${e.userId}:${day()}` }),

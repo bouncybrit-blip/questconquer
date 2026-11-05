@@ -3,8 +3,9 @@
 
 import { describe, test, expect, beforeAll } from 'vitest';
 import { createGameServer } from '../functions/src/server.js';
-import { createLocalVault } from '@questconquer/platform/server';
+import { createLocalVault, createChangeIntents, INTENT_TTL_MS } from '@questconquer/platform/server';
 import { verifyChain } from '@questconquer/platform';
+import { startSegment } from '@questconquer/platform/client';
 import { createFakeFirestore } from './support/fake-firestore.js';
 import { fakeWebauthn, ORIGIN } from './support/fake-webauthn.js';
 
@@ -46,6 +47,59 @@ describe('the PII vault', () => {
     await expect(vault.open(tampered, 'events/1')).rejects.toThrow();
     const encryptOnly = createLocalVault({ canOpen: false });
     await expect(encryptOnly.open(await encryptOnly.seal({ a: 1 }, 'x'), 'x')).rejects.toThrow(/PERMISSION_DENIED/);
+  });
+});
+
+describe('phone logs', () => {
+  const w = world();
+  const open = (uid, payload) => w.audit.piiApi.handle('appLog.open', payload, w.ctx(uid));
+  const entries = [['10:00:00.000 +812ms', 'log', null, '[startup] signed in: 812 ms'], ['10:05:00.000 +300000ms', 'trace', 'sess01', 'stop pressed']];
+
+  beforeAll(() => {
+    w.write('admins/olive', {});
+    w.organiserSession('olive');
+    w.write('players/olive', { name: 'Olive' });
+    w.write('players/pat', { name: 'Pat' });
+    w.write('stepUpGrants/grant-1', { uid: 'olive', purpose: 'pii', expiresAt: Date.now() + 5 * 60e3 });
+  });
+
+  test('sealed on the phone with the vault key, and kept sealed by the server', async () => {
+    const writer = await startSegment(await w.auditOp('pat', 'client.key'), 'segment000001');
+    writer.segment.batches.push({ ...(await writer.seal(entries)), n: entries.length });
+    expect(JSON.stringify(writer.segment)).not.toContain('signed in');
+    await w.auditOp('pat', 'client.report', { id: 'applog000001', type: 'app_log', details: { note: 'slow map', recorder: 'native', segments: [writer.segment] } });
+    const event = w.events().find(e => e.type === 'app_log');
+    expect(event).toMatchObject({ source: 'client', userId: 'pat', note: 'slow map', lines: 2, segments: 1 });
+    expect(event.logsHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(w.docs('appLogs')).toHaveLength(1);
+    expect(JSON.stringify(w.docs('appLogs'))).not.toContain('stop pressed');
+    // Plain lines aren't accepted
+    const plain = await errorOf(w.auditOp('pat', 'client.report', { type: 'app_log', details: { segments: [{ lines: ['plain'] }] } }));
+    expect(plain.code).toBe('invalid-argument');
+  });
+
+  test('organisers unlock phone logs once per organiser session; every opening is logged', async () => {
+    const event = w.events().find(e => e.type === 'app_log');
+    expect((await errorOf(open('pat', { eventId: event.id }))).code).toBe('permission-denied');
+    expect((await errorOf(open('olive', { eventId: event.id }))).details).toEqual({ reason: 'unlock-required' });
+    const forged = await errorOf(open('olive', { eventId: event.id, reason: 'Troubleshooting slow loading', grantId: 'made-up' }));
+    expect(forged.details).toEqual({ reason: 'step-up-required' });
+
+    const first = await open('olive', { eventId: event.id, reason: 'Troubleshooting slow loading', grantId: 'grant-1' });
+    expect(first.segments[0].entries).toEqual(entries);
+    expect(first.unlockedUntil).toBe(w.get('organiserSessions/olive').expiresAt);
+    expect((await open('olive', { eventId: event.id })).segments[0].entries).toEqual(entries);   // no passkey this time
+    expect(w.events().filter(e => e.type === 'app_logs_unlocked')).toHaveLength(1);
+    expect(w.events().filter(e => e.type === 'pii_reveal' && e.eventId === event.id)).toHaveLength(2);
+
+    // Once the unlock has run out, it's asked for again
+    w.write('appLogUnlocks/olive', { ...w.get('appLogUnlocks/olive'), expiresAt: Date.now() - 1 });
+    expect((await errorOf(open('olive', { eventId: event.id }))).details).toEqual({ reason: 'unlock-required' });
+  });
+
+  test('a deleted account\'s phone logs go with it', async () => {
+    expect(await w.audit.forgetAppLogs('pat')).toBe(1);
+    expect(w.docs('appLogs')).toHaveLength(0);
   });
 });
 
@@ -239,7 +293,7 @@ describe('identity: private data, passkeys and step-up', () => {
     expect((await errorOf(w.identityOp('pat', 'passkey.registerOptions'))).code).toBe('permission-denied');
     expect((await errorOf(w.identityOp('olive', 'passkey.registerOptions', {}, { origin: 'https://evil.example' }))).code).toBe('failed-precondition');
     // A stolen password alone: enrolment isn't open, so no passkey can be added
-    expect(await w.identityOp('olive', 'organiser.status')).toEqual({ admin: true, hasPasskey: false, canEnrol: false, session: null });
+    expect(await w.identityOp('olive', 'organiser.status')).toEqual({ admin: true, roles: ['superadmin'], hasPasskey: false, canEnrol: false, session: null });
     expect((await errorOf(w.identityOp('olive', 'passkey.registerOptions'))).details).toEqual({ reason: 'enrolment-closed' });
     w.write('admins/olive', { passkeyEnrolUntil: Date.now() - 1 });
     expect((await errorOf(w.identityOp('olive', 'passkey.registerOptions'))).details).toEqual({ reason: 'enrolment-closed' });
@@ -351,13 +405,63 @@ describe('direct database edits are audited with who made them', () => {
     expect(added[2].values).toEqual({ minPerimeterKm: { from: 3, to: 2 } });
   });
 
+  test('a service account changing sensitive records without the game\'s tools is logged and alerted; the tools are logged quietly', async () => {
+    const serviceAccount = { authType: 'service_account' };
+    const before = w.events().length;
+    const intents = createChangeIntents({ db: w.db, FieldValue: w.FieldValue });
+
+    // A script: an organiser's record, a passkey, a verification, a suspension, a nickname
+    await w.changes.record('admins', 'mallory', null, { roles: ['superadmin'] }, serviceAccount);
+    await w.changes.record('admins', 'mallory', { roles: ['questadmin'] }, { roles: ['superadmin'] }, serviceAccount);
+    await w.changes.record('admins', 'mallory', { roles: ['superadmin'] }, null, serviceAccount);
+    await w.changes.record('passkeys', 'k1', null, { uid: 'mallory', publicKey: 'x' }, serviceAccount);
+    await w.changes.record('verifiedAccounts', 'mallory', null, { by: 'nobody' }, serviceAccount);
+    await w.changes.record('suspensions', 'mallory', { since: 1 }, null, serviceAccount);
+    await w.changes.record('players', 'pat', { name: 'Pat' }, { name: 'Sneaky' }, serviceAccount);
+    let added = w.events().slice(before);
+    expect(added.map(e => e.type)).toEqual(Array(7).fill('direct_db_change'));
+    expect(added[0]).toMatchObject({ collection: 'admins', docId: 'mallory', action: 'created', how: 'service_account', severity: 'high', targetUserId: 'mallory' });
+    expect(added[3]).toMatchObject({ collection: 'passkeys', targetUserId: 'mallory' });
+    expect(w.docs('alerts').filter(a => a.type === 'direct_db_change').length).toBeGreaterThanOrEqual(1);
+    expect(w.docs('alerts').find(a => a.type === 'direct_db_change')).toMatchObject({ severity: 'critical' });
+
+    // The same through the tools: still logged, not alerted. One note covers one change
+    const mid = w.events().length;
+    const alertsBefore = w.docs('alerts').length;
+    await intents.expect('admins', 'ann');
+    await w.changes.record('admins', 'ann', null, { roles: ['questadmin'] }, serviceAccount);
+    expect(w.events().slice(mid).map(e => e.type)).toEqual(['server_record_change']);
+    expect(w.docs('alerts').length).toBe(alertsBefore);
+    await w.changes.record('admins', 'ann', { roles: ['questadmin'] }, { roles: ['superadmin'] }, serviceAccount);
+    expect(w.events().slice(mid).map(e => e.type)).toEqual(['server_record_change', 'direct_db_change']);
+
+    // A passkey being used isn't a change worth logging
+    const used = w.events().length;
+    await w.changes.record('passkeys', 'k1', { uid: 'mallory', counter: 1 }, { uid: 'mallory', counter: 2, lastUsedAt: 5 }, serviceAccount);
+    expect(w.events().length).toBe(used);
+  });
+
+  test('a note goes stale, and covers one change', async () => {
+    let time = 1000;
+    const intents = createChangeIntents({ db: w.db, FieldValue: w.FieldValue, now: () => time });
+    await intents.expect('admins', 'old');
+    time += INTENT_TTL_MS + 1;
+    expect(await intents.consume('admins', 'old')).toBe(false);
+    expect(await intents.consume('admins', 'never')).toBe(false);
+    await intents.expect('admins', 'two');
+    await intents.expect('admins', 'two');
+    expect(await intents.consume('admins', 'two')).toBe(true);
+    expect(await intents.consume('admins', 'two')).toBe(true);
+    expect(await intents.consume('admins', 'two')).toBe(false);
+  });
+
   test('opening passkey enrolment is recorded and raises an alert; it is not a new organiser', async () => {
     const until = Date.now() + 30 * 60e3;
     const before = w.events().length;
     await w.changes.record('admins', 'mallory', {}, { passkeyEnrolUntil: { toMillis: () => until } }, { authType: 'unknown', authId: 'owner@example.com' });
     await w.changes.record('admins', 'mallory', { passkeyEnrolUntil: until }, {}, { authType: 'service_account' });
     const added = w.events().slice(before);
-    expect(added.map(e => e.type)).toEqual(['passkey_enrolment_opened', 'admin_changed']);
+    expect(added.map(e => e.type)).toEqual(['passkey_enrolment_opened', 'direct_db_change']);   // a service account, with no note from the server
     expect(added[0]).toMatchObject({ targetUserId: 'mallory', until, severity: 'high' });
     expect(w.docs('alerts').find(a => a.type === 'passkey_enrolment_opened')).toMatchObject({ severity: 'warning', subject: { kind: 'player', id: 'mallory' } });
   });

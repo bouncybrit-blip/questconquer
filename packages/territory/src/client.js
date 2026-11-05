@@ -4,7 +4,8 @@
  *   const territory = createTerritoryClient({ db });
  *
  *   Live data
- *     subscribeTerritories(cb)   cb([{ id, userId, teamId, type, timestamp, area, credit, feature }])   (nicknames: the player records)
+ *     subscribeTerritories(cb)   cb([{ id, userId, teamId, type, timestamp, area, credit, feature }], { fromCache })   (nicknames: the player records)
+ *                                fromCache: the device's stored copy, before the server's answer
  *     subscribePrivateLand(userId, cb)   cb([{ id, area, feature }])  the player's own land in their privacy zones
  *     subscribeLedger(cb), subscribeActivities(cb)
  *     subscribeRunoffs(userId, cb)   cb([runoff]) the runoffs the player is in (runoffs.js)
@@ -38,7 +39,7 @@ function createTerritoryClient({ db }) {
   const live = (query, cb, label) => query.onSnapshot((snapshot) => {
     const docs = [];
     snapshot.forEach(doc => docs.push({ id: doc.id, ...doc.data() }));
-    cb(docs);
+    cb(docs, { fromCache: snapshot.metadata.fromCache });
   }, error => console.error(`Failed to load ${label}:`, error));
   const docs = snap => snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
 
@@ -128,7 +129,7 @@ function createTerritoryClient({ db }) {
   }
 
   return {
-    subscribeTerritories: cb => live(db.collection('territories'), list => cb(list.map(readTerritory).filter(Boolean)), 'territories'),
+    subscribeTerritories: cb => live(db.collection('territories'), (list, meta) => cb(list.map(readTerritory).filter(Boolean), meta), 'territories'),
     subscribePrivateLand: (userId, cb) => live(db.collection('privateLand').where('userId', '==', userId),
       list => cb(list.map(readTerritory).filter(Boolean)), 'private land'),
     subscribeLedger: cb => live(db.collection('ledger'), cb, 'ledger'),

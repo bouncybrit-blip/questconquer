@@ -7,7 +7,12 @@ service cloud.firestore {
       return signedIn() && request.auth.token.firebase.sign_in_provider != 'anonymous'
         && !exists(/databases/$(database)/documents/suspensions/$(request.auth.uid));
     }
-    function isAdmin() { return member() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)); }
+    // Organisers need a verified email of their own (Google and Apple sign-ins count)
+    function isAdmin() {
+      return member() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        && (request.auth.token.get('email_verified', false) == true
+            || request.auth.token.firebase.sign_in_provider in ['google.com', 'apple.com']);
+    }
     // Organiser tools need a live organiser session: a passkey check in the last 30 minutes, from this
     // same sign-in (identity stepUp 'organiser' writes organiserSessions/{uid}, server-only)
     function sessionPath() { return /databases/$(database)/documents/organiserSessions/$(request.auth.uid); }
@@ -17,11 +22,18 @@ service cloud.firestore {
         && get(sessionPath()).data.authTime == request.auth.token.auth_time * 1000;
     }
 
+    // Organiser levels (identity organiser-roles.js): a record without any is a super admin
+    function organiserWith(role) {
+      let roles = get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.get('roles', ['superadmin']);
+      return organiserNow() && (roles.hasAny(['superadmin']) || roles.hasAny([role]));
+    }
+
     // Players edit their own presence; nicknames (checked against the name rules), team membership and
     // quest totals are kept by the server.
     // Personal data (email, real name, sign-in details) is never here: it's encrypted in identityPrivate,
     // which, like passkeys, webauthnChallenges, stepUpGrants, organiserSessions, suspensions, auditChain,
-    // stravaLinks (encrypted Strava tokens) and stravaStates, only the server can reach (no rule = no access).
+    // stravaLinks (encrypted Strava tokens), stravaStates, verifiedAccounts, routeKeys, rateLimits and changeIntents, only the server
+    // can reach (no rule = no access).
     // So are a player's privacy zones (privacyZones), how each piece of land was won (claimRecords: times,
     // devices, sessions), presenceKeys, visits (each player's last visit) and migrations.
     // The public profile (description, pronouns, details shared with all players) is set by the server too,
@@ -137,6 +149,8 @@ service cloud.firestore {
       allow create: if member() && request.resource.data.userId == request.auth.uid
         && request.resource.data.status == 'recording'
         && !('result' in request.resource.data)
+        // Only the server says an activity was imported or finished automatically
+        && !request.resource.data.keys().hasAny(['importSource', 'autoFinished', 'processedAt', 'processingAt', 'retriedAt', 'signatureStatus'])
         // Click (test) mode is for organisers only
         && (request.resource.data.mode != 'click' || isAdmin());
       allow update: if member() && resource.data.userId == request.auth.uid
@@ -157,12 +171,18 @@ service cloud.firestore {
         // Chunks can only be added while the session is still recording
         allow create: if member()
           && getAfter(/databases/$(database)/documents/sessions/$(sessionId)).data.userId == request.auth.uid
-          && getAfter(/databases/$(database)/documents/sessions/$(sessionId)).data.status == 'recording';
+          && getAfter(/databases/$(database)/documents/sessions/$(sessionId)).data.status == 'recording'
+          // The app sends 50 readings or a minute's worth at a time: enough for any 8-hour activity
+          && request.resource.data.keys().hasOnly(['seq', 'lat', 'lng', 't'])
+          && request.resource.data.seq is int && request.resource.data.seq >= 0 && request.resource.data.seq < 2000
+          && request.resource.data.lat is list && request.resource.data.lat.size() <= 500
+          && request.resource.data.lng.size() == request.resource.data.lat.size()
+          && request.resource.data.t.size() == request.resource.data.lat.size();
       }
     }
     match /quests/{id} {
       allow read: if signedIn();
-      allow write: if organiserNow();
+      allow write: if organiserWith('questadmin');
     }
     // Audit log: written and read only through the server (audit_v1), which logs every read;
     // personal data in it is encrypted and only revealed after a passkey challenge (pii_v1)
@@ -171,21 +191,21 @@ service cloud.firestore {
     }
     // Tester feedback (feedback_v1 writes it; the email is sealed): organisers read it
     match /testerFeedback/{id} {
-      allow read, delete: if organiserNow();   // delete: junk or test responses
+      allow read, delete: if organiserWith('feedbackadmin');   // delete: junk or test responses
     }
     // Signed-up testers (feedback_v1 writes them; the email is sealed): organisers read them.
     // testerRuns (each run's secret feedback link) has no rule: server only.
     match /testers/{id} {
-      allow read, delete: if organiserNow();
+      allow read, delete: if organiserWith('feedbackadmin');
     }
     // Alerts for organisers: raised and updated by the server (alerts_v1)
     match /alerts/{id} {
-      allow read: if organiserNow();
+      allow read: if organiserWith('auditadmin');
     }
     // Game settings (e.g. minimum loop perimeter): everyone reads, only organisers change
     match /settings/{id} {
       allow read: if signedIn();
-      allow write: if organiserNow();
+      allow write: if organiserWith('settingsadmin');
     }
     match /admins/{uid} {
       allow read: if signedIn() && request.auth.uid == uid;

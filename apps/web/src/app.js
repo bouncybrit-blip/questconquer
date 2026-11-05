@@ -4,6 +4,7 @@
  * and territory (the game). It never reads or writes the database except through them.
  */
 
+import * as appLog from './app-log.js';   // first, so the log covers startup
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import * as turf from '@turf/turf';
@@ -11,7 +12,7 @@ import './styles.css';
 
 import { QUEST_METRICS, QUEST_SETTLE_GRACE_MS, QuestRules, CAPTAIN_QUEST_METRICS, captainQuestsAllowed, captainQuestsMode } from '@questconquer/quest-engine';
 import { RULES, TerritoryLib, ConflictResolver, MIN_LEFTOVER_KM2, GPX, flagHolder, landLeaderboard, routeText,
-    DEFAULT_CATEGORIES, activityCategories, categoryOf, categoryFromStrava, categoryFromGpxType, RUNOFF_KINDS } from '@questconquer/territory';
+    DEFAULT_CATEGORIES, activityCategories, categoryOf, minLoopKmOf, categoryFromStrava, categoryFromGpxType, RUNOFF_KINDS } from '@questconquer/territory';
 import { captainOf, validateTeamName, displayName, maxTeamSize, DEFAULT_MAX_TEAM_SIZE, PRESENCE_TIMEOUT_MS, ZONE_RADIUS_M } from '@questconquer/identity';
 import { createServices } from './services.js';
 import { isNative, watchLocation, openExternal, recorderStatus, recordedReadings, clearRecorder, devicePlatform, batteryStatus, openBatterySettings } from './native.js';
@@ -155,40 +156,11 @@ function storageSet(key, value) {
     try { localStorage.setItem(key, value); } catch (error) { /* per-device convenience only */ }
 }
 
-function storageRemove(key) {
-    try { localStorage.removeItem(key); } catch (error) { /* per-device convenience only */ }
-}
-
-// --- Recording trace: what the app did during an activity, step by step, for the audit log ---
-// Kept on the device (so it survives the app being closed) and sent when the activity is finished
-// or discarded, as a recording_trace event (admin page → Audit log).
-const TRACE_MAX = 150;
-let traceSessionId = null;
-let traceLines = [];
-
-function startTrace(sessionId) {
-    traceSessionId = sessionId;
-    try {
-        traceLines = JSON.parse(storageGet(`tc.trace.${sessionId}`) || '[]');
-    } catch (error) {
-        traceLines = [];
-    }
-}
-
-function trace(message) {
-    if (!traceSessionId) return;
-    traceLines.push(`${new Date().toISOString().slice(11, 19)} ${message}`);
-    if (traceLines.length > TRACE_MAX) traceLines.splice(0, traceLines.length - TRACE_MAX);
-    storageSet(`tc.trace.${traceSessionId}`, JSON.stringify(traceLines));
-}
-
-function sendTrace(outcome) {
-    if (!traceSessionId) return;
-    logEvent('recording_trace', { sessionId: traceSessionId, outcome, recorder: isNative() ? 'native' : 'browser', lines: traceLines });
-    storageRemove(`tc.trace.${traceSessionId}`);
-    traceSessionId = null;
-    traceLines = [];
-}
+// --- Recording trace: what the app did during an activity, step by step ---
+// Part of the app's sealed log on the device (app-log.js), sent only when the player sends their
+// logs from Help
+const trace = appLog.trace;
+const endTrace = appLog.endActivity;
 
 function showMessage(message, type) {
     messageEl.textContent = message;
@@ -307,6 +279,16 @@ function isMine(key) {
 const dirty = new Set();
 let renderQueued = false;
 
+// --- Startup timings: how long after the page opened each step happened (once each, in the console) ---
+
+let territoriesFrom = null;      // where the land last came from: 'phone copy' or 'server'
+const startupLogged = new Set();
+function startupLog(step) {
+    if (startupLogged.has(step)) return;
+    startupLogged.add(step);
+    console.log(`[startup] ${step}: ${Math.round(performance.now())} ms`);
+}
+
 function invalidate(...parts) {
     parts.forEach(part => dirty.add(part));
     if (renderQueued) return;
@@ -315,7 +297,10 @@ function invalidate(...parts) {
         renderQueued = false;
         const parts = new Set(dirty);
         dirty.clear();
-        if (parts.has('map')) renderTerritories();
+        if (parts.has('map')) {
+            renderTerritories();
+            if (territoriesFrom) startupLog(`map drawn from ${territoriesFrom}`);
+        }
         if (parts.has('flags')) renderFlags();
         if (parts.has('panel')) {
             renderRunoffs();
@@ -360,6 +345,7 @@ const authEmail = $('authEmail');
 const authPassword = $('authPassword');
 const authMessage = $('authMessage');
 let dataLoaded = false;
+let sessionsChecked = false;   // unfinished activities and the audit queue, once per visit, after the account check
 
 identity.onSignIn(enterGame, (anonymous) => {
     authNote.textContent = anonymous ? 'Sign in to keep the territory you claimed on this device.' : '';
@@ -367,15 +353,26 @@ identity.onSignIn(enterGame, (anonymous) => {
 });
 
 async function enterGame(user) {
+    startupLog('signed in');
     authPanel.classList.remove('open');
-    // A suspended account sees why and can appeal; nothing else loads
+    userId = user.uid;
+    // The map loads straight away, from the phone's stored copy first, while the server checks the
+    // account (that call can take seconds when the server has been idle). The database rules decide
+    // what can be read, so a suspended player only sees the suspended panel over it.
+    if (!dataLoaded) {
+        dataLoaded = true;
+        loadData();
+    }
+    // A suspended account sees why and can appeal; nothing else starts
     const account = await identity.account.status().catch(() => null);
+    startupLog('account checked');
     if (account && account.suspended) {
         showSuspended(account);
         return;
     }
     $('suspendedPanel').classList.remove('open');
-    userId = user.uid;
+    $('verifyBanner').hidden = !account || account.verified !== false;
+    $('verifyMessage').textContent = '';
     // This device signs every activity it records, so disputes can check which device it was
     identity.device.register(devicePlatform())
         .then((id) => { deviceId = id; })
@@ -396,14 +393,34 @@ async function enterGame(user) {
         if (profile && profile.name && !userNameInput.value) userNameInput.value = profile.name;
         if (nicknameNeeded) askForNickname();
     }).catch(error => console.error('Failed to check in:', error));
-    if (!dataLoaded) audit.flush(userId);
     loadStravaStatus().then(finishStravaConnect);
-    if (!dataLoaded) {
-        dataLoaded = true;
-        loadData();
+    audit.logKey().then(appLog.useLogKey).catch(error => console.warn('App logs stay in memory only (no key):', error));
+    if (!sessionsChecked) {
+        sessionsChecked = true;
+        audit.flush(userId);
         checkUnfinishedSessions();
     }
 }
+
+// --- An account that isn't verified yet: the emailed link, and noticing it was used ---
+$('verifySendBtn').addEventListener('click', async () => {
+    try {
+        await identity.signIn.sendVerification();
+        $('verifyMessage').textContent = 'Sent: check your email, including spam.';
+    } catch (error) {
+        $('verifyMessage').textContent = error.code === 'auth/too-many-requests' ? 'Sent recently: please wait a few minutes.' : error.message;
+    }
+});
+$('verifyCheckBtn').addEventListener('click', async () => {
+    try {
+        await identity.signIn.refreshVerification();
+        const account = await identity.account.status();
+        $('verifyBanner').hidden = account.verified !== false;
+        $('verifyMessage').textContent = account.verified === false ? 'Not verified yet: use the link in the email first.' : '';
+    } catch (error) {
+        $('verifyMessage').textContent = error.message;
+    }
+});
 
 // --- A suspended account: the organisers' message, the appeals so far, and an appeal box ---
 
@@ -521,6 +538,41 @@ function setMessage(el, text, type) {
     el.className = `message ${type}`;
 }
 
+// Help → the app's logs (app-log.js): sent sealed for the organisers (admin page → Audit log), or deleted
+$('sendLogsBtn').addEventListener('click', async () => {
+    const message = $('sendLogsMessage');
+    if (!userId) {
+        setMessage(message, 'Sign in first, then send the logs.', 'error');
+        return;
+    }
+    $('sendLogsBtn').disabled = true;
+    setMessage(message, 'Sending…', '');
+    try {
+        const segments = await appLog.sealedLogs();
+        await audit.send(eventFor('app_log', {
+            note: $('sendLogsNote').value.trim().slice(0, 500) || null,
+            recorder: isNative() ? 'native' : 'browser',
+            segments
+        }));
+        await appLog.forgetSent(segments.map(s => s.id));
+        $('sendLogsNote').value = '';
+        setMessage(message, 'Sent to the organisers, and removed from this phone. Thank you!', 'success');
+    } catch (error) {
+        console.error('Failed to send app logs:', error);
+        setMessage(message, 'Couldn\'t send them right now. They\'re still on this phone: try again later.', 'error');
+    }
+    $('sendLogsBtn').disabled = false;
+});
+
+$('clearLogsBtn').addEventListener('click', async () => {
+    try {
+        await appLog.clearLogs();
+        setMessage($('sendLogsMessage'), 'The logs on this phone have been deleted.', 'success');
+    } catch (error) {
+        setMessage($('sendLogsMessage'), error.message, 'error');
+    }
+});
+
 // Deleting the account (also required in the iPhone app by the App Store)
 $('deleteAccountBtn').addEventListener('click', async () => {
     const message = $('deleteAccountMessage');
@@ -568,8 +620,10 @@ function watchPresence(teamId) {
 }
 
 function loadData() {
-    territoryClient.subscribeTerritories((list) => {
+    territoryClient.subscribeTerritories((list, { fromCache }) => {
         allTerritories = list;
+        territoriesFrom = fromCache ? 'phone copy' : 'server';
+        startupLog(`${list.length} land records from ${territoriesFrom}`);
         invalidate('map', 'flags', 'panel');
     });
 
@@ -743,9 +797,8 @@ const hasNickname = () => Boolean(players[userId] && players[userId].name);
 
 // --- Audit event log (admin page → Audit log); kept on the device until the server has it ---
 
-function logEvent(type, details = {}) {
-    if (!userId) return;
-    audit.log({
+function eventFor(type, details) {
+    return {
         type,
         userId,
         userName: userNameInput.value.trim() || (players[userId] && players[userId].name) || null,
@@ -753,7 +806,12 @@ function logEvent(type, details = {}) {
         timestamp: Date.now(),
         device: navigator.userAgent.slice(0, 200),
         ...details
-    });
+    };
+}
+
+function logEvent(type, details = {}) {
+    if (!userId) return;
+    audit.log(eventFor(type, details));
 }
 
 // Simplified route for the audit map: [lng, lat] at ~10cm precision
@@ -800,7 +858,7 @@ startBtn.addEventListener('click', async () => {
     });
     sessionInfo = { startedAt, mode };
     logEvent('activity_start', { mode, sessionId: session.id });
-    startTrace(session.id);
+    appLog.startActivity(session.id);
     trace(`started: ${mode === 'gps' ? (isNative() ? 'GPS, recorded by the app' : 'GPS, recorded by the browser') : 'click mode'}`);
     beginRecording(startedAt, [], []);
 });
@@ -880,7 +938,7 @@ cancelBtn.addEventListener('click', () => {
         session = null;
     }
     trace('discarded');
-    sendTrace('discarded');
+    endTrace('discarded');
     stopActivity().then(() => clearRecorder());
     resetActivity();
 });
@@ -1135,7 +1193,7 @@ function updateStats() {
         const territory = TerritoryLib.buildTerritory(routePoints);
         areaEl.textContent = !territory || territory.loops === 0
             ? 'no loop yet'
-            : `${territory.area.toFixed(3)} km² · ${territory.loopPerimeterKm.toFixed(2)}/${RULES.MIN_PERIMETER_KM} km around`;
+            : `${territory.area.toFixed(3)} km² · ${territory.loopPerimeterKm.toFixed(2)}/${minLoopKmOf(categoryOf(mode === 'gps' ? category : 'run', categories))} km around`;
     }
 
     // Live speed (GPS only): once over the limit for a minute the activity can't count
@@ -1244,7 +1302,7 @@ async function finishActivity() {
         watchSessionResult(finished.id);
     }
     session = null;
-    sendTrace('finished');
+    endTrace('finished');
     clearRecorder();
     resetActivity();
 }
@@ -1335,12 +1393,12 @@ resumeCard.addEventListener('click', async (e) => {
     hideResumeCard();
     try {
         const data = await territoryClient.loadSession(sessionId);
-        startTrace(sessionId);
+        appLog.resumeActivity(sessionId);
         trace(`app reopened: unfinished activity, ${data.pointCount || 0} points on the server; chose ${action}`);
         if (action === 'discard') {
             await territoryClient.cancelSession(sessionId);
             logEvent('activity_cancel', { mode: data.mode, sessionId, discardedAfterReload: true });
-            sendTrace('discarded');
+            endTrace('discarded');
             clearRecorder();
             showMessage('Activity discarded', '');
         } else if (action === 'finish') {
@@ -1361,7 +1419,7 @@ resumeCard.addEventListener('click', async (e) => {
             } else {
                 await territoryClient.finishSession(sessionId, { finishedAt: data.lastActivityAt || Date.now() });
             }
-            sendTrace('finished after reopening');
+            endTrace('finished after reopening');
             clearRecorder();
             watchSessionResult(sessionId);
         } else {
@@ -1442,7 +1500,7 @@ function checkGpx(upload) {
         rulesIssues.push(`Longer than ${RULES.TIME_LIMIT_HOURS} hours (${QuestRules.formatDuration(stats.durationS * 1000)})`);
     }
     const plan = ConflictResolver.planClaim(points, allTerritories, userId, teammateIds(), times,
-        { maxSpeedMph: limit.maxSpeedMph, category: limit.label.toLowerCase() });
+        { maxSpeedMph: limit.maxSpeedMph, category: limit.label.toLowerCase(), minLoopKm: minLoopKmOf(limit) });
     if (!plan.valid) {
         rulesIssues.push(...plan.errors);
     } else {
@@ -1508,7 +1566,7 @@ function renderGpxResult() {
                 : `<select data-gpx-category aria-label="Kind of activity">${categories.map(c => `<option value="${escapeHtml(c.id)}" ${c.id === upload.category ? 'selected' : ''}>${escapeHtml(c.label)}</option>`).join('')}</select>`}
                 <small>(limit ${categoryOf(upload.category, categories).maxSpeedMph} mph)</small></dd>
             <dt>Top speed</dt><dd>${check.maxSpeedMph != null ? `${check.maxSpeedMph.toFixed(1)} mph (1-min average)` : '-'}</dd>
-            <dt>Loops found</dt><dd>${check.loops}${check.loops ? ` (${check.loopPerimeterKm.toFixed(2)} km around, minimum ${RULES.MIN_PERIMETER_KM} km; ${check.enclosedKm2.toFixed(2)} km² covered)` : ''}</dd>
+            <dt>Loops found</dt><dd>${check.loops}${check.loops ? ` (${check.loopPerimeterKm.toFixed(2)} km around, minimum ${minLoopKmOf(categoryOf(upload.category, categories))} km; ${check.enclosedKm2.toFixed(2)} km² covered)` : ''}</dd>
             <dt>End to start</dt><dd>${st.endToStartM} m</dd>
         </dl>
         ${rules}

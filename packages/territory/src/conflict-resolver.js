@@ -39,7 +39,7 @@ class ConflictResolver {
    *   shared with a teammate) | null, feature, area, perimeterKm, selfIntersecting }
    *   perimeterKm is the qualifying distance: around the loops, or walked for an expansion
    */
-  static planClaim(points, territories, playerId, teammateIds = [], times = null, { maxSpeedMph = RULES.MAX_SPEED_MPH, category = null } = {}) {
+  static planClaim(points, territories, playerId, teammateIds = [], times = null, { maxSpeedMph = RULES.MAX_SPEED_MPH, category = null, minLoopKm = RULES.MIN_PERIMETER_KM } = {}) {
     const fail = (error) => ({ valid: false, errors: [error] });
     if (points.length < 3) return fail('Need at least 3 points');
 
@@ -63,7 +63,7 @@ class ConflictResolver {
 
     // Finished back at the start: a loop claim, as it always was
     const closure = TerritoryLib.checkClosure(points[0], points[points.length - 1]);
-    const loops = TerritoryLib.validateRoute(points);
+    const loops = TerritoryLib.validateRoute(points, minLoopKm);
     if (closure.closed) {
       return loops.valid ? loopClaim(loops) : { valid: false, errors: loops.errors };
     }
@@ -85,8 +85,8 @@ class ConflictResolver {
       return fail(`${loops.errors[0]}, and as an expansion ${expansion.error}`);
     }
     // An expansion is judged on the distance actually walked, not the outline of the new area
-    if (expansion.walkedKm < RULES.MIN_PERIMETER_KM) {
-      return fail(`Expansion walk too short: ${expansion.walkedKm.toFixed(2)} km walked (minimum ${RULES.MIN_PERIMETER_KM} km)`);
+    if (expansion.walkedKm < minLoopKm) {
+      return fail(`Expansion walk too short: ${expansion.walkedKm.toFixed(2)} km walked (minimum ${minLoopKm} km)`);
     }
 
     const reach = turf.buffer(expansion.feature, RULES.DRIFT_TOLERANCE_M, { units: 'meters' });

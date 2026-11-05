@@ -39,12 +39,15 @@
  *   identity.players.suspend(playerId, reason, message) / .unsuspend(playerId, reason)   (organisers; passkey for
  *                                                       that player; message is what the player is told)
  *   identity.players.appealReply(playerId, response)  (organisers) reply to an appeal without unlocking
+ *   identity.players.setVerified(playerId, reason, verified)   (organisers; passkey for that player) verify a testing account
+ *   identity.signIn.sendVerification() / .refreshVerification()   the emailed link, and noticing it was used
  *   identity.device.register(platform)                → deviceId (or null without storage)   on every sign-in
  *   identity.device.sign(text)                        → signature from this device's key (or null)
  *   identity.device.list() / .rename(deviceId, name) / .retire(deviceId)   the player's devices
  *   identity.account.status()                         → { suspended, since, message, appeals, appealsLeft }
  *   identity.account.appeal(text)                     a suspended player appeals
- *   identity.organiser.status()                       → { admin, hasPasskey, canEnrol, session: { expiresAt } | null }
+ *   identity.organiser.status()                       → { admin, roles, hasPasskey, canEnrol, session: { expiresAt } | null }
+ *   identity.organiser.list() / .set(playerId, roles, reason) / .remove(playerId, reason) / .openEnrolment(playerId, reason)   (super admins)
  *   identity.organiser.start()                        → { expiresAt }   asks for the passkey: organiser tools work for 30 minutes
  *
  * Each subscribe returns an unsubscribe function. Team changes go through the identity API
@@ -115,7 +118,12 @@ function createIdentityClient({ firebase, db, auth, api, nativeSignIn = null }) 
       if (!anonymous) return auth.createUserWithEmailAndPassword(email, password);
       return anonymous.linkWithCredential(firebase.auth.EmailAuthProvider.credential(email, password));
     },
-    resetPassword: email => auth.sendPasswordResetEmail(email)
+    resetPassword: email => auth.sendPasswordResetEmail(email),
+    sendVerification: () => auth.currentUser.sendEmailVerification(),
+    async refreshVerification() {
+      await auth.currentUser.reload();
+      await auth.currentUser.getIdToken(true);
+    }
   };
 
   // A passkey check now: the server sends a challenge, the device signs it, the server returns a short grant
@@ -194,10 +202,16 @@ function createIdentityClient({ firebase, db, auth, api, nativeSignIn = null }) 
       review: (playerId, reason) => withGrant('review', playerId, grantId => api('player.review', { playerId, grantId, reason })),
       suspend: (playerId, reason, message) => withGrant('account', playerId, grantId => api('player.suspend', { playerId, grantId, reason, message })),
       appealReply: (playerId, response) => api('player.appealReply', { playerId, response }),
+      emailStatus: () => api('player.emailStatus'),
+      setVerified: (playerId, reason, verified) => withGrant('account', playerId, grantId => api('player.setVerified', { playerId, grantId, reason, verified })),
       unsuspend: (playerId, reason) => withGrant('account', playerId, grantId => api('player.unsuspend', { playerId, grantId, reason }))
     },
     organiser: {
       status: () => api('organiser.status'),
+      list: async () => (await api('organiser.list')).organisers,
+      set: (playerId, roles, reason) => withGrant('account', playerId, grantId => api('organiser.set', { playerId, roles, grantId, reason })),
+      remove: (playerId, reason) => withGrant('account', playerId, grantId => api('organiser.remove', { playerId, grantId, reason })),
+      openEnrolment: (playerId, reason) => withGrant('account', playerId, grantId => api('organiser.openEnrolment', { playerId, grantId, reason })),
       start: async () => ({ expiresAt: (await passkeyCheck('organiser')).expiresAt })
     },
     passkeys: {

@@ -11,6 +11,10 @@
  * onto another record won't open.
  *
  *   envelope = { v: 1, kid, alg, wk, iv, tag, ct }   (base64 strings; kid = key version)
+ *
+ * Phones seal their logs the same way (sealed-log.js), with the public key from publicKey(): one
+ * wrapped key per log segment and many batches under it, so only openSegment() can read them.
+ *   segment = { v: 1, kid, alg, id, wk, batches: [{ iv, ct }] }   (ct ends with the 16-byte GCM tag)
  */
 
 import crypto from 'node:crypto';
@@ -27,6 +31,9 @@ function createVault({ publicKey, unwrap }) {
   const current = async () => (cached = cached || await publicKey());
 
   return {
+    // { pem, kid }: for devices that seal for the vault (it can only encrypt)
+    publicKey: current,
+
     async seal(value, aad) {
       if (!aad) throw new Error('seal() needs the record the value belongs to (aad)');
       const { pem, kid } = await current();
@@ -50,6 +57,20 @@ function createVault({ publicKey, unwrap }) {
       decipher.setAuthTag(Buffer.from(envelope.tag, 'base64'));
       const plain = Buffer.concat([decipher.update(Buffer.from(envelope.ct, 'base64')), decipher.final()]);
       return JSON.parse(plain.toString('utf8'));
+    },
+
+    // A phone's log segment → the value of each batch, in order
+    async openSegment(segment, aad) {
+      if (!segment || segment.v !== 1 || segment.alg !== ALG) throw new Error('Not a sealed log segment');
+      const key = await unwrap(Buffer.from(segment.wk, 'base64'), segment.kid);
+      return segment.batches.map(({ iv, ct }) => {
+        const data = Buffer.from(ct, 'base64');
+        const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(iv, 'base64'));
+        decipher.setAAD(Buffer.from(aad));
+        decipher.setAuthTag(data.subarray(data.length - 16));
+        const plain = Buffer.concat([decipher.update(data.subarray(0, data.length - 16)), decipher.final()]);
+        return JSON.parse(plain.toString('utf8'));
+      });
     }
   };
 }

@@ -29,6 +29,13 @@
         <button id="menuBtn" class="menu-btn mobile-only" aria-label="Menu" aria-expanded="false">☰</button>
     </header>
 
+    <div id="verifyBanner" class="verify-banner" hidden>
+        <span>Verify your email to claim land, join a team and enter quests. You can look around and record until then.</span>
+        <button id="verifySendBtn" class="small">Send the email</button>
+        <button id="verifyCheckBtn" class="small secondary">I've verified</button>
+        <span id="verifyMessage"></span>
+    </div>
+
     <div id="ranksDrop" class="ranks-drop" hidden>
         <div>
             <h3>Questing now</h3>
@@ -224,7 +231,7 @@
                 <p>Every loop counts: whenever your route crosses itself or comes back within 10 m of where it has been. You can finish anywhere, so loop the park and carry on to the café. If your route crosses itself along intersecting streets or trails, every pocket it encloses counts. Your first land must include a loop, unless you're expanding a teammate's land.</p>
             </details>
             <details><summary>How big does a loop have to be?</summary>
-                <p>The loops in one activity must measure at least <span class="rule-min-perimeter">3</span> km around in total, measured along your path. Several smaller loops joined by out-and-back stretches add up (the out-and-back stretches themselves don't count). What you capture is the area inside your loops plus the 3 m wide path, not the distance you walked.</p>
+                <p>The loops in one activity must measure at least <span class="rule-min-perimeter">3</span> km around in total, measured along your path. Organisers can set a different minimum for a kind of activity, such as a walk: your screen shows the one that applies while you record. Several smaller loops joined by out-and-back stretches add up (the out-and-back stretches themselves don't count). What you capture is the area inside your loops plus the 3 m wide path, not the distance you walked.</p>
             </details>
             <details><summary>How do I expand my land?</summary>
                 <p>Leave your (or a teammate's) boundary and come back to it anywhere: you get everything enclosed between your route and the boundary. The walk must be at least <span class="rule-min-perimeter">3</span> km. Your touching pieces of land won for the same team join into one.</p>
@@ -326,9 +333,20 @@
             </details>
             </div>
 
+            <h4>Something not working?</h4>
+            <details><summary>Send the app's logs to the organisers</summary>
+                <p>The app keeps a log of what it did (timings, warnings, errors and the steps of your activities, not your routes) for your last 5 activities. It's encrypted on this phone so that only the organisers can read it, and only after you send it. Sending it helps them find a problem. Say what happened if you like:</p>
+                <textarea id="sendLogsNote" maxlength="500" rows="3" placeholder="e.g. the map took a long time to show"></textarea>
+                <div class="inline-row">
+                    <button type="button" id="sendLogsBtn" class="small">Send app logs</button>
+                    <button type="button" id="clearLogsBtn" class="small secondary">Delete logs on this phone</button>
+                </div>
+                <div id="sendLogsMessage" class="message"></div>
+            </details>
+
             <h4>Organisers</h4>
             <details><summary>How do I become an organiser?</summary>
-                <p>Organisers run quests and settings from the admin page. To make someone an organiser, add a document to the <code>admins</code> collection in the Firebase console with their player ID. Yours is <code id="myUid">-</code></p>
+                <p>Organisers run quests and settings from the admin page. A super admin adds organisers and chooses what each can do on the Organisers tab there, using their nickname or player ID. Yours is <code id="myUid">-</code></p>
             </details>
         </section>
     </aside>

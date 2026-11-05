@@ -11,7 +11,7 @@
 import * as turf from '@turf/turf';
 import { RULES, TerritoryLib } from './territory-lib.js';
 import { ConflictResolver } from './conflict-resolver.js';
-import { DEFAULT_CATEGORIES, categoryOf } from './activity-categories.js';
+import { DEFAULT_CATEGORIES, categoryOf, minLoopKmOf } from './activity-categories.js';
 
 // No quests: claims and activities produce no quest events
 const NO_QUEST_HOOKS = {
@@ -59,7 +59,7 @@ class ClaimEngine {
    * game shows or scores: no start times, durations, devices or sessions. Those go in the claim record
    * (server only: disputes and the organisers' player review); nicknames come from the player record.
    */
-  static evaluate({ activity, territories, players, quests = [], questHooks = NO_QUEST_HOOKS, duplicateGpx = false,
+  static evaluate({ activity, territories, players, quests = [], questHooks = NO_QUEST_HOOKS, duplicateGpx = false, duplicateRoute = false,
     categories = DEFAULT_CATEGORIES, privateZones = [], privateLand = [], rivalClaims = [], newTerritoryId, now = Date.now() }) {
     const category = categoryOf(activity.category, categories);
     const { points, mode } = activity;
@@ -79,6 +79,7 @@ class ClaimEngine {
 
     // --- Rules that void the activity before any claim ---
     let outcome = null;
+    let voided = false;   // a replay or a bad clock: it doesn't count for quests either
     const durationMs = activity.finishedAt - activity.startedAt;
     if (points.length < 2) {
       outcome = { result: 'rejected', reason: 'No route was recorded' };
@@ -86,8 +87,16 @@ class ClaimEngine {
       outcome = { result: 'expired', reason: `Time limit exceeded - activity must complete within ${RULES.TIME_LIMIT_HOURS} hours` };
     } else if (mode === 'gpx' && duplicateGpx) {
       outcome = { result: 'rejected', reason: 'This GPX activity has already been uploaded' };
-    } else if (mode === 'gpx' && now - activity.finishedAt > RULES.GPX_MAX_AGE_HOURS * 3600e3) {
-      outcome = { result: 'rejected', reason: `GPX activity finished more than ${RULES.GPX_MAX_AGE_HOURS} hours ago` };
+      voided = true;
+    } else if (timed && duplicateRoute) {
+      outcome = { result: 'rejected', reason: 'This exact route has already been claimed' };
+      voided = true;
+    } else if (timed && now - activity.finishedAt > RULES.GPX_MAX_AGE_HOURS * 3600e3) {
+      outcome = { result: 'rejected', reason: `The activity finished more than ${RULES.GPX_MAX_AGE_HOURS} hours ago` };
+      voided = true;
+    } else if (timed && activity.finishedAt - now > RULES.MAX_CLOCK_AHEAD_MS) {
+      outcome = { result: 'rejected', reason: 'The activity\'s times are in the future: check the device\'s clock' };
+      voided = true;
     }
 
     // --- The claim ---
@@ -98,7 +107,7 @@ class ClaimEngine {
     // --- Activity record (distance for quests) and audit event ---
     const speed = timed && points.length >= 2 ? TerritoryLib.checkSpeed(points, times, category.maxSpeedMph) : null;
     const stats = TerritoryLib.routeStats(points, times);
-    const counted = outcome.result !== 'expired' && outcome.result !== 'too_fast';
+    const counted = !voided && outcome.result !== 'expired' && outcome.result !== 'too_fast';
 
     if (points.length >= 2) {
       // Finish time and speed stay: quests count activities in their time window and can set a top speed
@@ -146,7 +155,7 @@ class ClaimEngine {
       mode,
       category: category.id,
       maxSpeedLimitMph: category.maxSpeedMph,
-      minPerimeterKm: RULES.MIN_PERIMETER_KM,
+      minPerimeterKm: minLoopKmOf(category),
       ...outcome,
       points: points.length,
       distanceKm: stats.distanceKm,
@@ -167,7 +176,7 @@ class ClaimEngine {
   static claim({ activity, times, territories, players, quests, questHooks, teamOf, teammatesOf, category, privateZones, privateLand, rivalClaims, newTerritoryId, now, writes }) {
     const playerId = activity.userId;
     const plan = ConflictResolver.planClaim(activity.points, territories, playerId, teammatesOf(playerId), times,
-      { maxSpeedMph: category.maxSpeedMph, category: category.label.toLowerCase() });
+      { maxSpeedMph: category.maxSpeedMph, category: category.label.toLowerCase(), minLoopKm: minLoopKmOf(category) });
     if (!plan.valid) {
       return { result: plan.tooFast ? 'too_fast' : 'rejected', reason: plan.errors.join(' | ') };
     }

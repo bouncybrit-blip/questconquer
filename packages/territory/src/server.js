@@ -28,10 +28,11 @@
 
 import { clean } from '@questconquer/platform';
 import { RULES, TerritoryLib } from './territory-lib.js';
+import crypto from 'node:crypto';
 import { ClaimEngine, NO_QUEST_HOOKS } from './claim-engine.js';
 import { territoryQuestHooks } from './quest-plugin.js';
 import { routeText } from './route-signature.js';
-import { activityCategories, categoryOf } from './activity-categories.js';
+import { activityCategories, categoryOf, minLoopKmOf } from './activity-categories.js';
 import { claimPatches, teamPatches, maxPatchesPerActivity, rarestFirst } from './patches.js';
 import { ConflictResolver } from './conflict-resolver.js';
 import { RUNOFF_WINDOW_MS, runoffEvents, runoffResult, runoffWinner, isBetter } from './runoffs.js';
@@ -44,6 +45,14 @@ const NATIVE_GRACE_MS = (RULES.TIME_LIMIT_HOURS + 1) * 60 * 60 * 1000;
 const UNPROCESSED_MS = 5 * 60 * 1000;       // Finished but not picked up after 5 minutes: process it now
 const UPLOAD_GRACE_MS = 15 * 1000;          // After the runoff window, a little longer for the last uploads
 const STUCK_PROCESSING_MS = 15 * 60 * 1000; // Processing for 15 minutes means the run died: retry it
+const ACTIVITY_LIMIT = { max: 30, windowMs: 60 * 60 * 1000 };   // Activities one player can have processed in an hour
+
+// What a route is, whenever it says it happened: the same points again are a replay, since two real
+// recordings never match exactly (a hash, so the record says nothing about where it went)
+function routeKeyOf(points) {
+  const rounded = points.map(([lat, lng]) => `${lat.toFixed(6)},${lng.toFixed(6)}`).join(';');
+  return crypto.createHash('sha256').update(rounded).digest('hex');
+}
 
 /**
  * @param {Object} deps
@@ -52,10 +61,11 @@ const STUCK_PROCESSING_MS = 15 * 60 * 1000; // Processing for 15 minutes means t
  *   quests: { allQuests(), recordEvents(tx, events) } or null to run without quests
  *   audit: { log(event) }
  *   patches: the patch service (quest engine), for loop and team land patches, or null
+ *   rateLimits: { allow(key, { max, windowMs }) } or null
  *   logger: { info, warn, error } (optional)
  *   sleep(ms), random(): replaceable in tests (waiting for simultaneous finishes; picking runoff events)
  */
-function createTerritoryService({ db, FieldValue, identity, quests = null, audit, patches = null, logger = console,
+function createTerritoryService({ db, FieldValue, identity, quests = null, audit, patches = null, rateLimits = null, logger = console,
   sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), random = Math.random }) {
   const questHooks = quests ? territoryQuestHooks : NO_QUEST_HOOKS;
 
@@ -111,13 +121,37 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
     }
 
     try {
+      // Nothing an unverified account does affects anyone: it can record, but nothing claims or counts
+      if (identity.isVerified && !(await identity.isVerified(session.userId))) {
+        const result = { result: 'rejected', reason: 'Verify your email to claim land and count for quests', needsVerification: true };
+        await sessionRef.update({ status: 'done', result, processedAt: Date.now() });
+        await audit.log({ type: 'activity_finish', sessionId, userId: session.userId, mode: session.mode, ...result });
+        return;
+      }
+      // Each activity reads the whole map, so one player can't send them without limit (organisers' test drawings aside)
+      if (rateLimits && session.mode !== 'click' && !(await rateLimits.allow(`activity:${session.userId}`, ACTIVITY_LIMIT))) {
+        const result = { result: 'rejected', reason: `No more than ${ACTIVITY_LIMIT.max} activities an hour` };
+        await sessionRef.update({ status: 'done', result, processedAt: Date.now() });
+        await audit.log({ type: 'activity_finish', sessionId, userId: session.userId, mode: session.mode, ...result });
+        return;
+      }
+
       // Wait until anyone finishing at the same time has had a chance to upload, so a runoff is spotted
-      // (test-mode drawings don't wait)
+      // (test-mode drawings don't wait). The device sets finishedAt, so the wait is never longer than this
       const finishedAt = session.finishedAt || session.lastActivityAt || 0;
-      const wait = finishedAt + RUNOFF_WINDOW_MS + UPLOAD_GRACE_MS - Date.now();
+      const wait = Math.min(finishedAt + RUNOFF_WINDOW_MS + UPLOAD_GRACE_MS - Date.now(), RUNOFF_WINDOW_MS + UPLOAD_GRACE_MS);
       if (wait > 0 && session.mode !== 'click' && !session.autoFinished) await sleep(wait);
 
       const { points, times } = await loadRoute(sessionRef);
+      const timed = session.mode !== 'click';
+      const badRoute = points.length > RULES.MAX_ROUTE_POINTS ? 'This route has too many points'
+        : timed && times.some(t => !Number.isFinite(t)) ? 'This route has readings without a time' : null;
+      if (badRoute) {
+        const result = { result: 'rejected', reason: badRoute };
+        await sessionRef.update({ status: 'done', result, processedAt: Date.now() });
+        await audit.log({ type: 'activity_finish', sessionId, userId: session.userId, mode: session.mode, ...result });
+        return;
+      }
       await applySettings();
       // Which device recorded it, and does its signature match the route as stored?
       const signature = session.importSource === 'strava' ? 'strava'
@@ -149,8 +183,9 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
         userName: (players[session.userId] && players[session.userId].name) || null,
         mode: session.mode,
         category: session.category || null,
-        startedAt: session.startedAt,
-        finishedAt: session.finishedAt || session.lastActivityAt || Date.now(),
+        // A timed activity's start and finish come from its route, not from what the device says about them
+        startedAt: timed && times.length ? times.reduce((a, b) => Math.min(a, b)) : session.startedAt,
+        finishedAt: timed && times.length ? times.reduce((a, b) => Math.max(a, b)) : session.finishedAt || session.lastActivityAt || Date.now(),
         points,
         times,
         gpx: session.gpx || null,
@@ -161,7 +196,8 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
         signature
       };
       const categories = activityCategories(settings);
-      const rivalClaims = await findRivalClaims(sessionId, { ...session, finishedAt: activity.finishedAt }, players, categories);
+      const rivalClaims = await findRivalClaims(sessionId, { ...session, startedAt: activity.startedAt, finishedAt: activity.finishedAt }, players, categories);
+      const routeRef = timed && points.length >= 2 ? db.collection('routeKeys').doc(routeKeyOf(points)) : null;
 
       const outcome = await db.runTransaction(async (tx) => {
         // Read every territory inside the transaction, so a claim always works from the latest map
@@ -178,13 +214,16 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
           ? [...rivalClaims.map(r => r.sessionId), sessionId].map(id => db.collection('runoffs').doc(`runoff-${id}`)) : [];
         const runoffSnaps = await Promise.all(runoffRefs.map(ref => tx.get(ref)));
 
+        const duplicateRoute = routeRef ? (await tx.get(routeRef)).exists : false;
+
         const newTerritoryRef = db.collection('territories').doc();
         const now = Date.now();
         const { outcome, writes } = ClaimEngine.evaluate({
-          activity, territories, players, quests: questList, questHooks, duplicateGpx, privateZones, privateLand,
+          activity, territories, players, quests: questList, questHooks, duplicateGpx, duplicateRoute, privateZones, privateLand,
           categories, rivalClaims, newTerritoryId: newTerritoryRef.id, now
         });
         applyWrites(tx, writes, newTerritoryRef, sessionId);
+        if (routeRef && writes.activity && writes.activity.counted) tx.set(routeRef, { at: now });
         if (writes.contested) {
           outcome.runoff = startRunoff(tx, { sessionId, userId: session.userId, players, settings, contested: writes.contested, runoffSnaps, now });
         }
@@ -293,7 +332,7 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
       const team = teamOf(s.userId);
       const teammates = team ? Object.keys(players).filter(id => id !== s.userId && teamOf(id) === team) : [];
       const plan = ConflictResolver.planClaim(points, territories, s.userId, teammates, s.mode === 'click' ? null : times,
-        { maxSpeedMph: categoryOf(s.category, categories).maxSpeedMph });
+        { maxSpeedMph: categoryOf(s.category, categories).maxSpeedMph, minLoopKm: minLoopKmOf(categoryOf(s.category, categories)) });
       if (plan.valid) rivals.push({ userId: s.userId, sessionId: doc.id, feature: plan.feature });
     }
     return rivals;

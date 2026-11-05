@@ -3,6 +3,11 @@
  * and settings, players changing their nickname, and admin rights granted or removed in the
  * Firebase console. Firestore tells the trigger who made the change (authType / authId), so the
  * record doesn't depend on the editor's own browser reporting it.
+ *
+ * Organisers, passkeys, verifications, suspensions and nicknames are also written by the game's own
+ * tools, using the same kind of credentials a script would. Those changes are told apart by the note
+ * the server leaves first (change-intents.js): a change with no note is logged as a direct database
+ * change, with a critical alert. Every change is in the log either way.
  */
 
 import { checkContent } from '@questconquer/platform';
@@ -11,8 +16,12 @@ import { checkContent } from '@questconquer/platform';
 const SERVER_FIELDS = {
   quests: ['live', 'final', 'finalized', 'resultsWrittenAt'],
   players: ['teamId', 'teamJoinedAt', 'questPoints', 'questsWon', 'questsCompleted', 'questsFailed',
-    'activeSince', 'activeMode', 'lastActiveAt', 'updatedAt', 'lastSeenAt']
+    'activeSince', 'activeMode', 'lastActiveAt', 'updatedAt', 'lastSeenAt'],
+  passkeys: ['counter', 'lastUsedAt']   // every passkey check updates these
 };
+
+// Who holds organiser power or decides who can play: any change is logged, however it was made
+const SENSITIVE = ['passkeys', 'verifiedAccounts', 'suspensions'];
 
 // A time from Firestore (a Timestamp, or milliseconds) as milliseconds
 const millisOf = value => (value && typeof value.toMillis === 'function' ? value.toMillis() : Number(value) || null);
@@ -22,7 +31,7 @@ function changedKeys(before, after) {
   return [...keys].filter(k => JSON.stringify((before || {})[k]) !== JSON.stringify((after || {})[k])).sort();
 }
 
-export function createChangeAuditor({ audit, alerts = null }) {
+export function createChangeAuditor({ audit, alerts = null, changeIntents = null }) {
   // A quest whose wording breaks the content rules (the builder refuses it, but quests can be
   // written directly) or is cheeky: organisers get an alert
   async function checkQuestWording(id, quest) {
@@ -60,6 +69,14 @@ export function createChangeAuditor({ audit, alerts = null }) {
 
     const log = event => audit.log(event, null, { actor });
 
+    // The game's own tools, or something else using a service account? Anything but the tools needs looking at
+    const logByHow = async () => {
+      const server = by.authType === 'service_account' && changeIntents && await changeIntents.consume(collection, id);
+      return log({ ...base, type: server ? 'server_record_change' : 'direct_db_change', targetUserId: collection === 'passkeys' ? (after || before).uid || null : id,
+        how: by.authType || 'unknown', severity: server ? 'normal' : 'high' });
+    };
+    if (SENSITIVE.includes(collection)) return logByHow();
+
     if (collection === 'quests') {
       const q = after || before;
       if (after && (keys.includes('title') || keys.includes('description'))) await checkQuestWording(id, after);
@@ -72,6 +89,8 @@ export function createChangeAuditor({ audit, alerts = null }) {
       return log({ ...base, type: 'settings_change', settings: id, values });
     }
     if (collection === 'admins') {
+      // The identity API audits its own changes with the caller's details and reason; this records the write itself
+      if (by.authType === 'service_account') return logByHow();
       if (before && after) {
         // Passkey enrolment opened by a project owner (or closed when the first passkey is added)
         const opened = keys.includes('passkeyEnrolUntil') && after.passkeyEnrolUntil;
@@ -81,8 +100,9 @@ export function createChangeAuditor({ audit, alerts = null }) {
       return log({ ...base, type: after ? 'admin_granted' : 'admin_removed', targetUserId: id });
     }
     if (collection === 'players') {
+      if (!keys.includes('name')) return null;
       // Nickname changes through the identity API are audited there, with the caller's details
-      if (!keys.includes('name') || by.authType === 'service_account') return null;
+      if (by.authType === 'service_account') return logByHow();
       return log({ ...base, type: 'nickname_change', userId: id, userName: (after || {}).name || null,
         from: (before || {}).name || null, to: (after || {}).name || null });
     }
