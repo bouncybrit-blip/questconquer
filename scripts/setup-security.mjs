@@ -109,7 +109,8 @@ await addBinding(`${keyUrl}:getIamPolicy`, `${keyUrl}:setIamPolicy`, 'roles/clou
 await addBinding(`${keyUrl}:getIamPolicy`, `${keyUrl}:setIamPolicy`, 'roles/cloudkms.publicKeyViewer', `serviceAccount:${revealSa}`, 'GET');
 await addBinding(`${keyUrl}:getIamPolicy`, `${keyUrl}:setIamPolicy`, 'roles/cloudkms.publicKeyViewer', `serviceAccount:${defaultSa}`, 'GET');
 const projectPolicy = `https://cloudresourcemanager.googleapis.com/v1/projects/${PROJECT}`;
-for (const role of ['roles/datastore.user', 'roles/logging.logWriter']) {
+// Auth read-only: the organiser check asks Firebase Auth whether the organiser's email is verified
+for (const role of ['roles/datastore.user', 'roles/logging.logWriter', 'roles/firebaseauth.viewer']) {
   await addBinding(`${projectPolicy}:getIamPolicy`, `${projectPolicy}:setIamPolicy`, role, `serviceAccount:${revealSa}`);
 }
 console.log(`✔ ${revealSa} may decrypt; ${defaultSa} may only encrypt`);

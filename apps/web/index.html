@@ -333,6 +333,17 @@
             </details>
             </div>
 
+            <h4>Something not working?</h4>
+            <details><summary>Send the app's logs to the organisers</summary>
+                <p>The app keeps a log of what it did (timings, warnings, errors and the steps of your activities, not your routes) for your last 5 activities. It's encrypted on this phone so that only the organisers can read it, and only after you send it. Sending it helps them find a problem. Say what happened if you like:</p>
+                <textarea id="sendLogsNote" maxlength="500" rows="3" placeholder="e.g. the map took a long time to show"></textarea>
+                <div class="inline-row">
+                    <button type="button" id="sendLogsBtn" class="small">Send app logs</button>
+                    <button type="button" id="clearLogsBtn" class="small secondary">Delete logs on this phone</button>
+                </div>
+                <div id="sendLogsMessage" class="message"></div>
+            </details>
+
             <h4>Organisers</h4>
             <details><summary>How do I become an organiser?</summary>
                 <p>Organisers run quests and settings from the admin page. A super admin adds organisers and chooses what each can do on the Organisers tab there, using their nickname or player ID. Yours is <code id="myUid">-</code></p>

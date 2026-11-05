@@ -21,7 +21,8 @@ const OPERATION_LIMITS = {
   'entry.enter': { max: 60, windowMs: HOUR },
   'profile.setNickname': { max: 20, windowMs: HOUR },
   'tester.signUp': { max: 10, windowMs: HOUR },
-  'response.submit': { max: 30, windowMs: HOUR }
+  'response.submit': { max: 30, windowMs: HOUR },
+  'client.report': { max: 120, windowMs: HOUR }   // device reports, including sealed app logs (up to 500 kB each)
 };
 
 function createRateLimiter({ db, FieldValue, logger = console, now = () => Date.now() }) {

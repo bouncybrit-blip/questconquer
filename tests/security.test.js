@@ -5,6 +5,7 @@ import { describe, test, expect, beforeAll } from 'vitest';
 import { createGameServer } from '../functions/src/server.js';
 import { createLocalVault, createChangeIntents, INTENT_TTL_MS } from '@questconquer/platform/server';
 import { verifyChain } from '@questconquer/platform';
+import { startSegment } from '@questconquer/platform/client';
 import { createFakeFirestore } from './support/fake-firestore.js';
 import { fakeWebauthn, ORIGIN } from './support/fake-webauthn.js';
 
@@ -46,6 +47,59 @@ describe('the PII vault', () => {
     await expect(vault.open(tampered, 'events/1')).rejects.toThrow();
     const encryptOnly = createLocalVault({ canOpen: false });
     await expect(encryptOnly.open(await encryptOnly.seal({ a: 1 }, 'x'), 'x')).rejects.toThrow(/PERMISSION_DENIED/);
+  });
+});
+
+describe('phone logs', () => {
+  const w = world();
+  const open = (uid, payload) => w.audit.piiApi.handle('appLog.open', payload, w.ctx(uid));
+  const entries = [['10:00:00.000 +812ms', 'log', null, '[startup] signed in: 812 ms'], ['10:05:00.000 +300000ms', 'trace', 'sess01', 'stop pressed']];
+
+  beforeAll(() => {
+    w.write('admins/olive', {});
+    w.organiserSession('olive');
+    w.write('players/olive', { name: 'Olive' });
+    w.write('players/pat', { name: 'Pat' });
+    w.write('stepUpGrants/grant-1', { uid: 'olive', purpose: 'pii', expiresAt: Date.now() + 5 * 60e3 });
+  });
+
+  test('sealed on the phone with the vault key, and kept sealed by the server', async () => {
+    const writer = await startSegment(await w.auditOp('pat', 'client.key'), 'segment000001');
+    writer.segment.batches.push({ ...(await writer.seal(entries)), n: entries.length });
+    expect(JSON.stringify(writer.segment)).not.toContain('signed in');
+    await w.auditOp('pat', 'client.report', { id: 'applog000001', type: 'app_log', details: { note: 'slow map', recorder: 'native', segments: [writer.segment] } });
+    const event = w.events().find(e => e.type === 'app_log');
+    expect(event).toMatchObject({ source: 'client', userId: 'pat', note: 'slow map', lines: 2, segments: 1 });
+    expect(event.logsHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(w.docs('appLogs')).toHaveLength(1);
+    expect(JSON.stringify(w.docs('appLogs'))).not.toContain('stop pressed');
+    // Plain lines aren't accepted
+    const plain = await errorOf(w.auditOp('pat', 'client.report', { type: 'app_log', details: { segments: [{ lines: ['plain'] }] } }));
+    expect(plain.code).toBe('invalid-argument');
+  });
+
+  test('organisers unlock phone logs once per organiser session; every opening is logged', async () => {
+    const event = w.events().find(e => e.type === 'app_log');
+    expect((await errorOf(open('pat', { eventId: event.id }))).code).toBe('permission-denied');
+    expect((await errorOf(open('olive', { eventId: event.id }))).details).toEqual({ reason: 'unlock-required' });
+    const forged = await errorOf(open('olive', { eventId: event.id, reason: 'Troubleshooting slow loading', grantId: 'made-up' }));
+    expect(forged.details).toEqual({ reason: 'step-up-required' });
+
+    const first = await open('olive', { eventId: event.id, reason: 'Troubleshooting slow loading', grantId: 'grant-1' });
+    expect(first.segments[0].entries).toEqual(entries);
+    expect(first.unlockedUntil).toBe(w.get('organiserSessions/olive').expiresAt);
+    expect((await open('olive', { eventId: event.id })).segments[0].entries).toEqual(entries);   // no passkey this time
+    expect(w.events().filter(e => e.type === 'app_logs_unlocked')).toHaveLength(1);
+    expect(w.events().filter(e => e.type === 'pii_reveal' && e.eventId === event.id)).toHaveLength(2);
+
+    // Once the unlock has run out, it's asked for again
+    w.write('appLogUnlocks/olive', { ...w.get('appLogUnlocks/olive'), expiresAt: Date.now() - 1 });
+    expect((await errorOf(open('olive', { eventId: event.id }))).details).toEqual({ reason: 'unlock-required' });
+  });
+
+  test('a deleted account\'s phone logs go with it', async () => {
+    expect(await w.audit.forgetAppLogs('pat')).toBe(1);
+    expect(w.docs('appLogs')).toHaveLength(0);
   });
 });
 

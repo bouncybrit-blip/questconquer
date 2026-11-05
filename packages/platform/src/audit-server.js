@@ -4,7 +4,11 @@
  * - Only the server writes audit events. Players' devices report what only they can see (e.g. a
  *   GPX check) through the API, and those are stamped with the caller's account, server time,
  *   IP address and device, and marked as client-reported. Devices may only report CLIENT_TYPES
- *   (including recording_trace: the app's step-by-step log of an activity).
+ *   (including app_log: the app's console and activity traces, sent by the player from Help).
+ * - App logs are sealed on the phone for the vault (sealed-log.js) and stay sealed: the segments
+ *   are kept in appLogs/{eventId} (the event holds their hash, so the chain covers them). An
+ *   organiser unlocks phone logs once per organiser session (passkey and a reason), then opens
+ *   each without asking again; every opening is logged.
  * - Who did it (actor) and where it came from (source) are set by the server code that calls
  *   log(), never taken from the event's data, so data a player supplied can't pose as the server.
  *   Only server events raise alerts.
@@ -18,15 +22,23 @@
  * API audit v1 (organisers with a live organiser session, except client.report):
  *   log.page { before, limit }       → { events (personal data still encrypted; piiFields lists it), more, head }
  *   client.report { id, type, details } → { recorded }    any signed-in player; idempotent by id
+ *                                    (app_log details: { note, recorder, segments: sealed log segments })
+ *   client.key {}                    → { pem, kid }   the vault's public key, for sealing app logs (any signed-in player)
  *
  * API pii v1 (admins with a fresh passkey step-up; deployed to run as the only account that can
  * decrypt):
  *   reveal { grantId, reason, eventId | playerId | feedbackId } → { fields }   every reveal is audited with its reason
  *          (feedbackId: a tester feedback response's email, through useFeedback)
+ *   appLog.open { eventId, grantId?, reason? } → { segments: [{ id, entries: [[time, kind, sessionId, text]] }], unlockedUntil }
+ *          an app_log event's phone logs (organisers with auditadmin). The first in an organiser
+ *          session needs a pii grant and a reason (details.reason 'unlock-required' until then);
+ *          the unlock lasts until the organiser session ends
  *
- * Storage: events/{id}, auditChain/head (seq, hash, exportedThrough), the audit bucket.
+ * Storage: events/{id}, auditChain/head (seq, hash, exportedThrough), the audit bucket,
+ * appLogs/{eventId} (sealed segments), appLogUnlocks/{organiser uid}. All server-only.
  */
 
+import crypto from 'node:crypto';
 import { ApiError, defineApi } from './api.js';
 import { GENESIS, hashEvent } from './audit-chain.js';
 
@@ -36,10 +48,12 @@ const PII_FIELDS = ['email', 'realName', 'ip', 'userAgent', 'device', 'route', '
 const RESERVED = ['id', 'type', 'userId', 'userName', 'teamId', 'timestamp', 'recordedAt', 'source', 'actor', 'pii', 'piiFields',
   'seq', 'prevHash', 'hash', 'sealed', 'sealedAt', 'clientEventId'];
 // What a device may report (anything security-relevant is recorded by the server itself)
-const CLIENT_TYPES = ['activity_start', 'activity_resume', 'activity_cancel', 'gpx_check', 'recording_trace'];
+const CLIENT_TYPES = ['activity_start', 'activity_resume', 'activity_cancel', 'gpx_check', 'recording_trace', 'app_log'];
 // Set by log() itself, never from the event
 const SERVER_SET = ['actor', 'source', 'recordedAt', 'pii', 'piiFields', 'seq', 'prevHash', 'hash', 'sealed', 'sealedAt'];
 const MAX_REPORT_BYTES = 20000;
+const MAX_APP_LOG_BYTES = 500000;   // the phone keeps less than this (apps/web/src/app-log.js)
+const MAX_APP_LOG_SEGMENTS = 200;
 const SEAL_BATCH = 200;
 const REVEAL_REASON_MIN = 8;
 
@@ -209,6 +223,56 @@ function createAuditService({ db, FieldValue, vault, bucket = null, logger = con
     return { events: list.slice(0, limit), more: own.size === limit || about.size === limit };
   }
 
+  // --- Phone logs ---
+
+  const appLogs = () => db.collection('appLogs');
+
+  // Only the sealed parts, in the shape vault.openSegment reads
+  function sealedSegments(segments) {
+    const b64 = value => typeof value === 'string' && value.length > 0 && /^[A-Za-z0-9+/=]+$/.test(value);
+    const bad = () => new ApiError('invalid-argument', 'Not sealed app logs');
+    if (!Array.isArray(segments) || segments.length > MAX_APP_LOG_SEGMENTS) throw bad();
+    return segments.map((s) => {
+      if (!s || s.v !== 1 || typeof s.kid !== 'string' || typeof s.alg !== 'string' || !/^[A-Za-z0-9_-]{6,40}$/.test(s.id)
+        || !b64(s.wk) || !Array.isArray(s.batches)) throw bad();
+      return {
+        v: 1, kid: s.kid, alg: s.alg, id: s.id, wk: s.wk,
+        batches: s.batches.map((b) => {
+          if (!b || !b64(b.iv) || !b64(b.ct)) throw bad();
+          return { iv: b.iv, ct: b.ct, n: Number.isInteger(b.n) && b.n > 0 ? b.n : 0 };
+        })
+      };
+    });
+  }
+
+  async function recordAppLog(id, docId, details, context) {
+    const segments = sealedSegments(details.segments);
+    const player = await identity.getPlayer(context.uid);
+    const eventId = await log({
+      type: 'app_log',
+      userId: context.uid,
+      userName: player.name || null,
+      teamId: player.teamId || null,
+      note: typeof details.note === 'string' ? details.note.slice(0, 500) : null,
+      recorder: typeof details.recorder === 'string' ? details.recorder.slice(0, 20) : null,
+      device: typeof details.device === 'string' ? details.device.slice(0, 200) : null,
+      segments: segments.length,
+      lines: segments.reduce((sum, s) => sum + s.batches.reduce((n, b) => n + b.n, 0), 0),
+      logsHash: crypto.createHash('sha256').update(JSON.stringify(segments)).digest('hex'),
+      clientEventId: id || null,
+      clientTime: typeof details.timestamp === 'number' ? details.timestamp : null
+    }, context, { id: docId, source: 'client' });
+    await appLogs().doc(eventId).set({ userId: context.uid, recordedAt: Date.now(), segments });
+    return { recorded: true };
+  }
+
+  // A deleted account's phone logs go with it (the audit events stay)
+  async function forgetAppLogs(userId) {
+    const snap = await appLogs().where('userId', '==', userId).get();
+    await Promise.all(snap.docs.map(doc => doc.ref.delete()));
+    return snap.size;
+  }
+
   // --- APIs ---
 
   // Organisers, with a live organiser session (a passkey check in the last 30 minutes)
@@ -235,9 +299,12 @@ function createAuditService({ db, FieldValue, vault, bucket = null, logger = con
 
       'client.report': async ({ id, type, details = {} }, context) => {
         if (!CLIENT_TYPES.includes(type)) throw new ApiError('invalid-argument', 'Unknown event type');
-        if (JSON.stringify(details).length > MAX_REPORT_BYTES) throw new ApiError('invalid-argument', 'Event too large');
+        if (JSON.stringify(details || {}).length > (type === 'app_log' ? MAX_APP_LOG_BYTES : MAX_REPORT_BYTES)) {
+          throw new ApiError('invalid-argument', 'Event too large');
+        }
         const docId = id && /^[A-Za-z0-9_-]{6,40}$/.test(id) ? `c_${context.uid}_${id}` : null;
         if (docId && (await events().doc(docId).get()).exists) return { recorded: true };
+        if (type === 'app_log') return recordAppLog(id, docId, details || {}, context);
         const player = await identity.getPlayer(context.uid);
         const safe = {};
         for (const [key, value] of Object.entries(details || {})) if (!RESERVED.includes(key)) safe[key] = value;
@@ -251,6 +318,11 @@ function createAuditService({ db, FieldValue, vault, bucket = null, logger = con
           clientTime: typeof details.timestamp === 'number' ? details.timestamp : null
         }, context, { id: docId, source: 'client' });
         return { recorded: true };
+      },
+
+      'client.key': async () => {
+        const { pem, kid } = await vault.publicKey();
+        return { pem, kid };
       }
     }
   });
@@ -287,6 +359,42 @@ function createAuditService({ db, FieldValue, vault, bucket = null, logger = con
         }
         await log({ type: 'pii_reveal', userId: context.uid, reason: why, grantId, fieldsRevealed: Object.keys(fields).sort(), ...target }, context);
         return { fields };
+      },
+
+      'appLog.open': async ({ eventId, grantId = null, reason = '' }, context) => {
+        await requireAdmin(context, 'auditadmin');
+        // Unlocked once per organiser session, from this same sign-in
+        const unlockRef = db.collection('appLogUnlocks').doc(context.uid);
+        const authTime = (context.token && context.token.authTime) || null;
+        let unlock = (await unlockRef.get()).data();
+        if (!unlock || unlock.expiresAt <= Date.now() || unlock.authTime !== authTime) {
+          const why = String(reason || '').trim();
+          if (why.length < REVEAL_REASON_MIN) {
+            throw new ApiError('invalid-argument', 'Say why you need to see phone logs', { reason: 'unlock-required' });
+          }
+          if (!(await identity.checkGrant(grantId, context.uid, 'pii'))) {
+            throw new ApiError('permission-denied', 'Confirm with your passkey first', { reason: 'step-up-required' });
+          }
+          const session = await identity.organiserSession(context);
+          unlock = { reason: why, grantId, authTime, unlockedAt: Date.now(), expiresAt: session.expiresAt };
+          await unlockRef.set(unlock);
+          await log({ type: 'app_logs_unlocked', userId: context.uid, reason: why, grantId, until: unlock.expiresAt }, context);
+        }
+        const event = await events().doc(String(eventId)).get();
+        if (!event.exists || event.data().type !== 'app_log') throw new ApiError('not-found', 'No such phone log');
+        const stored = await appLogs().doc(event.id).get();
+        if (!stored.exists) throw new ApiError('not-found', 'These phone logs were deleted with the player\'s account');
+        const segments = [];
+        for (const segment of stored.data().segments) {
+          try {
+            segments.push({ id: segment.id, entries: (await vault.openSegment(segment, `appLog/${segment.id}`)).flat() });
+          } catch (error) {
+            logger.warn('Phone log segment would not open', { eventId: event.id, segment: segment.id, error: error.message });
+            segments.push({ id: segment.id, entries: [], error: 'This part could not be opened' });
+          }
+        }
+        await log({ type: 'pii_reveal', userId: context.uid, reason: unlock.reason, grantId: unlock.grantId, fieldsRevealed: ['appLog'], eventId: event.id }, context);
+        return { segments, unlockedUntil: unlock.expiresAt };
       }
     }
   });
@@ -298,6 +406,7 @@ function createAuditService({ db, FieldValue, vault, bucket = null, logger = con
     sealPending,
     exportSealed,
     eventsFor,
+    forgetAppLogs,
     PII_FIELDS,
     // identity logs through the audit service and the audit service asks identity who is an admin
     useIdentity(service) { identity = service; },

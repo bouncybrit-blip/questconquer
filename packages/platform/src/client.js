@@ -39,7 +39,8 @@ function firebaseCallable(firebaseApp, region = 'us-central1') {
  *   api: (op, payload) => Promise for audit v1
  *   piiApi: (op, payload) => Promise for pii v1 (organiser pages only)
  *   storage: localStorage-like, or null
- * @returns {Object} { log(event), flush(userId), page({ before, limit }), reveal({ grantId, reason, eventId | playerId }) }
+ * @returns {Object} { log(event), send(event), logKey(), flush(userId), page({ before, limit }),
+ *   reveal({ grantId, reason, eventId | playerId }), openAppLog({ eventId, grantId?, reason? }) }
  */
 function createAuditClient({ api, piiApi = null, storage }) {
   const KEY = 'tc.pendingReports';
@@ -67,6 +68,13 @@ function createAuditClient({ api, piiApi = null, storage }) {
       write(pending);
       send(id, pending[id]).catch(error => console.error(`Failed to report ${type} (will retry next visit):`, error));
     },
+    // A report sent now or not at all (nothing kept on the device to retry): e.g. the sealed app logs
+    send(event) {
+      const { type, userId, ...details } = JSON.parse(JSON.stringify(event));
+      return api('client.report', { id: newId(), type, details });
+    },
+    // The vault's public key ({ pem, kid }), for sealing the app's logs on the device (sealed-log.js)
+    logKey: () => api('client.key'),
     flush(userId) {
       for (const [id, report] of Object.entries(read())) {
         if (report.userId !== userId) continue;
@@ -77,6 +85,12 @@ function createAuditClient({ api, piiApi = null, storage }) {
     reveal(request) {
       if (!piiApi) throw new Error('This page cannot reveal personal data');
       return piiApi('reveal', request);
+    },
+    // A phone's sealed logs: { eventId, grantId?, reason? } → { segments: [{ id, entries }], unlockedUntil }.
+    // The first in an organiser session needs a passkey grant and a reason; the rest of the session doesn't
+    openAppLog(request) {
+      if (!piiApi) throw new Error('This page cannot open phone logs');
+      return piiApi('appLog.open', request);
     }
   };
 }
@@ -100,3 +114,4 @@ function createAlertsClient({ db, api }) {
 }
 
 export { createApiClient, firebaseCallable, createAuditClient, createAlertsClient };
+export { startSegment, segmentAad } from './sealed-log.js';
