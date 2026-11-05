@@ -8,6 +8,7 @@ import firebase from 'firebase/compat/app';
 import 'firebase/compat/auth';
 import { initializeAuth, indexedDBLocalPersistence } from 'firebase/auth';
 import 'firebase/compat/firestore';
+import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager } from 'firebase/firestore';
 import 'firebase/compat/functions';
 import 'firebase/compat/app-check';
 
@@ -36,11 +37,11 @@ export function createServices({ offline = false } = {}) {
   if (import.meta.env.VITE_APPCHECK_SITE_KEY) {
     firebase.appCheck(app).activate(new firebase.appCheck.ReCaptchaEnterpriseProvider(import.meta.env.VITE_APPCHECK_SITE_KEY), true);
   }
+  // The game keeps a copy of what it has loaded on the device (the map shows it at once on the next
+  // visit) and unsent writes (route uploads, finishes) across reloads, shared between tabs; without
+  // IndexedDB, Firestore falls back to memory. firebase.firestore() then uses this same instance
+  if (offline) initializeFirestore(app._delegate, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
   const db = firebase.firestore();
-  if (offline) {
-    // Keep unsent writes (route uploads, finishes) on the device across reloads and send them when online
-    db.enablePersistence({ synchronizeTabs: true }).catch(error => console.warn('Offline storage unavailable:', error.code));
-  }
   // In the iPhone app, sign-in is kept in the app's own storage, without the browser's popup
   // machinery (which doesn't work in an app); firebase.auth() then uses this same instance
   if (isNative()) initializeAuth(app._delegate, { persistence: indexedDBLocalPersistence });
