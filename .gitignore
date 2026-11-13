@@ -1,9 +1,6 @@
 # Server packages: reinstall with `cd functions && npm install`
 functions/node_modules/
 
-# Copies of the shared rules files, made automatically when deploying functions
-functions/shared/
-
 # Firebase tool cache and logs
 .firebase/
 firebase-debug.log

@@ -1,4 +1,4 @@
-# Territory Conquest (v0.1 proof of concept)
+# Patch Quest (v0.1 proof of concept)
 
 A GPS territory game: move under your own power in a loop and the land you enclose is yours.
 Teams compete for ground, and organisers publish time-limited quests such as capture the flag
@@ -89,10 +89,7 @@ Project settings.)
 ```
 qa                        → QA (invited testers)
 └── develop               → dev (questconquer-dev): the shared test environment
-    ├── feature/ios-app        native iPhone app (Capacitor, background GPS, Sign in with Apple, App Store)
-    ├── feature/android-app    native Android app (Capacitor, background GPS, Play Store)
-    ├── feature/quest-engine   quest types as pluggable definitions, easy to add new ones
-    └── feature/admin-quests   admin page for publishing quests and quest-specific rules
+    └── feature/…, fix/…  one short-lived branch per piece of work
 ```
 
 - Work happens on a feature branch; finished pieces merge into `develop`, which is what runs on
@@ -103,9 +100,8 @@ qa                        → QA (invited testers)
   dev site: `firebase hosting:channel:deploy <name>` (dev project by default). Google sign-in on a
   preview link may need its address added under Authentication → Settings → Authorized domains in
   the dev project.
-- Shared native-app groundwork (the Capacitor project, background GPS, native sign-in, map tiles)
-  lands on `develop` first so both app branches build on it. The iPhone app's guide:
-  [docs/ios-app.md](docs/ios-app.md).
+- The phone apps' code is on `develop` with everything else. Their guides: [docs/ios-app.md](docs/ios-app.md)
+  and [docs/android-app.md](docs/android-app.md).
 
 ## Deploying
 
@@ -259,45 +255,8 @@ senders registered with Apple. They should sign up with that relay address, and 
 must be added in Apple's developer settings (Certificates, Identifiers & Profiles → Services → Sign in
 with Apple for Email Communication).
 
-## Data (Firestore collections)
+## Data and files
 
-| Collection | What it holds |
-|---|---|
-| `territories` | Each territory: owner, the team it was won for, GeoJSON shape (`geometry`), area |
-| `players` | Public nickname, current team (`teamId`, set by the server), quest totals, and whether they're questing now (`activeSince`, `lastActiveAt`). Email and real name are only in `identityPrivate`, encrypted |
-| `sessions` | Activities in progress or finished: status, mode, timing, diagnostics and the server's `result`; the route is in `sessions/{id}/chunks`. Players read and write only their own; only the server writes results |
-| `teams` | Team name, `captainId`, `joinPolicy` (`open` / `invite`), running score and quest totals; `dissolved` once dissolved (history kept) |
-| `invites` | Team invitations: team, from (captain), to, `status` (pending / accepted / declined / cancelled) |
-| `ledger` | Every land gain/loss (km²) per player and the team it counts for. Append-only |
-| `activities` | Every finished activity: distance, duration, mode, outcome. Append-only |
-| `conflicts` | Log of claims that took or merged land. Append-only |
-| `quests` | Quests published by organisers |
-| `questEvents` | Flag captures. Append-only |
-| `events` | Audit log, written only by the server: sign-ins, activities with outcome and failure reason, team, quest, settings and organiser changes, passkey use and personal-data reveals. Personal data is encrypted; events are hash-chained and copied to a locked bucket. Organisers read it through the audit API |
-| `settings` | Game settings organisers change in the app (`game.minPerimeterKm`, `game.paymentsEnabled`) |
-| `entries` | Quest entries (`{questId}_{userId}`), written by the quests API (`entry.enter` / `entry.withdraw`) |
-| `points` | Quest points awarded (once each), per player and the team they were on |
-| `questOutcomes` | Quest results: won / completed / failed per participant |
-| `testers` | Signed-up testers (ID: hash of their email): name, phone system, version, brand, model, run count; the email is sealed. Written by `feedback_v1`; organisers read |
-| `testerRuns` | Each tester's run (ID: the session ID): the secret token in its feedback link, tester, player, when emailed and answered. Server only |
-| `testerFeedback` | Tester feedback responses, with `runId` (the session) when sent from a run's link. Organisers read |
-| `admins` | Player IDs allowed to publish quests, change settings and read the audit log (managed in the console) |
-
-## Files
-
-| Path | Purpose |
-|---|---|
-| `packages/identity/` | Identity engine: sign-in, profiles, teams, captains, invitations, admin roles |
-| `packages/quest-engine/` | Quest engine: metrics, goals, rules, rewards, entry, outcomes, units (see `docs/quest-engine.md`) |
-| `packages/territory/` | The game: geometry (`territory-lib.js`), claim rules (`conflict-resolver.js`), the claim engine, GPX, sessions, and the quest plugin (land and flag metrics) |
-| `packages/platform/` | The API kit (versioned APIs, errors, callable functions) and the audit log |
-| `apps/web/` | The app (`index.html`, `src/app.js`), the admin page (`admin.html`, `src/admin/`), styles and Firebase project settings (`src/firebase-config.js`) |
-| `functions/` | Cloud Functions: `src/index.js` exposes the engines (`identity_v1`, `quests_v1`, `processSession`, `finishStaleSessions`, `evaluateQuests`) |
-| `tests/` | Rules tests and server tests (`npm test`) |
-| `scripts/` | Server bundle build, and sample quests for the dev project |
-| `docs/` | Architecture and quest engine docs |
-| `firestore.indexes.json` | Database index for finding abandoned activities |
-| `firebase.json`, `.firebaserc` | Firebase Hosting and deploy settings |
-| `firestore.rules` | Database security rules |
-| `plan` | Ruleset, decisions, open questions and proof-of-concept limits |
-| `_archive/` | Earlier prototypes and generated docs, kept for reference |
+The engines, the Firestore collections each one owns, and how the server is put together are
+described in [`docs/architecture.md`](docs/architecture.md). The ruleset, decisions and open
+questions are in [`plan`](plan); the other guides are in [`docs/`](docs/).
