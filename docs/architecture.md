@@ -80,7 +80,7 @@ everything the server computes.
 | identity | `players` (public: nickname, team, running totals), `identityPrivate` (encrypted: email, real name, sign-in details), `teams`, `invites`, `admins`, `passkeys`, `webauthnChallenges`, `stepUpGrants`, `privacyZones` (server only), `presence` (read per each player's choice), `presenceKeys` (server only), `stats/questing` (anonymous count) |
 | quest-engine | `quests`, `entries`, `questEvents`, `points`, `questOutcomes` |
 | territory | `territories`, `ledger`, `activities`, `conflicts` (public: IDs and scores only), `sessions` (+ `chunks`; owner only), `privateLand` (owner only), `claimRecords` (server only), `settings` |
-| platform | `events` (audit log, hash-chained), `auditChain` (chain head), `appLogs` (phone logs, sealed on the phone; server only), `appLogUnlocks` (organisers' phone-log unlocks, server only), the `<project>-audit-log` bucket (locked copy), `alerts` |
+| platform | `events` (audit log, hash-chained), `auditChain` (chain head), `appLogs` (phone logs, sealed on the phone; server only), `appLogUnlocks` (organisers' phone-log unlocks, server only), the `<project>-audit-log` bucket (locked copy), `alerts`, `testers` (signed-up testers, ID: hash of their email; the email is sealed; organisers read), `testerRuns` (each run's secret feedback link; server only), `testerFeedback` (testers' responses; organisers read) |
 
 When an engine needs another's data, it asks that engine's service. For example:
 - The quest engine gets a player's team from `identity.getPlayer`.
