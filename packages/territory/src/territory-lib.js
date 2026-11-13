@@ -6,6 +6,10 @@
 
 import * as turf from '@turf/turf';
 
+// The three polygon operations clip() runs. Each is named here, not looked up as turf[op], so the
+// website build can tell which parts of Turf are used and leave the rest out.
+const CLIP_OPS = { union: turf.union, difference: turf.difference, intersect: turf.intersect };
+
 const RULES = {
   CLOSURE_TOLERANCE_M: 10,   // A loop closes where the route comes back within 10m of itself
   MIN_PERIMETER_KM: 3,       // Loops must measure at least this far around (organisers can change it in the app)
@@ -111,13 +115,14 @@ class TerritoryLib {
    * rounded to a coarser grid (about 1cm, then 10cm, then 1m).
    */
   static clip(op, a, b) {
+    const run = CLIP_OPS[op];
     try {
-      return turf[op](a, b);
+      return run(a, b);
     } catch (error) {
       for (const precision of [7, 6, 5]) {
         const snap = f => turf.truncate(f, { precision, coordinates: 2 });
         try {
-          return turf[op](snap(a), snap(b));
+          return run(snap(a), snap(b));
         } catch (retryError) {
           // try a coarser grid
         }
