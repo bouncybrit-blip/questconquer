@@ -31,8 +31,7 @@
         "node_modules",
         ".git",
         "*.log",
-        "src",
-        "index.legacy.js"
+        "src"
       ],
       "predeploy": [
         "test -f \"$RESOURCE_DIR/lib/index.js\" || (echo \"No server build: deploy with npm run deploy (it builds first)\" && exit 1)"

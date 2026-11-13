@@ -592,7 +592,8 @@ Paid entry
 - Entry fees can be set, but taking payment is still to build
 
 To fix before a real launch
-- Quest scoring re-reads every activity since each quest started, every 5 minutes
+- Quest scoring re-reads every activity since each quest started, every 5 minutes (a first step
+  is agreed: items 11 and 12 under Apps and platform)
 - Quest standings fields can be edited by organisers without an audit event (F5)
 
 ----------------------------------------------------------------
@@ -691,9 +692,115 @@ Social connectors
 ----------------------------------------------------------------
 Apps and platform
 ----------------------------------------------------------------
+Clean-up and efficiency changes (review of 13 Nov; batch 1 done, batches 2 and 3 not started)
+A review of the app and its configuration for leftovers, duplicates and waste. The item numbers
+are the review's own. Each batch: make the changes on a branch, run the tests (npm test), build,
+deploy to dev and check, then QA.
+
+Batch 1: leftovers (done 13 Nov; no change to how the game behaves, so nothing to deploy)
+- Item 1. Deleted the Swift toolchain downloads: functions/swiftly.tar.gz and
+  functions/swiftly-x86_64.tar.gz (the same 29.5 MB file twice), functions/LICENSE.txt and
+  .swift-version. They weren't in git, and about 59 MB of them went up with every server deploy
+- Item 2. Deleted functions/shared/ (six rule files from before the engines moved to packages/),
+  its entry and comment in .gitignore, and the index.legacy.js line in firebase.json
+- Item 3. Deleted _archive/ (nine old guides and page versions; git history keeps them)
+- Item 4. Deleted the two sample tests Capacitor's Android template left behind
+  (ExampleInstrumentedTest.java and ExampleUnitTest.java, under com/getcapacitor/myapp)
+- Item 5. Branches: develop and qa were confirmed identical to their GitHub copies. Every other
+  branch was already merged into develop and was deleted: 51 on this computer and 36 on GitHub.
+  Only develop and qa remain in both places
+- Item 8. README: its "Data" and "Files" tables are replaced by a pointer to docs/architecture.md
+  (they repeated it and had drifted), its title now matches this plan's, and its list of
+  branches no longer names the deleted ones. The three tester collections, which only the README
+  described, were added to docs/architecture.md
+
+Batch 2: how the website loads
+- Item 9. Caching: firebase.json sends "no-cache" for every file, so each visit re-checks every
+  script and style with the server. The built files under /assets/ have fingerprinted names, so
+  give them a one-year cache and keep "no-cache" for the pages. Check the response headers after
+  the deploy
+- Item 10. Script size: one 1.77 MB script (458 KB compressed) is shared by the game and admin
+  pages: about 650 KB map maths (Turf), 616 KB Firebase, 151 KB Leaflet.
+  - territory-lib.js picks Turf's union, difference and intersect by name at run time
+    (turf[op]), which pulls in the whole library. Import the 17 functions used by name instead:
+    measured 520 KB against 652 KB (about 39 KB less compressed)
+  - Put the libraries in their own file (vite.config.js), so an app update doesn't make players
+    download them again. This only pays off with item 9
+
+Batch 3: server
+- Item 11. Quest scoring: every 5 minutes each live quest loads every territory, plus every
+  activity and ledger entry since it started, whatever it measures, and nothing is shared between
+  quests in the same run. Each metric says which records it needs (markers and flags: quest
+  events only; distance and activity counts: activities; land gained: ledger and activities; land
+  held: territories), the server loads only those, and loads each once per run
+- Item 12. Quest standings: every live quest is rewritten every 5 minutes even when nothing has
+  changed, which starts the quest audit function for nothing, sends the quest to every open app
+  and redraws its panel. Write only when the standings differ from the saved ones (the
+  "updated at" time it writes isn't shown anywhere)
+- Item 15. Checks before every API call: the suspension check, then the rate counter's write and
+  read, run one after another: three trips to the database (five for the operations with their
+  own limit) before the call starts. Run them side by side: two trips. A suspended player's
+  refused calls then count towards their rate limit, which is harmless
+- Item 16. Processing an activity: the game settings are read up to three times; read them once
+  and pass them on. (Reading every player, quest and territory for each claim stays under scale,
+  below)
+
+For future review (from the same review; not agreed as changes)
+- Item 6. Small duplicates:
+  - @simplewebauthn/browser is listed in both apps/web and packages/identity; only identity
+    imports it
+  - @capacitor/app is installed in the phone apps but no code uses it (removing it needs a build
+    on a phone to confirm)
+  - functions/src/server.js imports the territory package on two lines
+  - The check at the end of functions/src/index.js that function names match the API versions
+    covers 4 of the 8 APIs
+  - .firebaserc has "default" and "dev" both pointing at dev
+  - apps/web/public/audit.html only redirects to the admin page's audit tab
+- Item 7. Finished one-off conversions still in the code. Not decided: both databases (dev and
+  QA) need checking first, to confirm each has run
+  - The privacy-1 conversion (functions/src/migrations.js) is looked up every 15 minutes
+  - The audit log's conversion of old events (migrateLegacy) is looked up every 5 minutes
+  - Smaller "from before..." handling in the territory, quest and identity servers, and four
+    old field names in the database rules ("questing now" and last visit, which have moved off
+    the player record)
+
 To fix before a real launch (scale)
 - Every client downloads all territories, ledger entries and activities, and each claim reads
-  every territory; fine for tens of players, not thousands
+  every territory; fine for tens of players, not thousands. Each claim also reads every player
+  and every quest
+- Item 13. Two server calls a minute for every player who is recording:
+  - The app uploads the route at least once a minute (or every 50 readings) and updates the
+    activity's record each time. Every update starts the processSession function, which only
+    has work to do once the activity is finished
+  - Separately, the app refreshes "questing now" once a minute: one API call and about eight
+    database operations
+  - 100 players out for an hour is about 12,000 function runs and 50,000 database operations
+    that change nothing. A fix needs a small redesign: for example keep upload progress in a
+    record that doesn't start the function, or let the upload itself count as "still out"
+- Item 14 (low priority; needs more detail). Audit functions that start and then find nothing
+  to record:
+  - The player audit function starts on every write to a player record, including the totals
+    the server keeps (quest points, wins, private land); the passkey one starts each time a
+    passkey is used (its counter and last-used time). Both drop those fields and stop
+  - Still to find out: how often this happens (from the function logs in dev and QA), and what
+    it costs. The database can't start a function only for chosen fields, so a fix means moving
+    the server-kept totals to records that aren't audited, or accepting it
+- Item 17 (needs detail). Waste in the app:
+  - At sign-in the app fetches the player's own profile (app.js, in enterGame) only to fill in
+    the nickname box, which the live player list already does. Likely just removable; check the
+    box is still filled when the list arrives late
+  - The Team page works out quest standings itself from every activity, ledger entry and quest
+    event, while the Quests tab uses the server's saved standings. Still to check: that the
+    saved standings hold what the Team page shows (each member's part; they keep the top 50
+    rows), and that captains' quests get saved standings
+  - Every part of the side panel (runoffs, tapestries, banner, my stats, quests, team line, team
+    page) is redrawn every 30 seconds and on any change to any data, whichever tab is open.
+    Still to work out: redrawing only what changed and what's on screen; measure on a phone first
+  - Besides territories, ledger and activities, the app also downloads all entries, quest
+    events, patches, invitations and players. Still to work out, for each one: what the app
+    uses it for, and a narrower request (for example my own entries, my team's invitations,
+    patches for me, my team and a player card when opened). Player names are needed almost
+    everywhere, so players are the hardest
 
 To fix before a real launch (recording)
 - With the phone locked, the iPhone app may upload nothing until it's unlocked. The server waits
