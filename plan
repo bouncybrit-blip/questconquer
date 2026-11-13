@@ -692,7 +692,7 @@ Social connectors
 ----------------------------------------------------------------
 Apps and platform
 ----------------------------------------------------------------
-Clean-up and efficiency changes (review of 13 Nov; batch 1 done, batches 2 and 3 not started)
+Clean-up and efficiency changes (review of 13 Nov; batch 1 done, batch 2 made, batch 3 not started)
 A review of the app and its configuration for leftovers, duplicates and waste. The item numbers
 are the review's own. Each batch: make the changes on a branch, run the tests (npm test), build,
 deploy to dev and check, then QA.
@@ -714,18 +714,22 @@ Batch 1: leftovers (done 13 Nov; no change to how the game behaves, so nothing t
   branches no longer names the deleted ones. The three tester collections, which only the README
   described, were added to docs/architecture.md
 
-Batch 2: how the website loads
-- Item 9. Caching: firebase.json sends "no-cache" for every file, so each visit re-checks every
-  script and style with the server. The built files under /assets/ have fingerprinted names, so
-  give them a one-year cache and keep "no-cache" for the pages. Check the response headers after
-  the deploy
-- Item 10. Script size: one 1.77 MB script (458 KB compressed) is shared by the game and admin
+Batch 2: how the website loads (changes made 13 Nov and checked on this computer; not yet
+deployed to dev or QA)
+- Item 9. Caching: firebase.json sent "no-cache" for every file, so each visit re-checked every
+  script and style with the server. The built files under /assets/ are named after their
+  contents, so they now get a one-year cache; the pages, icons and manifest keep "no-cache".
+  Still to do: check the response headers on dev after the deploy
+- Item 10. Script size: one 1.77 MB script (458 KB compressed) was shared by the game and admin
   pages: about 650 KB map maths (Turf), 616 KB Firebase, 151 KB Leaflet.
-  - territory-lib.js picks Turf's union, difference and intersect by name at run time
-    (turf[op]), which pulls in the whole library. Import the 17 functions used by name instead:
-    measured 520 KB against 652 KB (about 39 KB less compressed)
-  - Put the libraries in their own file (vite.config.js), so an app update doesn't make players
-    download them again. This only pays off with item 9
+  - territory-lib.js picked Turf's union, difference and intersect by name at run time
+    (turf[op]), which pulled in the whole library. It now names the three, so the build leaves
+    out the unused parts of Turf. The other files needed no change
+  - The libraries are in files of their own (vite.config.js): firebase-core (every page),
+    firebase-data (sign-in and the database) and libs (Turf, Leaflet and the rest), so an app
+    update doesn't make players download them again. The game page's own code is about 175 KB
+  - Measured: the game page's scripts went from 1,952 KB to 1,735 KB (508 KB to 441 KB
+    compressed). The feedback and tester sign-up pages load the same amount as before
 
 Batch 3: server
 - Item 11. Quest scoring: every 5 minutes each live quest loads every territory, plus every
