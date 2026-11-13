@@ -692,7 +692,7 @@ Social connectors
 ----------------------------------------------------------------
 Apps and platform
 ----------------------------------------------------------------
-Clean-up and efficiency changes (review of 13 Nov; batch 1 done, batch 2 on dev, batch 3 not started)
+Clean-up and efficiency changes (review of 13 Nov; batches 1 and 2 done, batch 3 not started)
 A review of the app and its configuration for leftovers, duplicates and waste. The item numbers
 are the review's own. Each batch: make the changes on a branch, run the tests (npm test), build,
 deploy to dev and check, then QA.
@@ -714,11 +714,11 @@ Batch 1: leftovers (done 13 Nov; no change to how the game behaves, so nothing t
   branches no longer names the deleted ones. The three tester collections, which only the README
   described, were added to docs/architecture.md
 
-Batch 2: how the website loads (on dev since 13 Nov; QA still to do)
+Batch 2: how the website loads (done 13 Nov; on dev and QA)
 - Item 9. Caching: firebase.json sent "no-cache" for every file, so each visit re-checked every
   script and style with the server. The built files under /assets/ are named after their
   contents, so they now get a one-year cache; the pages, icons and manifest keep "no-cache".
-  The response headers were checked on dev after the deploy
+  The response headers were checked on dev and QA after the deploys
 - Item 10. Script size: one 1.77 MB script (458 KB compressed) was shared by the game and admin
   pages: about 650 KB map maths (Turf), 616 KB Firebase, 151 KB Leaflet.
   - territory-lib.js picked Turf's union, difference and intersect by name at run time
