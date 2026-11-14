@@ -212,6 +212,15 @@ textarea {
     min-height: 50px;
 }
 
+/* iPhones zoom the page in when a text box or drop-down under 16px is tapped, and don't zoom back
+   out (in the app the page can't be pinched back either), leaving it bigger than the screen */
+@media (max-width: 700px) {
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+    select, textarea {
+        font-size: 16px;
+    }
+}
+
 label.field {
     display: block;
     font-size: 12px;
