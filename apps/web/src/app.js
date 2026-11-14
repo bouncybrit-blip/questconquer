@@ -249,6 +249,16 @@ function applyLayout() {
 
 mobileQuery.addEventListener('change', applyLayout);
 
+// iPhones move the page up to keep a text box above the keyboard and don't always move it back,
+// leaving the app shifted on the screen. The page itself never scrolls (everything on it is fixed
+// in place), so put it back once typing ends.
+document.addEventListener('focusout', () => {
+    setTimeout(() => {
+        const typing = document.activeElement && document.activeElement.matches('input, select, textarea');
+        if (!typing && (window.scrollX || window.scrollY)) window.scrollTo(0, 0);
+    }, 100);
+});
+
 // Keep the menu, toast, dropdown and zoom buttons just below the banner, whatever its height
 new ResizeObserver(() => {
     document.documentElement.style.setProperty('--banner-bottom', `${$('statsBanner').getBoundingClientRect().bottom}px`);
