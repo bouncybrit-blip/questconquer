@@ -1,16 +1,24 @@
 # Architecture
 
-Territory Conquest is built from separate engines, each a package with its own API, so they can be
-reused in other projects. The app is a front end over them.
+Patch Quest (Territory Conquest in the code and the package names) is built from separate engines,
+each a package with its own API, so they can be reused in other projects. The app is a front end
+over them.
+
+Pictures of everything below: [architecture-diagrams.md](architecture-diagrams.md) (Mermaid, drawn
+by GitHub) and [architecture.html](architecture.html) (open it in a browser).
 
 ```
-apps/web                  the player app and the admin page (Vite)
+apps/web                  the game, the admin page, tester sign-up and feedback pages (Vite);
+   │                      the same web part runs in the iPhone and Android apps (Capacitor)
    │  uses only the client SDKs
    ▼
-packages/identity         sign-in, player profiles, teams, captains, invitations, admin roles
-packages/quest-engine     generic quests: metrics, goals, points, entries, outcomes, units
-packages/territory        the land-claiming game: rules, claims, sessions, GPX + its quest plugin
-packages/platform         shared plumbing: the API kit, the audit log and the PII vault
+packages/identity         sign-in, profiles, teams, captains, invitations, organisers, passkeys,
+                          devices, privacy zones, suspensions
+packages/quest-engine     generic quests: metrics, goals, points, entries, outcomes, units; patches
+packages/territory        the land-claiming game: rules, claims, runoffs, sessions, GPX, Strava,
+                          the game's patches + its quest plugin
+packages/platform         shared plumbing: the API kit, rate limits, the audit log, the PII vault,
+                          alerts, tester feedback
    ▲
    │  server services, wired together
 functions/src             Cloud Functions (the composition root)
@@ -40,17 +48,24 @@ operation, its input and output.
   `defineApi({ name, version, operations })` (`packages/platform/src/api.js`).
 - Operations are `'noun.verb': async (payload, { uid }) => result`, and throw an `ApiError` with a
   code such as `not-found` or `failed-precondition`.
-- Today each API is deployed as one callable Cloud Function named `<name>_v<version>`:
+- Today each API is deployed as one callable Cloud Function named `<name>_v<version>`. There are 8:
 
-  | API | Function | Operations |
-  |---|---|---|
-  | identity v1 | `identity_v1` | `profile.checkIn`, `team.*` (create, join, leave, invite, cancelInvite, respond, remove, makeCaptain, setPolicy, dissolve), `passkey.*` (list, registerOptions, register, remove), `stepUp.options`, `stepUp.verify` |
-  | quests v1 | `quests_v1` | `entry.enter`, `entry.withdraw` |
-  | feedback v1 | `feedback_v1` | `tester.signUp`, `run.get`, `response.submit` (all public: tester sign-up and feedback pages) |
-  | audit v1 | `audit_v1` | `log.page` (organisers), `client.report` (any player) |
-  | pii v1 | `pii_v1` | `reveal` (organisers, with a passkey grant and a reason) |
-  | alerts v1 | `alerts_v1` | `alert.update` (organisers: acknowledge, resolve, reopen) |
-  | strava v1 | `strava_v1` | `connect.start`, `connect.finish`, `status`, `disconnect`, `activities.list`, `activities.route`, `activities.import` |
+  | API | Engine | Function | Operations |
+  |---|---|---|---|
+  | identity v1 | identity | `identity_v1` | `profile.*` (checkIn, setNickname, setPublic, share, delete), `team.*` (create, join, leave, invite, cancelInvite, respond, remove, makeCaptain, setPolicy, dissolve; organisers: adminCreate, adminDissolve, adminSetPaid), `passkey.*` (list, registerOptions, register, remove), `stepUp.options`, `stepUp.verify`, `device.*` (register, list, rename, retire), `privacy.zones`, `privacy.setZones`, `presence.update`, `presence.setVisibility`, `account.status`, `account.appeal`; organisers: `player.*` (review, suspend, unsuspend, emailStatus, setVerified, appealReply), `organiser.*` (status, list, set, remove, openEnrolment) |
+  | quests v1 | quest-engine | `quests_v1` | `entry.enter`, `entry.withdraw`; captains: `teamQuest.create`, `teamQuest.cancel` |
+  | patches v1 | quest-engine | `patches_v1` | `patch.award`, `patch.remove` (organisers, by hand; the game awards the rest itself) |
+  | strava v1 | territory | `strava_v1` | `connect.start`, `connect.finish`, `status`, `disconnect`, `activities.list`, `activities.route`, `activities.import` (only where Strava is set up: dev for now) |
+  | audit v1 | platform | `audit_v1` | `log.page` (organisers), `client.report` and `client.key` (any player) |
+  | pii v1 | platform | `pii_v1` | `reveal`, `appLog.open` (organisers, with a passkey grant and a reason; runs as the `pii-reveal` account) |
+  | alerts v1 | platform | `alerts_v1` | `alert.update` (organisers: acknowledge, resolve, reopen) |
+  | feedback v1 | platform | `feedback_v1` | `tester.signUp`, `run.get`, `response.submit` (all public: tester sign-up and feedback pages) |
+
+- **Every API is guarded the same way** (`guardApi`, wired in `functions/src/server.js`). Before
+  any operation runs, `identity.assertActive` refuses suspended players (except `account.status`
+  and `account.appeal`), and `rateLimits.assertWithinLimits` applies the caller's rate limits.
+- **App Check** is passed to every API but `feedback_v1`, and is enforced only once
+  `APP_CHECK_ENFORCE=true` is set (not yet: plan F10).
 
 - Clients call it through `createApiClient(...)('identity', 1)`.
 - **Breaking changes** get a new version (`identity_v2`), deployed alongside the old one until no
@@ -77,10 +92,11 @@ everything the server computes.
 
 | Engine | Collections |
 |---|---|
-| identity | `players` (public: nickname, team, running totals), `identityPrivate` (encrypted: email, real name, sign-in details), `teams`, `invites`, `admins`, `passkeys`, `webauthnChallenges`, `stepUpGrants`, `privacyZones` (server only), `presence` (read per each player's choice), `presenceKeys` (server only), `stats/questing` (anonymous count) |
-| quest-engine | `quests`, `entries`, `questEvents`, `points`, `questOutcomes` |
-| territory | `territories`, `ledger`, `activities`, `conflicts` (public: IDs and scores only), `sessions` (+ `chunks`; owner only), `privateLand` (owner only), `claimRecords` (server only), `settings` |
-| platform | `events` (audit log, hash-chained), `auditChain` (chain head), `appLogs` (phone logs, sealed on the phone; server only), `appLogUnlocks` (organisers' phone-log unlocks, server only), the `<project>-audit-log` bucket (locked copy), `alerts`, `testers` (signed-up testers, ID: hash of their email; the email is sealed; organisers read), `testerRuns` (each run's secret feedback link; server only), `testerFeedback` (testers' responses; organisers read) |
+| identity | `players` (public: nickname, team, running totals, shared profile fields), `identityPrivate` (sealed: email, real name, sign-in details), `teams`, `invites`, `admins` (organisers and their levels), `organiserSessions` (server only), `passkeys`, `webauthnChallenges`, `stepUpGrants`, `devices` (server only), `privacyZones` (server only), `presence` (read per each player's choice), `presenceKeys` (server only), `stats/questing` (anonymous count), `visits` (each player's last visit), `suspensions`, `verifiedAccounts`, `privateProfiles` and `playerKeys` (private details, encrypted on the player's device), `teamShares` (private details shared with teammates) |
+| quest-engine | `quests`, `entries`, `questEvents`, `points`, `questOutcomes`, `questResults` (each player's lasting result), `patches` (players' and teams' patches; only the server writes) |
+| territory | `territories`, `ledger`, `activities`, `conflicts` (public: IDs and scores only), `sessions` (+ `chunks`; owner only), `runoffs` (readable by their players), `privateLand` (owner only), `claimRecords` (server only), `routeKeys` (hash of each claimed route, to refuse replays; server only), `stravaLinks` (encrypted Strava tokens) and `stravaStates` (sign-in round trips), both server only, `settings` (`settings/game`: the organisers' game settings) |
+| platform | `events` (audit log, hash-chained), `auditChain` (chain head), `appLogs` (phone logs, sealed on the phone; server only), `appLogUnlocks` (organisers' phone-log unlocks, server only), the `<project>-audit-log` bucket (locked copy), `alerts`, `rateLimits` (counters, named by a hash), `changeIntents` (the server's notes before its own sensitive edits), `testers` (signed-up testers, ID: hash of their email; the email is sealed; organisers read), `testerRuns` (each run's secret feedback link; server only), `testerFeedback` (testers' responses; organisers read), `feedbackLimits` (limits on the public pages) |
+| functions | `migrations` (which one-off conversions have run) |
 
 When an engine needs another's data, it asks that engine's service. For example:
 - The quest engine gets a player's team from `identity.getPlayer`.
@@ -91,24 +107,48 @@ Running totals still live on the player and team records, so the app reads them 
 
 ## How the engines connect (server)
 
-`functions/src/server.js` builds the server:
+`functions/src/server.js` (`createGameServer`) builds the server. It has no Firebase imports, so the
+tests run it against an in-memory database. Engines never import each other's services: they are
+handed in here.
 
 ```js
 installTerritoryQuests();                                  // the game's metrics, into the quest engine
-const identity  = createIdentityService({ db, FieldValue, audit });
-const quests    = createQuestService({ db, identity, audit, settings, sources });
-const territory = createTerritoryService({ db, FieldValue, identity, quests, audit });
+const audit     = createAuditService({ db, FieldValue, vault, bucket });
+const alerts    = createAlertService({ db, requireOrganiser });
+const identity  = createIdentityService({ db, FieldValue, audit, vault, webauthn, alerts, authAdmin, changeIntents });
+audit.useIdentity(identity); audit.useAlerts(alerts); alerts.useAudit(audit);
+const patches   = createPatchService({ db, audit, requireOrganiser });
+const quests    = createQuestService({ db, identity, audit, sources, patches, settings });
+const rateLimits = createRateLimiter({ db, FieldValue });
+const territory = createTerritoryService({ db, FieldValue, identity, quests, audit, patches, rateLimits });
 Object.assign(sources, territory.questRecordSources);      // quests read activities, ledger, territories
+const feedback  = createFeedbackService({ db, vault, audit, alerts, emailOf, mailer, siteUrl });
+const strava    = createStravaService({ db, audit, config });   // only where Strava is set up
 ```
 
+Then it connects them through identity's hooks, so identity never needs to know the other engines:
+
+| Hook | Who takes part |
+|---|---|
+| `onAccountDelete` | `territory.forgetPlayer`, `quests.forgetPlayer`, `patches.forget`, `audit.forgetAppLogs`, `strava.forgetPlayer` |
+| `onPlayerFile` (organisers' player review) | quests, territory, strava, the audit trail, alerts |
+| `onTeamJoined` | the "first team" patch |
+
+Last, every API is wrapped with `guardApi` (suspension check, then rate limits).
+
 `functions/src/index.js` exposes the services as Cloud Functions:
-- `identity_v1` and `quests_v1`: the APIs.
-- `processSession`: runs on each finished activity.
-- `finishStaleSessions`: every 15 minutes.
-- `evaluateQuests`: every 5 minutes.
+
+| Function | Runs | Does |
+|---|---|---|
+| the 8 `*_v1` APIs | when called | the operations in the table above |
+| `processSession` | on each write to `sessions/{id}` | a finished activity becomes a claim; a signed-up tester's new run gets its feedback email |
+| `finishStaleSessions` | every 15 minutes | runs one-off conversions not yet done, finishes abandoned activities, retries unprocessed ones, decides runoffs, sweeps old rate-limit counters |
+| `evaluateQuests` | every 5 minutes | quest standings, points, outcomes and quest patches |
+| `sealAuditLog` | every 5 minutes | hash-chains new audit events and copies them to the audit bucket |
+| `audit*Changes` | on writes to quests, settings, players, admins, passkeys, verifiedAccounts, suspensions | records direct database edits with who made them (`functions/src/change-audit.js`) |
 
 `scripts/build-functions.mjs` bundles everything into `functions/lib/index.js`, so Cloud Functions
-only installs `firebase-admin` and `firebase-functions`.
+only installs `firebase-admin`, `firebase-functions`, `@google-cloud/kms` and `nodemailer`.
 
 ### Quests are generic; the game plugs in
 
@@ -122,6 +162,48 @@ only installs `firebase-admin` and `firebase-functions`.
   record sources.
 - Without quests, the territory game runs on its own: `createTerritoryService({ quests: null })`
   and `NO_QUEST_HOOKS`.
+
+## Claims and runoffs
+
+Players' devices only record GPS and upload it; the server makes every claim
+(`packages/territory/src/server.js`).
+1. The app writes `sessions/{id}`, uploading the route in batches to `chunks` (this works offline).
+   Finishing sets the status to `finished`.
+2. `processSession` checks the player (suspended, verified), the rate limit (30 activities an hour)
+   and the device's signature, and refuses a replayed route (`routeKeys`).
+3. It waits for the runoff window, so players finishing together see each other's claims.
+4. `ClaimEngine` (the same code the app uses to preview) applies the rules: teammates' land is cut
+   out first, the claim takes rivals' ground, and small GPS drift stays with the holder
+   (`conflict-resolver.js`, `territory-lib.js` on Turf).
+5. One transaction writes the territories, ledger, activity, conflicts, `claimRecords`, any runoff
+   and the team totals. Then the audit event, the quest events (flags, markers) and the patches.
+
+**Runoffs** (`runoffs.js`): when rival players claim the same ground at the same time, neither gets
+it yet. A runoff event, picked at random from `settings/game.runoffEvents` (for example the fastest
+100 m in the next 48 hours), decides it; `finishStaleSessions` settles the ones that are due.
+Teammates never have a runoff.
+
+## Patches
+
+Patches are rewards players and teams keep for good: an emoji or short text and a colour, showing
+the month earned, never the day (`packages/quest-engine/src/patches.js`).
+- **The store and service are the quest engine's** (`patches`, only the server writes). It awards
+  quest patches itself (took part → completed → won, upgraded in place).
+- **The game adds its own** (`packages/territory/src/patches.js`): firsts, loops at race distances,
+  the biggest loop, team land milestones and the first team. The territory service awards them
+  after each claim; the rules are in the package so the app can explain them.
+- **Organisers** award or remove patches by hand through `patches_v1`.
+- **The app** shows them on the player card, the team page and in Tapestries (`patches-view.js`).
+
+## Rate limits and change labels
+
+- **Rate limits** (`packages/platform/src/rate-limit.js`): a small counter per caller, action and
+  window, named by a hash so it doesn't say who it's for. Every API call is checked (`guardApi`),
+  and so is each activity. `finishStaleSessions` sweeps old counters.
+- **Change labels** (`packages/platform/src/change-intents.js`): just before the server changes a
+  sensitive record, it notes that it's about to (`changeIntents`). The change auditor then tells
+  the server's own changes from edits made some other way (the console, a script). It labels; it
+  doesn't protect.
 
 ## Name and wording rules
 
@@ -435,6 +517,8 @@ Apple requires this in the iPhone app.
   - **Quest engine:** active entries are withdrawn and lasting results deleted. Points and outcomes
     stay, by ID only.
   - **Strava:** access is revoked and the tokens deleted.
+  - **Patches:** the player's patches are deleted.
+  - **Audit service:** the player's phone logs (`appLogs`) are deleted.
 - **Identity itself:** invitations are cancelled. Passkeys, the organiser session, the encrypted
   private profile and the public player record are deleted. The deletion is audited, and the
   Firebase sign-in account goes last.
@@ -451,6 +535,50 @@ Apple requires this in the iPhone app.
    `createIdentityClient({ firebase, db, auth, api: createApiClient(firebaseCallable(app))('identity', 1) })`.
 4. **Database rules:** copy the engine's rules from `firestore.rules`.
 
+## The apps
+
+`apps/web` is one Vite project with four pages:
+
+| Page | Code | For |
+|---|---|---|
+| `index.html` | `app.js`, `profile-page.js`, `patches-view.js` | the game: the map, and the Play, Team, Ranks (phones), Quests, Tapestries, Profile and Help tabs |
+| `admin.html` | `src/admin/*` (players, teams, quest builder, organisers, alerts, audit, feedback) | organisers |
+| `tester-signup.html` | `tester-signup.js` | public: testers sign up |
+| `feedback.html` | `feedback.js` | public: testers report on a run, from their emailed link |
+
+- **`services.js`** builds the client SDKs (identity, quests with patches, territory, Strava,
+  audit, alerts) over one Firebase app. Pages never name a collection.
+- **Phone apps:** the iPhone and Android apps are the same web part inside Capacitor
+  (`npm run build:app`, pointed at QA by default, into `dist-app`). `native.js` holds what differs
+  there: background GPS that keeps recording with the screen off, the phone's own Google and Apple
+  sign-in, and opening links. iPhone builds run on Codemagic and go to TestFlight
+  ([ios-app.md](ios-app.md)); Android builds are made locally and sent through Firebase App
+  Distribution ([android-app.md](android-app.md)).
+- **Hosting:** built files under `/assets/` are named after their contents and cached for a year;
+  pages, icons and the manifest are re-checked on every visit. The libraries are split into
+  `firebase-core`, `firebase-data` and `libs`, so an app update doesn't make players download them
+  again.
+- **Projects:** dev (`questconquer-dev`, the `develop` branch) and QA (`territory-conquest-a668b`,
+  the `qa` branch).
+
+## Planned
+
+What the plan (`plan`, section 3) would change in this architecture. None of it is built.
+
+| Area | Planned | Where it would go |
+|---|---|---|
+| Server efficiency (batch 3, agreed) | Quest scoring loads only the records each metric needs, once per run; standings are written only when they change; the checks before each API call run side by side; game settings are read once per claim | quest service, `guardApi`, territory service |
+| Scale (before a real launch) | Clients stop downloading every territory, ledger entry and activity; claims stop reading every territory, player and quest; recording stops starting a function every minute | client SDKs, territory service, sessions |
+| Security (before a real launch) | Enforce App Check (needs reCAPTCHA Enterprise, Play Integrity and App Attest in both apps); GPS spoofing remains open; a Content-Security-Policy; lock the audit bucket's retention | `functions/src/index.js`, the apps, hosting |
+| New quest types | Fox and hounds; spy quests (only the next marker shown; GPS, coded-message and QR-code versions, with the server handing out each marker); series of quests and tapestry quests | quest engine metrics, plus a game plugin |
+| Rules | Relays, mass-start events, threads, and seeing the land each activity claimed | territory rules and service |
+| Payments | Paid quest entry and captains' quests (each entry already has a `payment` record) | quest engine, a payment provider |
+| Teams | Team chat, encrypted and sealed like personal data | likely a new engine or identity |
+| Alerts | The "since your last visit" summary (team news, quest results) and push notifications | identity (`visits`), a push service |
+| Imports | Apple Health, Health Connect and social connectors (routes only, no health data) | territory, like Strava |
+| Audit | Choose which categories are audited; archive old events and recover them with the chain intact | audit service |
+| REST | Serve the same APIs over HTTP (`toHttp`) | platform API kit |
+
 ## Working on it
 
 ```bash
@@ -462,9 +590,16 @@ npm run deploy -- --only hosting            # build, then deploy to dev
 npm run deploy -- --only functions --project qa
 ```
 
-Tests:
+Tests (20 files in `tests/`, run by Vitest):
 - `tests/rules.test.js`: the game and quest rules.
-- `tests/server.test.js`: the three services assembled as in production, against
-  `tests/support/fake-firestore.js`.
+- `tests/server.test.js`: the whole server assembled as in production (`createGameServer`),
+  against `tests/support/fake-firestore.js`.
 - `tests/security.test.js`: the vault, the sealed and chained audit log, encrypted identity data,
   passkey step-up and reveals.
+- One file per feature for the rest: accounts, admin, course loops, devices, feedback and tester
+  runs, names, organiser levels, patches, player review, privacy, private details, profiles,
+  runoffs, Strava, team features and verified accounts.
+
+Phone apps: `npm run ios:sync -w apps/web` or `npm run android:sync -w apps/web` builds the web part
+and copies it into the native project; see [ios-app.md](ios-app.md) and
+[android-app.md](android-app.md).

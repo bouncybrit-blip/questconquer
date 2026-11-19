@@ -573,6 +573,17 @@ Threads
   own today
 - Threads might also be useful for tracking relay legs
 
+Seeing the land you claimed (possible enhancement; not agreed)
+- The map shows only who holds land now, so a claim can look smaller than the loop that made it:
+  teammates' land is cut out of it (working as intended), and rivals may have taken parts since.
+  Example: a loop on 15 Nov over a teammate's land from 24 Oct reported "teammates' land excluded",
+  and the teammate's land still shows on the map
+- Idea: pick one of your past activities and see what it claimed next to what you hold now: the
+  loop's outline, the part cut out for teammates, and what rivals have taken since (the server
+  already keeps each activity's route and every gain and loss, though not the claim's shape)
+- Not decided: where it lives (Play, Profile or Tapestries), how far back it goes, and whether
+  teammates can see each other's claims
+
 ----------------------------------------------------------------
 Quests
 ----------------------------------------------------------------
@@ -580,6 +591,17 @@ New game types, built on the quest engine (which already measures distance, mark
 land and flags, with time limits, speed limits and live standings).
 - Fox and hounds: one runner (the fox) sets a course; the others (hounds) must follow it
   within a set time
+
+Spy quests (new quest type; not agreed)
+- Like a checkpoint course, but players see only the next marker: each one is revealed when the
+  one before it is checked in, so nobody knows the route in advance
+- Version 1, GPS: reaching a marker by GPS reveals the next one
+- Version 2, coded messages: reaching the first marker reveals a message. At the next marker the
+  player types that message in to check in, which reveals a new message, and so on
+- Version 3, QR codes: checking in means scanning a QR code placed at the marker. The organiser
+  generates and prints a code for each marker and places them all before the quest is launched
+- To work out: whether the next marker can be kept secret from the app until check-in (the server
+  would hand it out, so it can't be read early), and what happens if a QR code goes missing
 
 Multi-quest events
 - A series of quests: complete several of them to earn a larger patch
