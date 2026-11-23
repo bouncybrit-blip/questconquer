@@ -247,11 +247,12 @@ class QuestRules {
     return (records.activities || []).filter(a => !this.whyNotEligible(quest, a));
   }
 
-  // Why this quest's rules leave an activity out, or null if it counts
-  static whyNotEligible(quest, a) {
+  // Why this quest's rules leave an activity out, or null if it counts (anyTime: leaving out the
+  // quest's dates, for what's checked against them point by point, such as markers passed)
+  static whyNotEligible(quest, a, { anyTime = false } = {}) {
     const r = quest.rules;
     if (!a.counted) return 'The activity itself didn\'t count';
-    if (!this.inWindow(quest, a.timestamp)) return 'Finished outside the quest\'s dates';
+    if (!anyTime && !this.inWindow(quest, a.timestamp)) return 'Finished outside the quest\'s dates';
     if (!r.modes.includes(a.mode)) return `The quest doesn't count ${a.mode} activities`;
     // Activities from before categories count for any category
     if ((r.categories || []).length && a.category && !r.categories.includes(a.category)) return `The quest doesn't count the ${a.category} category`;
@@ -295,8 +296,14 @@ class QuestRules {
     const target = this.target(quest);
     const upTo = Math.min(quest.endsAt, now);
 
-    // Entry quests: only entrants count, from the moment they entered
+    // Entry quests: only entrants count, from the moment they entered. A quest's markers and flags
+    // are only there for its entrants: what anyone else did, or an entrant did before entering,
+    // doesn't take a marker's place in the order or a flag from its holder
     const entrants = quest.entry.required ? this.entrants(quest, records, options) : null;
+    if (entrants) {
+      const inQuest = e => e.questId !== quest.id || (entrants.has(e.userId) && e.timestamp >= entrants.get(e.userId).enteredAt);
+      records = { ...records, questEvents: (records.questEvents || []).filter(inQuest) };
+    }
     const enteredTeams = new Set(entrants ? [...entrants.values()].map(e => e.teamId).filter(Boolean) : []);
     const counts = (c) => {
       if (!entrants) return true;

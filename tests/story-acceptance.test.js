@@ -145,13 +145,49 @@ describe('story quest acceptance: Who Killed Prince Scumble', () => {
       expect(relay).toEqual([]);
     }));
 
-    test.fails('nothing done before a step opens counts, even if uploaded later', inWorld(async (w) => {
+    // Quest engine fixes (plan): a quest's items are only there inside that quest, while it runs
+    // and for its entrants, and what's done counts at the time it was done, whenever it's uploaded
+    test('nothing done before a step opens counts, even if uploaded later', inWorld(async (w) => {
       await w.quest('secure', 'flagCaptures', { flags: [marker(SECRET_PLACE)] }, 1, { startsAt: T0 + 7 * H });
       w.setClock(8);                       // uploaded after the step opened...
       await w.run('cap', SECURE_LOOP, 5);  // ...but run before it
       await w.evaluate(9);
       expect(w.completed('secure')).toBe(false);
     }));
+
+    test('a flag taken before the step closes counts when uploaded in the 15 minutes after', inWorld(async (w) => {
+      await w.quest('secure', 'flagCaptures', { flags: [marker(SECRET_PLACE)] }, 1, { endsAt: T0 + 6 * H });
+      w.setClock(6.1);                     // uploaded after the step closed...
+      await w.run('cap', SECURE_LOOP, 5);  // ...but run before it
+      await w.evaluate(6.5);
+      expect(w.completed('secure')).toBe(true);
+    }));
+
+    test('land gained before the step closes counts when uploaded in the 15 minutes after', inWorld(async (w) => {
+      await w.quest('land', 'areaGained', {}, 1, { endsAt: T0 + 6 * H });
+      w.setClock(6.1);
+      await w.run('cap', SECURE_LOOP, 5);
+      await w.evaluate(6.5);
+      expect(w.completed('land')).toBe(true);
+    }));
+
+    test('a player who hasn\'t entered can\'t take the step\'s flag from the team', inWorld(async (w) => {
+      await w.quest('flag', 'flagCaptures', { flags: [{ ...marker(SECRET_PLACE), initialHolder: 'team:red' }] }, 1);
+      await w.run('riv', SECURE_LOOP, 1);                         // blue hasn't entered
+      await w.run('cap', square(9.3, -0.7, 1.4), 2);             // red encloses its own flag again
+      await w.evaluate(4);
+      expect(w.completed('flag')).toBe(false);                   // it never lost it, so that's no capture
+      expect(w.docs('questEvents').filter(e => e.questId === 'flag')).toHaveLength(2);   // both on record
+    }));
+
+    test('a teammate who hasn\'t entered doesn\'t use up a checkpoint', inWorld(async (w) => {
+      await w.quest('clues', 'markers', { markers: [0, 1].map(i => marker([i, 0])) }, 'all');
+      await w.withdraw('dee', 'clues');
+      await w.run('dee', [[-0.1, 0], [0.1, 0]], 1);              // dee passes the first checkpoint, out of the quest
+      await w.run('ann', [[-0.1, 0], [1.1, 0]], 2);              // ann passes both, in order
+      await w.evaluate(4);
+      expect(w.completed('clues')).toBe(true);
+    }), ['cap', 'ann', 'dee']);
 
     test.fails('a completed step stays complete when its player withdraws', inWorld(async (w) => {
       await w.quest('clues', 'markers', { markers: [0, 1, 2, 3, 4].map(i => marker([i, 0])) }, 'all');

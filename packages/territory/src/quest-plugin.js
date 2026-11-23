@@ -9,11 +9,19 @@ import { QUEST_METRICS, QuestRules, registerMetrics } from '@questconquer/quest-
 import { TerritoryLib } from './territory-lib.js';
 import { ConflictResolver } from './conflict-resolver.js';
 
-// Flag capture events for one flag of a quest, oldest first
+// Flag capture events for one flag of a quest, in the order the map changed (the order the server
+// processed them). Each also says when it happened: `timestamp` is the activity's finish, so a run
+// uploaded late still counts at the time it was done. `time` keeps the order's times from going
+// backwards (a late upload of an earlier run took the flag when it was processed, not before).
 function flagEvents(quest, records, flagIndex) {
-  return (records.questEvents || [])
+  const events = (records.questEvents || [])
     .filter(e => e.questId === quest.id && e.kind !== 'marker' && e.flagIndex === flagIndex)
-    .sort((a, b) => a.timestamp - b.timestamp);
+    .sort((a, b) => (a.processedAt ?? a.timestamp) - (b.processedAt ?? b.timestamp) || a.timestamp - b.timestamp);
+  let last = -Infinity;
+  return events.map((e) => {
+    last = Math.max(last, e.timestamp);
+    return { ...e, time: last };
+  });
 }
 
 const TERRITORY_QUEST_METRICS = {
@@ -26,14 +34,15 @@ const TERRITORY_QUEST_METRICS = {
       // Gains come from an activity; check the quest's rules against it. Losses always count.
       const activityByTerritory = new Map((records.activities || []).filter(a => a.territoryId).map(a => [a.territoryId, a]));
       const eligible = new Set(QuestRules.eligibleActivities(quest, records));
+      // When the land changed hands: the activity's finish (`at`), not when it was uploaded
       return (records.ledger || [])
-        .filter(e => QuestRules.inWindow(quest, e.timestamp))
+        .filter(e => QuestRules.inWindow(quest, e.at ?? e.timestamp))
         .filter((e) => {
           if (e.reason !== 'gain') return true;
           const activity = activityByTerritory.get(e.territoryId);
           return !activity || eligible.has(activity);
         })
-        .map(e => ({ playerId: e.userId, teamId: e.teamId || null, value: e.delta, at: e.timestamp }));
+        .map(e => ({ playerId: e.userId, teamId: e.teamId || null, value: e.delta, at: e.at ?? e.timestamp }));
     }
   },
 
@@ -90,7 +99,7 @@ const TERRITORY_QUEST_METRICS = {
         const initial = flag.initialHolder || null;
         let holder = { key: initial, playerId: QuestRules.playerFromKey(initial), teamId: QuestRules.teamFromKey(initial) };
         for (const e of flagEvents(quest, records, flagIndex)) {
-          if (e.timestamp > to) break;
+          if (e.time > to) break;
           holder = { key: e.holderKey, playerId: e.userId || null, teamId: e.teamId || null };
         }
         if (holder.key) out.push({ playerId: holder.playerId, teamId: holder.teamId, value: 1, at: to });
@@ -118,15 +127,15 @@ const TERRITORY_QUEST_METRICS = {
           }
         };
         for (const e of flagEvents(quest, records, flagIndex)) {
-          if (e.timestamp > to) break;
+          if (e.time > to) break;
           const next = { key: e.holderKey, playerId: e.userId || null, teamId: e.teamId || null };
-          if (e.timestamp <= quest.startsAt) {
+          if (e.time <= quest.startsAt) {
             holder = next;
             continue;
           }
-          close(e.timestamp);
+          close(e.time);
           holder = next;
-          since = e.timestamp;
+          since = e.time;
         }
         close(to);
       });
@@ -170,18 +179,19 @@ function flagHolder(flag, territories) {
 /**
  * Flag captures caused by a claim (run on the server): flags of upcoming or live flag quests
  * inside the claimant's resulting territory. Works for new and original quest types.
+ * @param {number} at - When the land was won (the activity's finish), which the quest counts by
  * @returns {Array} [{ questId, flagIndex, holderKey, teamId, userId, timestamp }]
  */
-function flagCaptures(quests, feature, ownerId, teamId, now = Date.now()) {
+function flagCaptures(quests, feature, ownerId, teamId, at = Date.now()) {
   const events = [];
   for (const raw of quests) {
     const quest = QuestRules.normalize(raw);
-    if (!['flagCaptures', 'flagHold', 'flagHeldAtEnd'].includes(quest.metric) || QuestRules.status(quest, now) === 'ended') continue;
+    if (!['flagCaptures', 'flagHold', 'flagHeldAtEnd'].includes(quest.metric) || QuestRules.status(quest, at) === 'ended') continue;
     (quest.map.flags || []).forEach((flag, flagIndex) => {
       if (turf.booleanPointInPolygon(turf.point([flag.lng, flag.lat]), feature)) {
         events.push({
           questId: quest.id, flagIndex, holderKey: holderKey(teamId, ownerId),
-          teamId: teamId || null, userId: ownerId, timestamp: now
+          teamId: teamId || null, userId: ownerId, timestamp: at
         });
       }
     });
@@ -199,7 +209,8 @@ const territoryQuestHooks = {
     const events = [];
     for (const raw of quests) {
       const quest = QuestRules.normalize(raw);
-      if (!['markers', 'courseLoops'].includes(quest.metric) || !QuestRules.eligibleActivities(quest, { activities: [activity] }).length) continue;
+      // The quest's rules, except its dates: each marker counts by when it was passed
+      if (!['markers', 'courseLoops'].includes(quest.metric) || QuestRules.whyNotEligible(quest, activity, { anyTime: true })) continue;
       const found = quest.metric === 'markers' ? QuestRules.markerHits : QuestRules.courseLoops;
       events.push(...found.call(QuestRules, quest, points, times, activity.userId, activity.teamId));
     }

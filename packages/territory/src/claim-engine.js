@@ -226,7 +226,8 @@ class ClaimEngine {
       if (privateArea < MIN_LEFTOVER_KM2) return;
       writes.privateLand = { data: { userId: playerId, teamId: privateTeam, geometry: TerritoryLib.serializeGeometry(hidden), area: privateArea, timestamp: now } };
       addPrivateTotal(writes, playerId, privateArea);
-      writes.ledger.push({ teamId: privateTeam, userId: playerId, delta: privateArea, reason: 'private_gain', territoryId: null, claimedBy: playerId, timestamp: now });
+      writes.ledger.push({ teamId: privateTeam, userId: playerId, delta: privateArea, reason: 'private_gain', territoryId: null, claimedBy: playerId,
+        timestamp: now, at: activity.finishedAt });
       if (privateTeam) writes.teamScores.push({ teamId: privateTeam, delta: privateArea });
     };
 
@@ -263,13 +264,13 @@ class ClaimEngine {
         geometry: change.feature ? TerritoryLib.serializeGeometry(change.feature) : null, area: change.area });
       addPrivateTotal(writes, change.userId, -change.areaLost);
       writes.ledger.push({ teamId: change.teamId, userId: change.userId, delta: -change.areaLost, reason: 'private_loss', territoryId: null,
-        claimedBy: playerId, timestamp: now });
+        claimedBy: playerId, timestamp: now, at: activity.finishedAt });
       if (change.teamId) writes.teamScores.push({ teamId: change.teamId, delta: -change.areaLost });
     }
 
     const sharedWith = plan.sharedWith && plan.sharedWith !== ownerId ? plan.sharedWith : null;
     const { captures, sharedGain } = this.writeClaim({ result, ownerId, claimantId: playerId, ownerTeam, kind: plan.kind, sharedWith,
-      territories, quests, questHooks, newTerritoryId, now, writes });
+      territories, quests, questHooks, newTerritoryId, now, at: activity.finishedAt, writes });
     writes.claimRecord = { ...claimRecord, territoryId: newTerritoryId, userId: ownerId, teamId: ownerTeam, type: result.type };
 
     const typeLabel = result.type.charAt(0).toUpperCase() + result.type.slice(1);
@@ -308,12 +309,14 @@ class ClaimEngine {
 
   /**
    * The writes for a resolved claim: the new territory (with any shared credit), merged and
-   * clipped territories, the conflict, ledger, team scores and flag captures
+   * clipped territories, the conflict, ledger, team scores and flag captures. `at` is when the land
+   * was won (the activity's finish), which quests count by; `now` is when the server processed it
    * @returns {Object} { captures, sharedGain }
    */
-  static writeClaim({ result, ownerId, claimantId, ownerTeam, kind, sharedWith = null, territories, quests, questHooks, newTerritoryId, now, writes }) {
+  static writeClaim({ result, ownerId, claimantId, ownerTeam, kind, sharedWith = null, territories, quests, questHooks, newTerritoryId, now,
+    at = now, writes }) {
     const entries = ConflictResolver.ledgerEntries(result, ownerId, territories, ownerTeam, sharedWith);
-    const captures = questHooks.claimEvents(quests, result.feature, ownerId, ownerTeam, now);
+    const captures = questHooks.claimEvents(quests, result.feature, ownerId, ownerTeam, at);
 
     // Shared credit: what merged territories carried, plus the claimant's share of this expansion
     const credit = {};
@@ -364,11 +367,11 @@ class ClaimEngine {
 
     // Ledger: every gain and loss per player and the team the land counts for; team score is its running total
     for (const entry of entries) {
-      writes.ledger.push({ ...entry, territoryId: entry.territoryId || newTerritoryId, claimedBy: claimantId, timestamp: now });
+      writes.ledger.push({ ...entry, territoryId: entry.territoryId || newTerritoryId, claimedBy: claimantId, timestamp: now, at });
       if (entry.teamId) writes.teamScores.push({ teamId: entry.teamId, delta: entry.delta });
     }
     for (const capture of captures) {
-      writes.questEvents.push({ ...capture, territoryId: newTerritoryId, claimedBy: claimantId });
+      writes.questEvents.push({ ...capture, territoryId: newTerritoryId, claimedBy: claimantId, processedAt: now });
     }
     return { captures, sharedGain };
   }
