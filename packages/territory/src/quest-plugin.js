@@ -176,17 +176,27 @@ function flagHolder(flag, territories) {
   return territory ? { key: holderKey(territory.teamId, territory.userId), territory } : null;
 }
 
+// Whether a quest's rules count this kind of activity (activities from before categories count for any)
+function countsKind(quest, { mode, category }) {
+  const r = quest.rules;
+  if (!r.modes.includes(mode)) return false;
+  return !(r.categories || []).length || !category || r.categories.includes(category);
+}
+
 /**
  * Flag captures caused by a claim (run on the server): flags of upcoming or live flag quests
  * inside the claimant's resulting territory. Works for new and original quest types.
  * @param {number} at - When the land was won (the activity's finish), which the quest counts by
+ * @param {Object|null} activity - { mode, category } of the activity that won it: a quest that doesn't
+ *   count that kind of activity (say, live GPS only) ignores the capture. null for a runoff's award.
  * @returns {Array} [{ questId, flagIndex, holderKey, teamId, userId, timestamp }]
  */
-function flagCaptures(quests, feature, ownerId, teamId, at = Date.now()) {
+function flagCaptures(quests, feature, ownerId, teamId, at = Date.now(), activity = null) {
   const events = [];
   for (const raw of quests) {
     const quest = QuestRules.normalize(raw);
     if (!['flagCaptures', 'flagHold', 'flagHeldAtEnd'].includes(quest.metric) || QuestRules.status(quest, at) === 'ended') continue;
+    if (activity && !countsKind(quest, activity)) continue;
     (quest.map.flags || []).forEach((flag, flagIndex) => {
       if (turf.booleanPointInPolygon(turf.point([flag.lng, flag.lat]), feature)) {
         events.push({

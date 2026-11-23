@@ -44,7 +44,7 @@ class ClaimEngine {
    *   territories: [{ id, userId, userName, teamId, area, credit, feature }]   (credit: { userId: km² } shared with teammates)
    *   players: { [userId]: { name, teamId } }
    *   quests: [quest]
-   *   questHooks: { claimEvents(quests, feature, ownerId, teamId, now), activityEvents(quests, activity, points, times),
+   *   questHooks: { claimEvents(quests, feature, ownerId, teamId, at, activity), activityEvents(quests, activity, points, times),
    *                 activityReports(quests, activity, questEvents, ledger, points, times) }
    *   duplicateGpx: true if this GPX track was already uploaded by the player
    *   categories: the activity categories in use (activity-categories.js); the activity's category sets
@@ -270,7 +270,7 @@ class ClaimEngine {
 
     const sharedWith = plan.sharedWith && plan.sharedWith !== ownerId ? plan.sharedWith : null;
     const { captures, sharedGain } = this.writeClaim({ result, ownerId, claimantId: playerId, ownerTeam, kind: plan.kind, sharedWith,
-      territories, quests, questHooks, newTerritoryId, now, at: activity.finishedAt, writes });
+      territories, quests, questHooks, newTerritoryId, now, at: activity.finishedAt, activity: { mode: activity.mode, category: category.id }, writes });
     writes.claimRecord = { ...claimRecord, territoryId: newTerritoryId, userId: ownerId, teamId: ownerTeam, type: result.type };
 
     const typeLabel = result.type.charAt(0).toUpperCase() + result.type.slice(1);
@@ -314,9 +314,10 @@ class ClaimEngine {
    * @returns {Object} { captures, sharedGain }
    */
   static writeClaim({ result, ownerId, claimantId, ownerTeam, kind, sharedWith = null, territories, quests, questHooks, newTerritoryId, now,
-    at = now, writes }) {
+    at = now, activity = null, writes }) {
     const entries = ConflictResolver.ledgerEntries(result, ownerId, territories, ownerTeam, sharedWith);
-    const captures = questHooks.claimEvents(quests, result.feature, ownerId, ownerTeam, at);
+    // Flags count only for quests whose rules count the activity that won the land (its mode and category)
+    const captures = questHooks.claimEvents(quests, result.feature, ownerId, ownerTeam, at, activity);
 
     // Shared credit: what merged territories carried, plus the claimant's share of this expansion
     const credit = {};

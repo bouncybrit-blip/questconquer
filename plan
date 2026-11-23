@@ -677,6 +677,11 @@ use quests as their steps. One fix per branch, each with a test; the story quest
     `at`); flags change hands in the order the map did; markers count by when each was passed,
     even if the activity finished after the quest ended
 - Flag quests that count only live GPS ignore GPX uploads, as other quests do
+  - Built 23 Nov: a flag counts only for quests whose rules count the activity that won the land
+    (its mode and category). Imports still claim land, and count in quests that allow uploads
+  - Decided 23 Nov: Apple Health and Health Connect imports will count as uploaded, like GPX and
+    Strava, as the game can't check them. When they're built, the quest builder's choice
+    becomes "recorded in this app" or "imported (GPX, Strava, Apple Health, Health Connect)"
 - What a player does counts for the team they entered with: after changing team, only once they
   enter again
 - Markers in order: a route counts if any of its passes makes the order, not only the closest pass

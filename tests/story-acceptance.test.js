@@ -57,8 +57,9 @@ function world(people = RED) {
       for (const uid of people) await server.quests.api.handle('entry.enter', { questId: id }, context(uid));
     },
     withdraw: (uid, questId) => server.quests.api.handle('entry.withdraw', { questId }, context(uid)),
-    // A GPS run at 8 km/h through the given positions, starting `hours` after T0, then processed
-    async run(uid, route, hours) {
+    // A run at 8 km/h through the given positions, starting `hours` after T0, then processed;
+    // recorded live (gps) unless `mode` says it was uploaded (gpx)
+    async run(uid, route, hours, mode = 'gps') {
       const start = T0 + hours * H;
       const points = [at(...route[0])];
       const times = [start];
@@ -75,7 +76,7 @@ function world(people = RED) {
         [x, y] = [nx, ny];
       }
       const id = `s${++sessions}`;
-      fake.write(`sessions/${id}`, { userId: uid, userName: uid, teamId: fake.get(`players/${uid}`).teamId, status: 'finished', mode: 'gps',
+      fake.write(`sessions/${id}`, { userId: uid, userName: uid, teamId: fake.get(`players/${uid}`).teamId, status: 'finished', mode,
         category: 'run', startedAt: start, finishedAt: times.at(-1), lastActivityAt: times.at(-1), pointCount: points.length });
       for (let i = 0, seq = 0; i < points.length; i += 50, seq++) {
         fake.write(`sessions/${id}/chunks/${String(seq).padStart(6, '0')}`, {
@@ -188,6 +189,16 @@ describe('story quest acceptance: Who Killed Prince Scumble', () => {
       await w.evaluate(4);
       expect(w.completed('clues')).toBe(true);
     }), ['cap', 'ann', 'dee']);
+
+    test('a step that counts live GPS only ignores a flag taken by an uploaded run', inWorld(async (w) => {
+      await w.quest('live', 'flagCaptures', { flags: [marker(SECRET_PLACE)] }, 1);   // modes: gps only
+      await w.quest('any', 'flagCaptures', { flags: [marker(SECRET_PLACE)] }, 1, { rules: { modes: ['gps', 'gpx'] } });
+      const result = await w.run('cap', SECURE_LOOP, 1, 'gpx');
+      expect(result.result).toBe('claimed');                     // the land is still won
+      await w.evaluate(4);
+      expect(w.completed('live')).toBe(false);
+      expect(w.completed('any')).toBe(true);
+    }));
 
     test.fails('a completed step stays complete when its player withdraws', inWorld(async (w) => {
       await w.quest('clues', 'markers', { markers: [0, 1, 2, 3, 4].map(i => marker([i, 0])) }, 'all');
