@@ -56,6 +56,7 @@ function world(people = RED) {
       });
       for (const uid of people) await server.quests.api.handle('entry.enter', { questId: id }, context(uid));
     },
+    enter: (uid, questId) => server.quests.api.handle('entry.enter', { questId }, context(uid)),
     withdraw: (uid, questId) => server.quests.api.handle('entry.withdraw', { questId }, context(uid)),
     // A run at 8 km/h through the given positions, starting `hours` after T0, then processed;
     // recorded live (gps) unless `mode` says it was uploaded (gpx)
@@ -92,6 +93,7 @@ function world(people = RED) {
       clock = T0 + hours * H;
       await server.quests.evaluateAll(clock);
     },
+    row: (questId, team = 'red') => (fake.get(`quests/${questId}`).live?.standings || []).find(row => row.key === `team:${team}`),
     completed: (questId, team = 'red') => Boolean((fake.get(`quests/${questId}`).live?.standings || [])
       .find(row => row.key === `team:${team}`)?.completed)
   };
@@ -199,6 +201,23 @@ describe('story quest acceptance: Who Killed Prince Scumble', () => {
       expect(w.completed('live')).toBe(false);
       expect(w.completed('any')).toBe(true);
     }));
+
+    test('what a player does counts for the team they entered with, and for a new team once they enter again', inWorld(async (w) => {
+      await w.quest('trail', 'markers', { markers: [marker([0, 8]), marker([1, 8])] }, 'all', { rules: { modes: ['gps'], markerOrder: 'any' } });
+      await w.run('ann', [[-0.1, 8], [0.1, 8]], 1);              // the first marker, for red
+      w.write('players/ann', { teamId: 'blue' }, true);          // ann moves to blue
+      await w.run('ann', [[0.9, 8], [1.1, 8]], 2);               // the second: for nobody yet
+      await w.evaluate(3);
+      expect(w.row('trail').value).toBe(1);
+      expect(w.row('trail', 'blue')).toBeUndefined();
+
+      await w.enter('ann', 'trail');                             // enters again, with blue
+      await w.run('ann', [[-0.2, 8], [1.2, 8]], 4);              // both markers, for blue
+      await w.evaluate(6);
+      expect(w.completed('trail', 'blue')).toBe(true);
+      expect(w.row('trail').value).toBe(1);                      // red keeps what she did for it
+      expect(w.get('entries/trail_ann').earlier).toEqual([{ teamId: 'red', from: expect.any(Number), to: expect.any(Number) }]);
+    }), ['cap', 'ann']);
 
     test.fails('a completed step stays complete when its player withdraws', inWorld(async (w) => {
       await w.quest('clues', 'markers', { markers: [0, 1, 2, 3, 4].map(i => marker([i, 0])) }, 'all');

@@ -232,6 +232,25 @@ class QuestRules {
     return valid;
   }
 
+  /**
+   * The spells of an entry: the team the player entered with and from when, and, for players who
+   * changed team and entered again, the earlier ones (entry.earlier: [{ teamId, from, to }])
+   * @returns {Array} [{ teamId, from, to }] oldest first
+   */
+  static entrySpells(entry) {
+    return [...(entry.earlier || []), { teamId: entry.teamId || null, from: entry.enteredAt, to: Infinity }];
+  }
+
+  /**
+   * Whether what a player did at `at`, counted for `teamId`, is inside their entry: it counts for
+   * the team they entered with, while they were entered with it. After changing team, nothing
+   * counts again until they enter again (with the new team). Without `at`, any spell will do (for
+   * what they hold now, such as land won for a team they entered with).
+   */
+  static inEntry(entry, at, teamId) {
+    return this.entrySpells(entry).some(s => (s.teamId || null) === (teamId || null) && (at == null || (at >= s.from && at < s.to)));
+  }
+
   static status(quest, now = Date.now()) {
     if (now < quest.startsAt) return 'upcoming';
     if (now <= quest.endsAt) return 'active';
@@ -296,12 +315,13 @@ class QuestRules {
     const target = this.target(quest);
     const upTo = Math.min(quest.endsAt, now);
 
-    // Entry quests: only entrants count, from the moment they entered. A quest's markers and flags
+    // Entry quests: only entrants count, from the moment they entered and for the team they entered
+    // with. A quest's markers and flags
     // are only there for its entrants: what anyone else did, or an entrant did before entering,
     // doesn't take a marker's place in the order or a flag from its holder
     const entrants = quest.entry.required ? this.entrants(quest, records, options) : null;
     if (entrants) {
-      const inQuest = e => e.questId !== quest.id || (entrants.has(e.userId) && e.timestamp >= entrants.get(e.userId).enteredAt);
+      const inQuest = e => e.questId !== quest.id || (entrants.has(e.userId) && this.inEntry(entrants.get(e.userId), e.timestamp, e.teamId));
       records = { ...records, questEvents: (records.questEvents || []).filter(inQuest) };
     }
     const enteredTeams = new Set(entrants ? [...entrants.values()].map(e => e.teamId).filter(Boolean) : []);
@@ -309,7 +329,7 @@ class QuestRules {
       if (!entrants) return true;
       if (!c.playerId) return quest.participants === 'teams' && enteredTeams.has(c.teamId);   // e.g. a team's starting flag hold
       const entry = entrants.get(c.playerId);
-      return Boolean(entry) && (metric.snapshot || c.at >= entry.enteredAt);
+      return Boolean(entry) && this.inEntry(entry, metric.snapshot ? null : c.at, c.teamId);
     };
 
     const byKey = new Map();

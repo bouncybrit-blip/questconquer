@@ -2,7 +2,8 @@
  * Quest service (server): entries, standings, points and outcomes.
  *
  * API quests v1 (operations, all for signed-in players):
- *   entry.enter { questId }    → { entered, enteredAt }   fails with details.reason 'needs-team'
+ *   entry.enter { questId }    → { entered, enteredAt }   fails with details.reason 'needs-team'; after
+ *                                changing team, entering again counts for the new team from then
  *                                                          for a team quest when the player has no team.
  *                                                          Quests open to everyone can be joined too: it
  *                                                          puts them on the player's list (activities
@@ -89,12 +90,16 @@ function createQuestService({ db, identity, audit, settings = async () => ({}), 
         }
         const ref = db.collection('entries').doc(`${quest.id}_${userId}`);
         const existing = await ref.get();
-        if (existing.exists && existing.data().status === 'active') return { entered: true, enteredAt: existing.data().enteredAt };
+        const was = existing.exists && existing.data().status === 'active' ? existing.data() : null;
+        if (was && (was.teamId || null) === (player.teamId || null)) return { entered: true, enteredAt: was.enteredAt };
 
+        // Entering again after changing team: from now on it counts for the new team, and what they
+        // did for the old one while entered with it still counts for that team
         const enteredAt = Date.now();
+        const earlier = was ? [...(was.earlier || []), { teamId: was.teamId || null, from: was.enteredAt, to: enteredAt }] : null;
         await ref.set({
           questId: quest.id, userId, userName: player.name || null, teamId: player.teamId || null,
-          enteredAt, status: 'active', payment: { status: 'not_required' }
+          enteredAt, status: 'active', payment: { status: 'not_required' }, ...(earlier ? { earlier } : {})
         });
         await audit.log({
           type: 'quest_enter', userId, userName: player.name || null, teamId: player.teamId || null,
