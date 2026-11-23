@@ -2361,9 +2361,14 @@ function questCard(raw, status, now, standingsIn = null, { available = false, fi
 
     // Entering
     const myEntry = entries.find(e => e.questId === quest.id && e.userId === userId && e.status === 'active');
+    // Entered with another team: what they do counts for no one until they enter again
+    const otherTeam = myEntry && (myEntry.teamId || '') !== myTeamId();
     let entry = '';
     if (quest.entry.required && status !== 'ended') {
-        entry = myEntry
+        entry = otherTeam
+            ? `<div class="quest-meta">You entered with another team: enter again to count for ${myTeamId() ? 'your team now' : 'yourself'}</div>
+               <button class="small start" data-enter="${quest.id}">Enter again</button>`
+            : myEntry
             ? `<div class="quest-meta">✓ You entered ${escapeHtml(new Date(myEntry.enteredAt).toLocaleString())}</div>
                <button class="small secondary" data-withdraw="${quest.id}">Withdraw</button>`
             : `<button class="small start" data-enter="${quest.id}">Enter quest</button>`;
@@ -2595,7 +2600,9 @@ function teamView(team) {
         const row = standings.find(r => r.key === `team:${team.id}`);
         const target = QuestRules.target(quest);
         const contributors = row ? Object.entries(row.contributors).sort((a, b) => b[1].value - a[1].value) : [];
-        const entered = entries.filter(e => e.questId === quest.id && e.status === 'active' && players[e.userId] && players[e.userId].teamId === team.id);
+        // Members entered with this team (one who entered with another team has to enter again)
+        const entered = entries.filter(e => e.questId === quest.id && e.status === 'active' && e.teamId === team.id
+            && players[e.userId] && players[e.userId].teamId === team.id);
         const myEntry = entered.find(e => e.userId === userId);
         const timing = status === 'active' ? `${QuestRules.formatDuration(quest.endsAt - now)} left`
             : status === 'upcoming' ? `starts in ${QuestRules.formatDuration(quest.startsAt - now)}` : 'ended';

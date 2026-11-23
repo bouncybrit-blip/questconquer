@@ -684,6 +684,9 @@ use quests as their steps. One fix per branch, each with a test; the story quest
     becomes "recorded in this app" or "imported (GPX, Strava, Apple Health, Health Connect)"
 - What a player does counts for the team they entered with: after changing team, only once they
   enter again
+  - Built 23 Nov: an entry keeps the team it was made with. After changing team, the quest card
+    says to enter again; entering again counts for the new team from then on, and what they did
+    for the old team while entered with it still counts for that team (entry `earlier`)
 - Markers in order: a route counts if any of its passes makes the order, not only the closest pass
   of each marker (a route passing 3, then 1, 2, 3, 4, 5 counts)
 - Completed stays completed: each completion is saved when it happens, so a player withdrawing
