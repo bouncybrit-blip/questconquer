@@ -122,7 +122,7 @@ import { PUBLIC_FIELDS, privateField } from './profile-fields.js';
 import { deviceIdOf, verifySignature } from './device-key.js';
 import { captainOf, validateTeamName, maxTeamSize } from './teams.js';
 import { validateNickname, isQuestionableName } from './names.js';
-import { PRESENCE_TIMEOUT_MS, validateZones, questingVisibility } from './privacy.js';
+import { PRESENCE_TIMEOUT_MS, validateZones, questingVisibility, zoneEdge, sameZone } from './privacy.js';
 import crypto from 'node:crypto';
 import { ORGANISER_ROLES, rolesOf, hasRole } from './organiser-roles.js';
 
@@ -215,9 +215,24 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
 
   // --- Location privacy: privacy zones and "questing now" (privacy.js) ---
 
+  // A secure random number in [0, 1), for zones' hidden edges
+  const secureRandom = () => crypto.randomInt(2 ** 32) / 2 ** 32;
+  // Firestore can't hold nested arrays, so the edge is kept as JSON text
+  const withEdge = zone => ({ ...zone, edge: zone.edge || JSON.stringify(zoneEdge(zone, secureRandom)) });
+  const forPlayer = ({ edge, ...zone }) => zone;   // the hidden edge never leaves the server
+
+  /**
+   * A player's privacy zones, each with its hidden edge (server only: the player gets them through
+   * privacy.zones, without it). Zones saved before hidden edges get theirs the first time they're read.
+   */
   async function privacyZones(userId) {
-    const doc = await db.collection('privacyZones').doc(userId).get();
-    return doc.exists ? doc.data().zones || [] : [];
+    const ref = db.collection('privacyZones').doc(userId);
+    const doc = await ref.get();
+    const zones = doc.exists ? doc.data().zones || [] : [];
+    if (zones.every(z => z.edge)) return zones;
+    const edged = zones.map(withEdge);
+    await ref.set({ zones: edged }, { merge: true });
+    return edged;
   }
 
   // Who's out now: by name only for those who chose to be shown; everyone counts in stats/questing
@@ -631,14 +646,17 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         return { name: value };
       },
 
-      'privacy.zones': async (payload, context) => ({ zones: await privacyZones(context.uid) }),
+      'privacy.zones': async (payload, context) => ({ zones: (await privacyZones(context.uid)).map(forPlayer) }),
 
       'privacy.setZones': async ({ zones }, context) => {
         const check = validateZones(zones);
         if (!check.ok) throw new ApiError('invalid-argument', check.error);
-        await db.collection('privacyZones').doc(context.uid).set({ zones: check.zones, updatedAt: Date.now() });
+        // A zone kept from before keeps its hidden edge; a new or changed one gets its own
+        const before = await privacyZones(context.uid);
+        const saved = check.zones.map(zone => withEdge({ ...zone, edge: (before.find(b => sameZone(b, zone)) || {}).edge || null }));
+        await db.collection('privacyZones').doc(context.uid).set({ zones: saved, updatedAt: Date.now() });
         await audit.log({ type: 'privacy_zones_change', userId: context.uid, zones: check.zones.length }, context);
-        return { zones: check.zones };
+        return { zones: saved.map(forPlayer) };
       },
 
       'presence.update': async ({ active, mode, startedAt }, context) => {

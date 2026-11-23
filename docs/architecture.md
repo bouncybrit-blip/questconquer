@@ -284,7 +284,11 @@ the game needs them.
 - Land never leads home: only the path from the first loop to the last is claimed (`TerritoryLib.coverRoute`).
 - Privacy zones (`privacyZones`, server only): land claimed inside them is kept as `privateLand`,
   counted for the player and team (`players.privateLandKm2`, ledger `private_gain`) but readable only
-  by the player, and never taken.
+  by the player. Rivals' claims take it like land on the map (`ConflictResolver.takePrivate`,
+  ledger `private_loss`). Each zone has a hidden edge (`edge`, identity `privacy.js`
+  `zoneEdge`): an irregular outline 50-150 m outside the circle, drawn once by the server when the
+  zone is saved (or first read, for older zones) and never sent to the app. Claims are cut along it
+  (`ClaimEngine.splitPrivate`), so the map shows neither the circle nor where routes cross it.
 - Public records hold IDs and scores: territories (owner, team, shape, area, when), activities
   (distance, top speed and finish time, which quests need). Start times, durations, devices and
   sessions are in `claimRecords` (server only: disputes and the organisers' player review).

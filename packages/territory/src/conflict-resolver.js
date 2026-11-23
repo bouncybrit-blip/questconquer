@@ -185,8 +185,37 @@ class ConflictResolver {
 
     return {
       type, feature, area: TerritoryLib.areaKm2(feature),
-      claimArea: TerritoryLib.areaKm2(claim), mergedIds, changes
+      claimArea: TerritoryLib.areaKm2(claim), claim, mergedIds, changes
     };
+  }
+
+  /**
+   * Rivals' private land under a claim is taken like land on the map (decided 22 Nov: land that
+   * can't be taken would show where a privacy zone is). Only the claim's area is cut from it, and
+   * the private land itself is never shown, so this reveals nothing of the route inside the zone.
+   * @param {Object} claim - The claim's own area (resolveClaim's claim)
+   * @param {Array} privateLand - [{ id, userId, teamId, feature, area }]
+   * @param {Array} protectedIds - The claim's owner and their teammates
+   * @returns {Array} [{ id, userId, teamId, action: 'clip'|'delete', feature, area, areaLost }]
+   */
+  static takePrivate(claim, privateLand = [], protectedIds = []) {
+    if (!claim || !privateLand.length) return [];
+    const core = turf.buffer(claim, -RULES.DRIFT_TOLERANCE_M, { units: 'meters' });
+    const changes = [];
+    for (const p of privateLand) {
+      if (!p.feature || protectedIds.includes(p.userId)) continue;
+      // As on the map: overlap only within drift of the claim's border stays with the holder
+      if (!core || !TerritoryLib.intersect(core, p.feature)) continue;
+      const before = TerritoryLib.areaKm2(p.feature);
+      const remaining = TerritoryLib.difference(p.feature, claim);
+      const remainingArea = TerritoryLib.areaKm2(remaining);
+      const keep = remainingArea > 0 && remainingArea >= RULES.MIN_REMNANT_KM2;
+      const areaLost = before - (keep ? remainingArea : 0);
+      if (areaLost <= 0) continue;
+      changes.push({ id: p.id, userId: p.userId, teamId: p.teamId || null, action: keep ? 'clip' : 'delete',
+        feature: keep ? remaining : null, area: keep ? remainingArea : 0, areaLost });
+    }
+    return changes;
   }
 
   /**
