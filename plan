@@ -670,6 +670,12 @@ use quests as their steps. One fix per branch, each with a test; the story quest
   quest starts or the player enters doesn't count, and land or flags gained before the end but
   uploaded after it (within the 15 minutes' grace) do. Flag captures take their time from the
   route, not from when the server processed it
+  - Decided 23 Nov: a quest's items (its markers and flags) are only there inside the quest they
+    are for: while it runs and, if it needs entry, for its entrants from when they entered.
+    Anyone else passing a marker or enclosing a flag changes nothing in that quest
+  - Built 23 Nov: flag captures and land won or lost count at the activity's finish (ledger
+    `at`); flags change hands in the order the map did; markers count by when each was passed,
+    even if the activity finished after the quest ended
 - Flag quests that count only live GPS ignore GPX uploads, as other quests do
 - What a player does counts for the team they entered with: after changing team, only once they
   enter again

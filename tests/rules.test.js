@@ -709,6 +709,23 @@ test('Capture the flag: a capture before the start sets the starting holder', ()
     assert(s.length === 1 && s[0].key === 'team:blue' && Math.round(s[0].value) === 60, JSON.stringify(s));
 });
 
+test('Capture the flag: captures change hands in the order the map did, at the time of each run', () => {
+    // Blue's run (hour 3) was uploaded at once; red's earlier run (hour 1) only at hour 4, when it took
+    // the flag from blue on the map. Red holds it from then, and its capture counts at hour 1's time.
+    const q = { id: 'q1', metric: 'flagHold', participants: 'teams', map: { flags: [{ lat: 0, lng: 0, initialHolder: null }] },
+        startsAt: T0, endsAt: T0 + 7 * 24 * HOUR };
+    const questEvents = [
+        { questId: 'q1', flagIndex: 0, holderKey: 'team:blue', teamId: 'blue', userId: 'charlie', timestamp: T0 + 3 * HOUR, processedAt: T0 + 3 * HOUR },
+        { questId: 'q1', flagIndex: 0, holderKey: 'team:red', teamId: 'red', userId: 'alice', timestamp: T0 + HOUR, processedAt: T0 + 4 * HOUR }
+    ];
+    const held = QuestRules.standings({ ...q, metric: 'flagHeldAtEnd' }, { questEvents }, T0 + 6 * HOUR);
+    assert(held.length === 1 && held[0].key === 'team:red', JSON.stringify(held));
+    const minutes = Object.fromEntries(QuestRules.standings(q, { questEvents }, T0 + 6 * HOUR).map(x => [x.key, Math.round(x.value)]));
+    assert(!minutes['team:blue'] && minutes['team:red'] === 180, JSON.stringify(minutes));
+    const caps = QuestRules.standings({ ...q, metric: 'flagCaptures' }, { questEvents }, T0 + 6 * HOUR);
+    assert(caps.find(r => r.key === 'team:red').value === 1 && caps.find(r => r.key === 'team:blue').value === 1, JSON.stringify(caps));
+});
+
 test('Claim enclosing a flag records a capture for the credit team', () => {
     const flagAt = at(1, 1);
     const q = { ...quest('capture_flag'), startsAt: Date.now() - HOUR, endsAt: Date.now() + HOUR, flags: [{ lat: flagAt[0], lng: flagAt[1] }] };
