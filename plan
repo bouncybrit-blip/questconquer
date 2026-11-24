@@ -866,9 +866,8 @@ Privacy zone edges (agreed 22 Nov; part of the quest engine fixes, see Quests)
   on the map, and so does the circle. A zone is drawn from a click on the map rather than an
   address, so its centre needn't be the player's home; what to hide is where they go in and out
 - Decided 22 Nov: a fixed, irregular hidden edge for each zone (built; see Built → Privacy)
-- Still to do: repair land already published, which is cut along the circle. Check dev and QA
-  first, then cut each player's land again along their zones' edges, moving those parts into
-  their private land
+- No repair of land already published (decided 24 Nov): there are no live players yet, so
+  land in dev and QA cut along the old circles is left as it is
 
 Private land can be taken (decided 22 Nov): rivals take it like any land. Land that couldn't
 be taken would show which land is private; what matters is hiding where a player starts and
