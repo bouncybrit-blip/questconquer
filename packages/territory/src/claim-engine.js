@@ -147,7 +147,8 @@ class ClaimEngine {
     if (writes.activity) {
       writes.questReports = questHooks.activityReports(quests, writes.activity, writes.questEvents, writes.ledger, points, markerTimes);
     }
-    outcome.markersReached = writes.questEvents.filter(e => e.kind === 'marker').length;
+    // Markers reached (each counted once, however many times it was passed)
+    outcome.markersReached = new Set(writes.questEvents.filter(e => e.kind === 'marker').map(e => `${e.questId}:${e.markerIndex}`)).size;
     outcome.loopsCompleted = writes.questEvents.filter(e => e.kind === 'loop').length;
 
     writes.event = {

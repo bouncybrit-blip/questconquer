@@ -861,6 +861,29 @@ test('Quest E: marker detection from a route (within the marker radius only)', (
     assert(hits.length === 1 && hits[0].markerIndex === 0 && hits[0].timestamp === 2 && hits[0].kind === 'marker', JSON.stringify(hits));
 });
 
+test('Quest E: every separate pass of a marker is a hit, so markers in order can use any of them', () => {
+    // The walk goes 0 → 2 → 0 → 2 km east. The quest's first marker is at 2 km and its second at
+    // 1 km, so the route passes second, first, second, second, first
+    const route = [...walk([0, 0], [2, 0]), ...walk([2, 0], [0, 0]).slice(1), ...walk([0, 0], [2, 0]).slice(1)];
+    const times = route.map((p, i) => T0 + i * 60000);
+    const m = ([x, y]) => ({ lat: at(x, y)[0], lng: at(x, y)[1], radiusM: 30 });
+    const quest = qdef({ metric: 'markers', participants: 'teams', goal: { kind: 'target', target: 'all' },
+        map: { markers: [m([2, 0]), m([1, 0])] }, rules: { markerOrder: 'sequential' } });   // first 2 km, then 1 km
+    const hits = QuestRules.markerHits(quest, route, times, 'alice', 'red');
+    assert(hits.map(h => h.markerIndex).join() === '1,0,1,1,0', hits.map(h => h.markerIndex).join());
+    assert(hits.every((h, i) => !i || h.timestamp >= hits[i - 1].timestamp), 'hits in route order');
+    const [row] = QuestRules.standings(quest, { questEvents: hits }, afterEnd);
+    assert(row.completed && row.value === 2, JSON.stringify(row));   // the first 2 km pass, then the later 1 km pass
+
+    // Across activities too: a teammate's later pass of marker 1 completes the order
+    const split = [hits[1], { ...hits[0], userId: 'bob', timestamp: hits[1].timestamp + 1 }];
+    const [team] = QuestRules.standings(quest, { questEvents: split }, afterEnd);
+    assert(team.completed, JSON.stringify(team));
+    // In any order, each marker still counts once
+    const [any] = QuestRules.standings({ ...quest, rules: {} }, { questEvents: hits }, afterEnd);
+    assert(any.value === 2, JSON.stringify(any));
+});
+
 test('Quest F: area held, counting only land inside the quest area', () => {
     const territories = [{ userId: 'alice', teamId: 'red', feature: rect(0, 0, 2, 2) }, { userId: 'cara', teamId: 'blue', feature: rect(5, 5, 1.2, 1.2) }];
     const questArea = rect(1, -1, 3, 4);   // covers the east half of alice's land, none of cara's

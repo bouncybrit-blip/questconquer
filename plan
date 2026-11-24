@@ -689,6 +689,9 @@ use quests as their steps. One fix per branch, each with a test; the story quest
     for the old team while entered with it still counts for that team (entry `earlier`)
 - Markers in order: a route counts if any of its passes makes the order, not only the closest pass
   of each marker (a route passing 3, then 1, 2, 3, 4, 5 counts)
+  - Built 24 Nov: every separate pass of a marker inside the quest's dates is recorded (a
+    public quest event, like before), and markers in order use whichever passes make the order,
+    within one activity or across a team's activities. Each marker still counts once
 - Completed stays completed: each completion is saved when it happens, so a player withdrawing
   doesn't undo it (as decided for story quests)
 - Privacy zone edges: see Privacy

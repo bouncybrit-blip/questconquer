@@ -509,18 +509,19 @@ class QuestRules {
   }
 
   /**
-   * GPS markers a route reached: passing within a marker's radius (default 30 m). The server
-   * runs this on every valid activity during the quest and stores the hits as questEvents.
+   * GPS markers a route reached: passing within a marker's radius (default 30 m), one hit for each
+   * separate pass (going 1.5 radii away and back is another pass), in the order they were made.
+   * Every pass is kept so markers in order can use whichever passes make the order (a route
+   * passing 3, then 1, 2, 3 counts). The server runs this on every valid activity and stores the
+   * hits inside the quest's dates as questEvents.
    * @returns {Array} [{ questId, kind: 'marker', markerIndex, userId, teamId, timestamp }]
    */
   static markerHits(rawQuest, points, times, userId, teamId) {
     const quest = this.normalize(rawQuest);
-    const hits = [];
-    (quest.map.markers || []).forEach((marker, markerIndex) => {
-      const best = markerPasses(marker, points, times).reduce((a, b) => (a && a.d <= b.d ? a : b), null);
-      if (best) hits.push({ questId: quest.id, kind: 'marker', markerIndex, userId, teamId: teamId || null, timestamp: best.timestamp });
-    });
-    return hits;
+    return (quest.map.markers || [])
+      .flatMap((marker, markerIndex) => markerPasses(marker, points, times).map(pass => ({ ...pass, markerIndex })))
+      .sort((a, b) => a.along - b.along)
+      .map(pass => ({ questId: quest.id, kind: 'marker', markerIndex: pass.markerIndex, userId, teamId: teamId || null, timestamp: pass.timestamp }));
   }
 
   /**

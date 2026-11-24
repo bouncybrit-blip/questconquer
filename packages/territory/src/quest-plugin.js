@@ -222,7 +222,9 @@ const territoryQuestHooks = {
       // The quest's rules, except its dates: each marker counts by when it was passed
       if (!['markers', 'courseLoops'].includes(quest.metric) || QuestRules.whyNotEligible(quest, activity, { anyTime: true })) continue;
       const found = quest.metric === 'markers' ? QuestRules.markerHits : QuestRules.courseLoops;
-      events.push(...found.call(QuestRules, quest, points, times, activity.userId, activity.teamId));
+      // Only what happened inside the quest's dates is kept (marker passes are public, like any quest event)
+      events.push(...found.call(QuestRules, quest, points, times, activity.userId, activity.teamId)
+        .filter(e => QuestRules.inWindow(quest, e.timestamp)));
     }
     return events;
   },
@@ -243,6 +245,7 @@ const territoryQuestHooks = {
       const value = why ? 0
         : quest.metric === 'distance' ? activity.distanceKm || 0
         : quest.metric === 'activities' ? 1
+        : quest.metric === 'markers' ? new Set(mine.map(e => e.markerIndex)).size
         : usesMarkers || uses === 'flags' ? mine.length
         : ledger.filter(e => e.reason === 'gain' && e.userId === activity.userId).reduce((sum, e) => sum + e.delta, 0);
       reports.push({
