@@ -875,9 +875,11 @@ be taken would show which land is private; what matters is hiding where a player
 finishes inside a zone
 - Rivals can still tell from the numbers that someone's private land lay inside their loop
   (what they took is more than the land on the map, and totals are public), but not where
-- Open question: a player's own claim inside their zone doesn't take rivals' land there, as
-  the cut would follow the route inside the zone. Rival land inside a zone can only be taken
-  by players without a zone there
+- Claiming inside your own zone (decided 24 Nov): a player's claim inside their zone takes
+  rival land there (on the map and private) like anywhere else, and keeps it private. The aim
+  is to hide where a player starts and finishes, not that they play there: the irregular
+  hidden edge and never claiming the way to the first loop and back from the last do that.
+  The rival sees their land shrink along the route inside the zone. Built 24 Nov
 
 Markers inside privacy zones (decided 22 Nov): left as they are. A quest marker inside a zone
 still counts, and the marker event (player, marker, time) is public like any other. Hiding the

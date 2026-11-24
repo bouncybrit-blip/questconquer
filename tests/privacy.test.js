@@ -130,6 +130,28 @@ describe('privacy zones', () => {
     await w.identityOp('lou', 'team.leave');
   });
 
+  // Decided 24 Nov: players claim their own ground inside their zones, taking rival land there
+  test('Pat\'s claim inside the zone takes the rival land there, and keeps it private', async () => {
+    await recordLoop(w, 'run4', 'pat', 0.05, 3);
+    const result = w.get('sessions/run4').result;
+    expect(result.result).toBe('claimed');
+    expect(result.privateArea).toBeGreaterThan(0.005);
+
+    // Losses beyond what the part on the map took were inside the zone
+    const lost = -w.docs('ledger').filter(e => e.claimedBy === 'pat' && e.reason === 'loss').reduce((sum, e) => sum + e.delta, 0);
+    const onMap = result.takenFrom.reduce((sum, t) => sum + t.areaLost, 0);
+    expect(lost - onMap).toBeGreaterThan(0.005);
+    expect(Number(result.reason.match(/claiming ([\d.]+) km² from rival teams/)[1])).toBeCloseTo(lost, 2);
+
+    // No rival land is left under Pat's new private land, and none of Pat's land on the map is there
+    const area = t => TerritoryLib.deserializeTerritory(t);
+    const added = w.docs('privateLand').find(p => p.userId === 'pat' && Math.abs(p.area - result.privateArea) < 1e-9);
+    for (const t of w.docs('territories')) {
+      const overlap = TerritoryLib.intersect(area(t), area(added));
+      expect(overlap ? TerritoryLib.areaKm2(overlap) : 0).toBeLessThan(0.001);
+    }
+  });
+
   test('deleting the account removes the zones and private land, and takes it off the team\'s score', async () => {
     w.write('players/kim', { teamId: null }, true);
     await w.identityOp('pat', 'team.leave');   // a lone captain leaving dissolves the team

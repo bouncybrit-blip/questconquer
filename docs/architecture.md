@@ -285,7 +285,8 @@ the game needs them.
 - Privacy zones (`privacyZones`, server only): land claimed inside them is kept as `privateLand`,
   counted for the player and team (`players.privateLandKm2`, ledger `private_gain`) but readable only
   by the player. Rivals' claims take it like land on the map (`ConflictResolver.takePrivate`,
-  ledger `private_loss`). Each zone has a hidden edge (`edge`, identity `privacy.js`
+  ledger `private_loss`), and the part of a claim inside the player's own zone takes rival land
+  there, on the map and private (`ClaimEngine.takeInsideZone`). Each zone has a hidden edge (`edge`, identity `privacy.js`
   `zoneEdge`): an irregular outline 50-150 m outside the circle, drawn once by the server when the
   zone is saved (or first read, for older zones) and never sent to the app. Claims are cut along it
   (`ClaimEngine.splitPrivate`), so the map shows neither the circle nor where routes cross it.
