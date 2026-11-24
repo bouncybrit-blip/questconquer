@@ -201,7 +201,9 @@ class ClaimEngine {
     const runoffNote = `${contestedArea.toFixed(2)} km² was claimed at the same time by a player from another team: a runoff decides who gets it`;
 
     // Privacy zones: what falls inside the player's zones becomes their private land (counted, never
-    // shown, but rivals can take it like any land); only the rest goes on the map
+    // shown, but rivals can take it like any land); only the rest goes on the map. Inside the zone the
+    // claim takes rival land like anywhere else (decided 24 Nov): the irregular hidden edge, and
+    // never claiming the way to the first loop and back from the last, keep start and finish hidden
     const { shown, hidden } = rest ? this.splitPrivate(rest, privateZones, privateLand) : { shown: null, hidden: null };
     const privateArea = hidden ? TerritoryLib.areaKm2(hidden) : 0;
     const privateTeam = teamOf(playerId);
@@ -252,22 +254,18 @@ class ClaimEngine {
       }
       // All of it inside the player's privacy zones
       keepPrivate();
+      const takenInside = this.takeInsideZone({ hidden, result, territories, othersPrivateLand,
+        guard: [playerId, ...teammatesOf(playerId)], playerId, now, at: activity.finishedAt, writes });
+      const takenNote = takenInside > 0 ? `, claiming ${takenInside.toFixed(2)} km² from rival teams` : '';
       writes.claimRecord = { ...claimRecord, territoryId: null, userId: playerId, teamId: privateTeam, type: 'private' };
-      return { ...nothingShown, result: 'claimed', reason: `[Private] Claimed ${privateNote}${contested ? `; ${runoffNote}` : ''}`, claimType: 'private' };
+      return { ...nothingShown, result: 'claimed', reason: `[Private] Claimed ${privateNote}${takenNote}${contested ? `; ${runoffNote}` : ''}`, claimType: 'private' };
     }
     keepPrivate();
 
     // Rivals' private land under the claim is taken too, and counted with the rest of what's taken
     const privateTaken = ConflictResolver.takePrivate(result.claim, othersPrivateLand, [ownerId, ...teammatesOf(ownerId)]);
     if (privateTaken.length && (result.type === 'isolated' || result.type === 'expansion')) result.type = 'breakthrough';
-    for (const change of privateTaken) {
-      writes.privateLandChanges.push({ id: change.id, action: change.action,
-        geometry: change.feature ? TerritoryLib.serializeGeometry(change.feature) : null, area: change.area });
-      addPrivateTotal(writes, change.userId, -change.areaLost);
-      writes.ledger.push({ teamId: change.teamId, userId: change.userId, delta: -change.areaLost, reason: 'private_loss', territoryId: null,
-        claimedBy: playerId, timestamp: now, at: activity.finishedAt });
-      if (change.teamId) writes.teamScores.push({ teamId: change.teamId, delta: -change.areaLost });
-    }
+    this.writePrivateTakes(privateTaken, playerId, now, activity.finishedAt, writes);
 
     const sharedWith = plan.sharedWith && plan.sharedWith !== ownerId ? plan.sharedWith : null;
     const { captures, sharedGain } = this.writeClaim({ result, ownerId, claimantId: playerId, ownerTeam, kind: plan.kind, sharedWith,
@@ -279,7 +277,11 @@ class ClaimEngine {
       ? `[${typeLabel}] Claimed ${result.claimArea.toFixed(2)} km²`
       : `[${typeLabel}] Added ${result.claimArea.toFixed(2)} km² to ${ownerName}'s territory${sharedWith ? ` (you share the credit: ${sharedGain.toFixed(2)} km² counts for you)` : ''}`;
     if (result.claimArea < TerritoryLib.areaKm2(shown) - 0.005) message += ` (teammates' land excluded)`;
-    const taken = [...result.changes, ...privateTaken].reduce((sum, c) => sum + c.areaLost, 0);
+    // Inside the player's zones: rival land there is taken too (after the part on the map, as that changed it)
+    const takenInside = this.takeInsideZone({ hidden, result, territories, othersPrivateLand: othersPrivateLand
+      .map(p => privateTaken.find(c => c.id === p.id) ? { ...p, feature: privateTaken.find(c => c.id === p.id).feature } : p),
+    guard: [playerId, ...teammatesOf(playerId)], playerId, now, at: activity.finishedAt, writes });
+    const taken = [...result.changes, ...privateTaken].reduce((sum, c) => sum + c.areaLost, 0) + takenInside;
     if (taken > 0) message += `, claiming ${taken.toFixed(2)} km² from rival teams`;
     if (result.mergedIds.length > 0) message += ` - territory now ${result.area.toFixed(2)} km²`;
     if (plan.selfIntersecting) message += ' (crossovers: every enclosed pocket counted)';
@@ -306,6 +308,68 @@ class ClaimEngine {
       takenFrom: result.changes.map(c => ({ userId: c.userId, territoryId: c.id, action: c.action, areaLost: c.areaLost })),
       flagsCaptured: captures.length
     };
+  }
+
+  /**
+   * Rivals' private land taken by a claim: the holder's land, totals, ledger and team score
+   */
+  static writePrivateTakes(changes, claimantId, now, at, writes) {
+    for (const change of changes) {
+      const done = writes.privateLandChanges.findIndex(c => c.id === change.id);
+      if (done >= 0) writes.privateLandChanges.splice(done, 1);   // taken again: this change follows the first
+      writes.privateLandChanges.push({ id: change.id, action: change.action,
+        geometry: change.feature ? TerritoryLib.serializeGeometry(change.feature) : null, area: change.area });
+      addPrivateTotal(writes, change.userId, -change.areaLost);
+      writes.ledger.push({ teamId: change.teamId, userId: change.userId, delta: -change.areaLost, reason: 'private_loss', territoryId: null,
+        claimedBy: claimantId, timestamp: now, at });
+      if (change.teamId) writes.teamScores.push({ teamId: change.teamId, delta: -change.areaLost });
+    }
+  }
+
+  /**
+   * The part of a claim inside the player's privacy zones takes rival land there, on the map and
+   * private, like the rest of the claim. Runs after the part on the map, on the land as that left it.
+   * @param {Object} hidden - The new private land (or null)
+   * @param {Object} result - The resolved part on the map (resolveClaim), or { claimArea: 0 }
+   * @param {Array} guard - The player and their teammates, whose land is never taken
+   * @returns {number} km² taken
+   */
+  static takeInsideZone({ hidden, result, territories, othersPrivateLand, guard, playerId, now, at, writes }) {
+    if (!hidden || TerritoryLib.areaKm2(hidden) < MIN_LEFTOVER_KM2) return 0;
+    // The map after the part of the claim that's shown
+    const shownChanges = new Map((result.changes || []).map(c => [c.id, c]));
+    const merged = new Set(result.mergedIds || []);
+    const current = territories
+      .filter(t => t.feature && !merged.has(t.id) && !(shownChanges.has(t.id) && shownChanges.get(t.id).action === 'delete'))
+      .map(t => (shownChanges.has(t.id) ? { ...t, feature: shownChanges.get(t.id).feature } : t));
+    const mapTaken = ConflictResolver.takePrivate(hidden, current, guard);
+    for (const change of mapTaken) {
+      const original = territories.find(t => t.id === change.id);
+      const originalArea = (original && original.area) || TerritoryLib.areaKm2(original.feature);
+      const before = change.area + change.areaLost;
+      const scaled = ratio => (original && original.credit
+        ? Object.fromEntries(Object.entries(original.credit).map(([id, km2]) => [id, km2 * ratio])) : null);
+      // One write per territory: replace what the shown part wrote for it
+      const updated = writes.updateTerritories.findIndex(u => u.id === change.id);
+      if (updated >= 0) writes.updateTerritories.splice(updated, 1);
+      if (change.action === 'delete') {
+        writes.deleteTerritoryIds.push(change.id);
+      } else {
+        const credit = scaled(originalArea > 0 ? change.area / originalArea : 1);
+        writes.updateTerritories.push({ id: change.id, geometry: TerritoryLib.serializeGeometry(change.feature), area: change.area, ...(credit ? { credit } : {}) });
+      }
+      // The holder (and those sharing its credit) lose it, for the team it was won for
+      const split = ConflictResolver.creditSplit({ userId: change.userId, area: before, credit: scaled(originalArea > 0 ? before / originalArea : 1) });
+      for (const { userId, area } of split) {
+        const delta = -change.areaLost * (before > 0 ? area / before : 1);
+        if (!delta) continue;
+        writes.ledger.push({ teamId: change.teamId, userId, delta, reason: 'loss', territoryId: change.id, claimedBy: playerId, timestamp: now, at });
+        if (change.teamId) writes.teamScores.push({ teamId: change.teamId, delta });
+      }
+    }
+    const privateTaken = ConflictResolver.takePrivate(hidden, othersPrivateLand, guard);
+    this.writePrivateTakes(privateTaken, playerId, now, at, writes);
+    return [...mapTaken, ...privateTaken].reduce((sum, c) => sum + c.areaLost, 0);
   }
 
   /**
