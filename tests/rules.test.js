@@ -726,6 +726,21 @@ test('Capture the flag: captures change hands in the order the map did, at the t
     assert(caps.find(r => r.key === 'team:red').value === 1 && caps.find(r => r.key === 'team:blue').value === 1, JSON.stringify(caps));
 });
 
+test('Capture the flag: a capture by a player who later withdrew stays in the flag\'s history', () => {
+    const q = { id: 'q1', metric: 'flagCaptures', participants: 'teams', entry: { required: true }, goal: { kind: 'target', target: 1 },
+        map: { flags: [{ lat: 0, lng: 0, initialHolder: 'team:blue' }] }, startsAt: T0, endsAt: T0 + 7 * 24 * HOUR };
+    const entries = [
+        { questId: 'q1', userId: 'alice', teamId: 'red', enteredAt: T0, status: 'active' },
+        { questId: 'q1', userId: 'bob', teamId: 'red', enteredAt: T0, status: 'withdrawn', withdrawnAt: T0 + 3 * HOUR }
+    ];
+    const questEvents = [
+        { questId: 'q1', flagIndex: 0, holderKey: 'team:red', teamId: 'red', userId: 'bob', timestamp: T0 + 2 * HOUR },
+        { questId: 'q1', flagIndex: 0, holderKey: 'team:red', teamId: 'red', userId: 'alice', timestamp: T0 + 4 * HOUR }
+    ];
+    const [row] = QuestRules.standings(q, { questEvents, entries }, T0 + 5 * HOUR);
+    assert(row.value === 1 && row.contributors.bob.value === 1 && !row.contributors.alice.value, JSON.stringify(row));   // alice's isn't a capture: red held it
+});
+
 test('Claim enclosing a flag records a capture for the credit team', () => {
     const flagAt = at(1, 1);
     const q = { ...quest('capture_flag'), startsAt: Date.now() - HOUR, endsAt: Date.now() + HOUR, flags: [{ lat: flagAt[0], lng: flagAt[1] }] };

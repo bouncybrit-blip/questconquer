@@ -90,13 +90,16 @@ function createQuestService({ db, identity, audit, settings = async () => ({}), 
         }
         const ref = db.collection('entries').doc(`${quest.id}_${userId}`);
         const existing = await ref.get();
-        const was = existing.exists && existing.data().status === 'active' ? existing.data() : null;
+        const before = existing.exists ? existing.data() : null;
+        const was = before && before.status === 'active' ? before : null;
         if (was && (was.teamId || null) === (player.teamId || null)) return { entered: true, enteredAt: was.enteredAt };
 
-        // Entering again after changing team: from now on it counts for the new team, and what they
-        // did for the old one while entered with it still counts for that team
+        // Entering again after changing team or withdrawing: from now on it counts for their team now,
+        // and what they did while entered before still counts for the team they were entered with
         const enteredAt = Date.now();
-        const earlier = was ? [...(was.earlier || []), { teamId: was.teamId || null, from: was.enteredAt, to: enteredAt }] : null;
+        const to = was ? enteredAt : before && before.withdrawnAt;
+        const earlier = before && to != null
+          ? [...(before.earlier || []), { teamId: before.teamId || null, from: before.enteredAt, to }] : null;
         await ref.set({
           questId: quest.id, userId, userName: player.name || null, teamId: player.teamId || null,
           enteredAt, status: 'active', payment: { status: 'not_required' }, ...(earlier ? { earlier } : {})
@@ -379,6 +382,10 @@ function createQuestService({ db, identity, audit, settings = async () => ({}), 
       identity.addTotals(tx, totals);
 
       const update = { live: clean({ updatedAt: now, standings: trimmed }) };
+      // Completed stays completed: save each completion the first time it's seen (QuestRules.standings)
+      const saved = rawQuest.completions || {};
+      const fresh = standings.filter(r => r.completed && r.completedAt != null && saved[r.key] == null);
+      if (fresh.length) update.completions = { ...saved, ...Object.fromEntries(fresh.map(r => [r.key, r.completedAt])) };
       if (finalize) {
         update.finalized = true;
         update.final = clean({ finalizedAt: now, standings: trimmed });

@@ -694,6 +694,10 @@ use quests as their steps. One fix per branch, each with a test; the story quest
     within one activity or across a team's activities. Each marker still counts once
 - Completed stays completed: each completion is saved when it happens, so a player withdrawing
   doesn't undo it (as decided for story quests)
+  - Built 24 Nov: the server saves each completion the first time it sees it (quest
+    `completions`), so losing land or a withdrawal doesn't undo it. What a player did while
+    entered still counts after they withdraw (flags, markers, distance); nothing counts while
+    they're out; entering again keeps the earlier spell (entry `earlier`)
 - Privacy zone edges: see Privacy
 
 New game types, built on the quest engine (which already measures distance, markers in order,

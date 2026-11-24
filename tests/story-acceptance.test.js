@@ -219,7 +219,7 @@ describe('story quest acceptance: Who Killed Prince Scumble', () => {
       expect(w.get('entries/trail_ann').earlier).toEqual([{ teamId: 'red', from: expect.any(Number), to: expect.any(Number) }]);
     }), ['cap', 'ann']);
 
-    test.fails('a completed step stays complete when its player withdraws', inWorld(async (w) => {
+    test('a completed step stays complete when its player withdraws', inWorld(async (w) => {
       await w.quest('clues', 'markers', { markers: [0, 1, 2, 3, 4].map(i => marker([i, 0])) }, 'all');
       for (let i = 0; i < 5; i++) await w.run(RED[i], [[i - 0.1, 0], [i + 0.1, 0]], i + 1);
       await w.evaluate(7);
@@ -236,6 +236,33 @@ describe('story quest acceptance: Who Killed Prince Scumble', () => {
       await w.evaluate(4);
       expect(w.completed('clues')).toBe(true);
     }));
+
+    test('a step completed by holding land stays complete when the land is lost', inWorld(async (w) => {
+      await w.quest('hold', 'areaHeld', {}, 1);
+      await w.run('cap', SECURE_LOOP, 1);                        // 1.56 km², red
+      await w.evaluate(2);
+      expect(w.completed('hold')).toBe(true);
+      await w.run('riv', square(9, -1, 2), 3);                   // blue takes all of it
+      await w.evaluate(5);
+      expect(w.row('hold').value).toBe(0);
+      expect(w.completed('hold')).toBe(true);
+    }));
+
+    test('entering again after withdrawing keeps what was done before', inWorld(async (w) => {
+      await w.quest('trail', 'markers', { markers: [marker([0, 8]), marker([1, 8])] }, 'all', { rules: { modes: ['gps'], markerOrder: 'any' } });
+      await w.run('ann', [[-0.1, 8], [0.1, 8]], 1);
+      w.setClock(2);
+      await w.withdraw('ann', 'trail');
+      await w.run('ann', [[0.9, 8], [1.1, 8]], 3);               // while out of the quest: doesn't count
+      await w.evaluate(4);
+      expect(w.row('trail').value).toBe(1);
+      expect(w.completed('trail')).toBe(false);
+      await w.enter('ann', 'trail');
+      await w.run('ann', [[0.8, 8], [1.2, 8]], 5);
+      await w.evaluate(6);
+      expect(w.completed('trail')).toBe(true);
+      expect(w.get('entries/trail_ann').earlier).toHaveLength(1);
+    }), ['cap', 'ann']);
 
     // Decided 22 Nov (plan, Privacy): markers inside a privacy zone stay public, as hiding them while the
     // land around them is claimed would point to whose zone it is
