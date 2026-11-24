@@ -229,7 +229,7 @@ describe('story quest acceptance: Who Killed Prince Scumble', () => {
       expect(w.completed('clues')).toBe(true);
     }));
 
-    test.fails('a checkpoint course counts a valid route that passed a later checkpoint early', inWorld(async (w) => {
+    test('a checkpoint course counts a valid route that passed a later checkpoint early', inWorld(async (w) => {
       await w.quest('clues', 'markers', { markers: [0, 1, 2, 3, 4].map(i => marker([i, 0])) }, 'all');
       // Passes checkpoint 3 dead centre first, then 1, 2, 3 (20 m off centre), 4 and 5 in order
       await w.run('dee', [[2, -0.2], [2, 0], [2, -0.2], [0, -0.2], [0, 0], [1, 0], [2, 0.02], [3, 0], [4, 0]], 1);
