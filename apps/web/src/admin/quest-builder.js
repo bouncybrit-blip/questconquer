@@ -6,11 +6,16 @@
  * GPS markers or a quest area, the preview is the card players will see (same wording as the
  * app), and the dry run evaluates the draft against the game's current data.
  *
+ * Spy hunts (metric 'steps', built with spyHuntSteps): the markers are placed like a checkpoint
+ * course, but never written into the quest, which every player can read. They go to the server
+ * (steps.define, before the quest starts), which shows each to a team only once it's reached the one
+ * before; editing one reads them back from the server (steps.secrets).
+ *
  * Shared state and helpers come from context.js (kept up to date by admin.js).
  */
 
 import L from 'leaflet';
-import { QUEST_METRICS, QUEST_GOALS, QUEST_UNITS, QUEST_SETTLE_GRACE_MS, QuestRules } from '@questconquer/quest-engine';
+import { QUEST_METRICS, QUEST_GOALS, QUEST_UNITS, QUEST_SETTLE_GRACE_MS, QuestRules, spyHuntSteps, spyHuntMarkers } from '@questconquer/quest-engine';
 import { RULES, flagHolder, activityCategories } from '@questconquer/territory';
 import { services, state, $, escapeHtml, colourFor, showFormMessage } from './context.js';
 
@@ -57,6 +62,10 @@ const BUILDER_TEMPLATES = {
     name: 'Loop count',
     quest: { title: 'Most loops', description: 'Go round the course as many times as you can. Pass the markers in order and come back to the first: every complete loop counts, in one activity or several.', metric: 'courseLoops', participants: 'players', goal: { kind: 'leaderboard' }, rewards: { places: [100, 60, 30] } }
   },
+  spyHunt: {
+    name: 'Spy hunt (teams)',
+    quest: { title: 'Spy hunt', description: 'Find the markers one at a time: each shows only once your team reaches the one before it.', metric: 'steps', participants: 'teams', goal: { kind: 'race', target: 'all', clock: 'quest' }, entry: { required: true }, rewards: { places: [100, 60, 30], completion: 20 } }
+  },
   timeTrial: {
     name: 'Time trial',
     quest: { title: '5 km time trial', description: 'Fastest 5 km, timed from your first activity.', metric: 'distance', participants: 'players', goal: { kind: 'race', target: 5, clock: 'personal' }, rules: { maxSpeedMph: 12 }, rewards: { places: [100, 60, 30], completion: 10 } }
@@ -69,6 +78,11 @@ let draftFlags = [];        // [{ lat, lng, initialHolder? }]
 let draftMarkers = [];      // [{ lat, lng, radiusM, name }]
 let draftArea = [];         // quest area vertices [[lat, lng], ...]
 let mapMode = null;         // what a map click adds: 'flags' | 'markers' | 'area' | null
+
+// A spy hunt (metric 'steps') places markers like a course, but keeps them on the server
+const isSpyHunt = key => key === 'steps';
+const mapUses = key => (isSpyHunt(key) ? ['markers'] : ((QUEST_METRICS[key] || {}).mapElements || []));
+const metricLabel = (key, m) => (isSpyHunt(key) ? 'Spy hunt (hidden markers, one at a time)' : m.label);
 
 // --- Map ---
 
@@ -98,8 +112,7 @@ function renderBackground() {
 // The quest being built: draggable flags and markers, and its area
 function renderDraftMap() {
   draftLayer.clearLayers();
-  const metric = QUEST_METRICS[$('bMetric').value];
-  const uses = metric ? metric.mapElements : [];
+  const uses = mapUses($('bMetric').value);
   if (uses.includes('flags')) {
     draftFlags.forEach((flag, index) => {
       L.marker([flag.lat, flag.lng], { icon: flagIcon(true), draggable: true })
@@ -154,7 +167,7 @@ function areaFromText(text) {
 
 $('bTemplate').innerHTML = '<option value="">Choose…</option>' +
   Object.entries(BUILDER_TEMPLATES).map(([key, t]) => `<option value="${key}">${escapeHtml(t.name)}</option>`).join('');
-$('bMetric').innerHTML = Object.entries(QUEST_METRICS).map(([key, m]) => `<option value="${key}">${escapeHtml(m.label)}</option>`).join('');
+$('bMetric').innerHTML = Object.entries(QUEST_METRICS).map(([key, m]) => `<option value="${key}">${escapeHtml(metricLabel(key, m))}</option>`).join('');
 $('bGoal').innerHTML = Object.entries(QUEST_GOALS).map(([key, g]) => `<option value="${key}">${escapeHtml(g.label)}</option>`).join('');
 
 const numberOrNull = value => (value === '' || value == null ? null : Number(value));
@@ -212,9 +225,9 @@ function toLocalInput(ms) {
 
 function readDraft() {
   const metric = $('bMetric').value;
-  const uses = QUEST_METRICS[metric].mapElements;
+  const uses = isSpyHunt(metric) ? [] : mapUses(metric);   // a spy hunt's markers never go in the quest
   const goal = $('bGoal').value;
-  const allMarkers = metric === 'markers' && $('bAllMarkers').checked;
+  const allMarkers = (metric === 'markers' && $('bAllMarkers').checked) || isSpyHunt(metric);
   const fee = numberOrNull($('bFee').value);
   const required = $('bEntryRequired').checked;
   return {
@@ -312,49 +325,53 @@ function refresh() {
   $('bSpeedUnit').textContent = units.speed;
   $('bMinUnit').textContent = units.distance;
   $('bMaxSpeed').placeholder = `game limit: ${+QuestRules.toUnits(builderUnits(), 'speed', RULES.MAX_SPEED_MPH).toFixed(1)}`;
-  show('bRulesSet', metric.uses === 'activities');
+  show('bRulesSet', metric.uses === 'activities' || isSpyHunt(metricKey));
   show('bOrderRow', metricKey === 'markers');
   show('bReverseRow', metricKey === 'courseLoops');
-  show('bMapSet', metric.mapElements.length > 0);
+  show('bMapSet', mapUses(metricKey).length > 0);
   show('bPlacesRow', goal !== 'target');
   show('bCompletionRow', goal !== 'leaderboard');
   show('bSplitRow', teamsQuest);
   show('bFeeRow', $('bEntryRequired').checked);
   show('bFeeNote', $('bEntryRequired').checked);
-  if (mapMode && !metric.mapElements.includes(mapMode)) setMapMode(null);
+  if (mapMode && !mapUses(metricKey).includes(mapMode)) setMapMode(null);
 
-  renderMapTools(metric);
+  renderMapTools(metricKey);
   renderDraftMap();
   renderPreview();
 }
 
-function renderMapTools(metric) {
+function renderMapTools(metricKey) {
+  const uses = mapUses(metricKey);
+  const spy = isSpyHunt(metricKey);
   const tools = [];
   const tool = (mode, label) => `<button type="button" class="small ${mapMode === mode ? 'finish' : 'secondary'}" data-mode="${mode}">${mapMode === mode ? 'Done' : label}</button>`;
-  if (metric.mapElements.includes('flags')) tools.push(tool('flags', '🚩 Add flags'));
-  if (metric.mapElements.includes('markers')) tools.push(tool('markers', '📍 Add markers'));
-  if (metric.mapElements.includes('area')) {
+  if (uses.includes('flags')) tools.push(tool('flags', '🚩 Add flags'));
+  if (uses.includes('markers')) tools.push(tool('markers', '📍 Add markers'));
+  if (uses.includes('area')) {
     tools.push(tool('area', draftArea.length ? '✏️ Add to area' : '✏️ Draw quest area'));
     if (draftArea.length) tools.push('<button type="button" class="small secondary" data-clear="area">Clear area</button>');
   }
   $('bMapTools').innerHTML = tools.join('');
 
   const rows = [];
-  if (metric.mapElements.includes('flags')) {
+  if (uses.includes('flags')) {
     rows.push(...draftFlags.map((f, i) => `<div class="map-item">🚩 Flag ${i + 1} <button type="button" class="link" data-remove="flags:${i}">remove</button></div>`));
     if (!draftFlags.length) rows.push('<div class="quest-meta">No flags yet: press Add flags, then click the map.</div>');
   }
-  if (metric.mapElements.includes('markers')) {
+  if (uses.includes('markers')) {
     rows.push(...draftMarkers.map((m, i) => `
       <div class="map-item">
         <span class="quest-marker inline">${i + 1}</span>
         <input type="text" data-marker-name="${i}" value="${escapeHtml(m.name || '')}" placeholder="Name (optional)" />
+        ${spy ? `<input type="text" data-marker-clue="${i}" value="${escapeHtml(m.clue || '')}" placeholder="Clue shown with it (optional)" />` : ''}
         <label>radius <input type="number" data-marker-radius="${i}" value="${m.radiusM || 30}" min="5" max="500" step="5" /> m</label>
         <button type="button" class="link" data-remove="markers:${i}">remove</button>
       </div>`));
     if (!draftMarkers.length) rows.push('<div class="quest-meta">No markers yet: press Add markers, then click the map. Drag them to adjust.</div>');
+    if (spy) rows.push('<div class="quest-meta">🕵️ Hidden: players see only the first marker, and each next one once their team reaches the one before. They\'re kept on the server, and can\'t change once the quest starts.</div>');
   }
-  if (metric.mapElements.includes('area')) {
+  if (uses.includes('area')) {
     rows.push(draftArea.length >= 3
       ? `<div class="quest-meta">Quest area: ${draftArea.length} corners. Only land inside it counts.</div>`
       : '<div class="quest-meta">Optional: draw an area to count only land inside it (click its corners on the map).</div>');
@@ -393,11 +410,23 @@ $('bMapList').addEventListener('click', (e) => {
 $('bMapList').addEventListener('input', (e) => {
   const nameIndex = e.target.dataset.markerName;
   const radiusIndex = e.target.dataset.markerRadius;
+  const clueIndex = e.target.dataset.markerClue;
   if (nameIndex != null) draftMarkers[nameIndex].name = e.target.value;
+  if (clueIndex != null) draftMarkers[clueIndex].clue = e.target.value;
   if (radiusIndex != null) draftMarkers[radiusIndex].radiusM = Number(e.target.value) || 30;
   renderDraftMap();
   renderPreview();
 });
+
+// What a spy hunt needs before publishing: markers, and a start still to come (they can't change after)
+function spyProblems(draft) {
+  if (!isSpyHunt(draft.metric)) return [];
+  const problems = [];
+  const started = editingQuest && QuestRules.status(editingQuest) !== 'upcoming';
+  if (!draftMarkers.length && !started) problems.push('Place at least one marker on the map');
+  if (!started && !(draft.startsAt > Date.now())) problems.push('A spy hunt\'s markers are set before it starts: choose a start still to come');
+  return problems;
+}
 
 // The quest card as players will see it (same wording as the app)
 function renderPreview() {
@@ -409,13 +438,15 @@ function renderPreview() {
     : status === 'upcoming' ? `Starts in ${QuestRules.formatDuration(quest.startsAt - now)}`
     : `Ended ${new Date(quest.endsAt).toLocaleDateString()}`;
   const flags = (quest.map.flags || []).map((f, i) => `<div class="quest-meta">🚩 Flag ${i + 1}: unclaimed</div>`).join('');
-  const markers = (quest.map.markers || []).length
+  const markers = isSpyHunt(quest.metric)
+    ? `<div class="quest-meta">🕵️ ${draftMarkers.length} hidden markers, shown one at a time</div>`
+    : (quest.map.markers || []).length
     ? `<div class="quest-meta">${quest.metric === 'courseLoops' ? `🔁 A course of ${quest.map.markers.length} markers, in order${quest.rules.allowReverse ? ', either way round' : ''}` : `📍 0 of ${quest.map.markers.length} markers reached`}</div>` : '';
-  const problems = QuestRules.validate(draft);
+  const problems = [...QuestRules.validate(draft), ...spyProblems(draft)];
 
   $('bPreview').innerHTML = `
     <div class="quest-card ${status}">
-      <div class="quest-meta">${timing} · ${escapeHtml(QUEST_METRICS[quest.metric].label)}</div>
+      <div class="quest-meta">${timing} · ${escapeHtml(metricLabel(quest.metric, QUEST_METRICS[quest.metric]))}</div>
       <h4>${escapeHtml(quest.title)}</h4>
       ${quest.description ? `<p>${escapeHtml(quest.description)}</p>` : ''}
       <div class="quest-goal">${escapeHtml(QuestRules.describeGoal(quest))}</div>
@@ -486,6 +517,14 @@ function builderLoad(quest, { asCopy = false } = {}) {
   $('bMessage').textContent = '';
   refresh();
   fitDraft();
+  // A spy hunt's markers are on the server: read them back (organisers only)
+  if (isSpyHunt(quest.metric)) {
+    questClient.admin.stepSecrets(quest.id).then(({ steps, secrets }) => {
+      draftMarkers = spyHuntMarkers(steps, secrets).map(m => ({ radiusM: 40, name: '', ...m }));
+      refresh();
+      fitDraft();
+    }).catch(error => showFormMessage($('bMessage'), 'Could not load the hunt\'s markers: ' + error.message, 'error'));
+  }
 }
 
 // Zoom the map to the quest's flags, markers and area
@@ -503,9 +542,15 @@ $('bReset').addEventListener('click', () => {
 $('builderForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const draft = readDraft();
-  const problems = QuestRules.validate(draft);
+  const problems = [...QuestRules.validate(draft), ...spyProblems(draft)];
   if (problems.length) return;
   const message = $('bMessage');
+  // A spy hunt's markers go to the server, never into the quest (they're defined while it hasn't started)
+  const spyStarted = isSpyHunt(draft.metric) && editingQuest && QuestRules.status(editingQuest) !== 'upcoming';
+  const defineSpy = async (questId) => {
+    if (!isSpyHunt(draft.metric) || spyStarted) return;
+    await questClient.admin.defineSteps(questId, spyHuntSteps(draftMarkers, { modes: draft.rules.modes }));
+  };
 
   const { id, ...definition } = draft;
   // Who holds each flag when the quest is published (kept for flags that haven't moved)
@@ -521,9 +566,11 @@ $('builderForm').addEventListener('submit', async (e) => {
       const started = QuestRules.status(editingQuest) !== 'upcoming';
       if (started && !confirm('This quest has already started. Changes apply to its standings straight away. Save anyway?')) return;
       await questClient.admin.update(editingId, { ...clean, updatedBy: state.adminUser.uid, updatedAt: Date.now() });
-      showFormMessage(message, `Saved "${clean.title}".`, 'success');
+      await defineSpy(editingId);
+      showFormMessage(message, `Saved "${clean.title}".${spyStarted ? ' The hunt has started, so its markers stay as they were.' : ''}`, 'success');
     } else {
       const ref = { id: await questClient.admin.publish({ ...clean, createdBy: state.adminUser.uid, createdAt: Date.now() }) };
+      await defineSpy(ref.id);
       showFormMessage(message, `Published "${clean.title}". Players will see it on their Quests tab.`, 'success');
       editingId = ref.id;
       editingQuest = { id: ref.id, ...clean };

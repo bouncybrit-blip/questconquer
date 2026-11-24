@@ -10,6 +10,11 @@
  *   steps.release { questId, stepId }          its player gives it up, or the captain takes it back
  *   steps.answer { questId, stepId, answer }   → { correct, opened, wait }: the server checks it; the
  *                                              answer itself is never stored or logged
+ *   steps.checkIn { questId, stepId, lat, lng } → { here, revealed }: at an activity step's place, the
+ *                                              next step's reveal shows at once (the route completes
+ *                                              the step); the position is never stored or logged
+ *   steps.secrets { questId }                  an organiser (questadmin): the steps and their secrets,
+ *                                              for the builder
  *
  * Server-side: evaluate(quest, records, now) every 5 minutes (opens steps, completes activity steps),
  * and claimQuests(list): the activity steps as quests, so claims record their markers and flags.
@@ -87,6 +92,35 @@ function createStepsService({ db, identity, audit, loadQuest }) {
       await db.collection('quests').doc(quest.id).update({ steps: StepRules.outline(steps) });
       await audit.log({ type: 'quest_steps_define', userId: context.uid, questId: quest.id, title: quest.title || null, steps: steps.length }, context);
       return { steps: steps.length };
+    },
+
+    'steps.secrets': async ({ questId }, context) => {
+      await identity.requireOrganiser(context, 'questadmin');
+      const quest = await stepsQuest(questId);
+      await audit.log({ type: 'quest_steps_read', userId: context.uid, questId: quest.id }, context);
+      return { steps: quest.steps || [], secrets: await secretsOf(quest.id) };
+    },
+
+    'steps.checkIn': async ({ questId, stepId, lat, lng }, context) => {
+      const quest = await stepsQuest(questId);
+      const step = stepOf(quest, stepId);
+      if (step.kind !== 'activity') throw new ApiError('failed-precondition', 'This step is answered, not reached');
+      if (!(Math.abs(lat) <= 90) || !(Math.abs(lng) <= 180)) throw new ApiError('invalid-argument', 'Where are you?');
+      const now = Date.now();
+      live(quest, now);
+      const { key } = await participantOf(quest, context.uid);
+      const result = await db.runTransaction(async (tx) => {
+        const { progress, secrets } = await readProgress(tx, quest, key, now);
+        if (!StepRules.isOpen(progress, stepId)) throw new ApiError('failed-precondition', 'That step isn\'t open');
+        const doer = StepRules.doerOf(quest, step, progress);
+        if (doer !== '*' && doer !== context.uid) throw new ApiError('failed-precondition', doer ? 'A teammate has this step' : 'Take this step first');
+        const outcome = StepRules.checkIn(quest, secrets, progress, stepId, { lat: Number(lat), lng: Number(lng) }, now);
+        if (!outcome.wait) tx.set(progressRef(quest.id, key), clean(progress));
+        return outcome;
+      });
+      if (result.wait) throw new ApiError('resource-exhausted', `Too many check-ins away from it: try again in ${Math.ceil(result.wait / 60000)} min`);
+      await audit.log({ type: 'quest_step_checkin', userId: context.uid, questId: quest.id, stepId, here: result.here }, context);
+      return { here: result.here, revealed: result.revealed };
     },
 
     'steps.take': async ({ questId, stepId }, context) => {
@@ -176,6 +210,17 @@ function createStepsService({ db, identity, audit, loadQuest }) {
   };
 
   /**
+   * A participant's progress, opening what's due (when someone enters, so their first steps show at once)
+   */
+  async function ensureProgress(quest, key, now = Date.now()) {
+    if (quest.metric !== 'steps' || !key || QuestRules.status(quest, now) !== 'active') return;
+    await db.runTransaction(async (tx) => {
+      const { progress } = await readProgress(tx, quest, key, now);
+      tx.set(progressRef(quest.id, key), clean(progress));
+    });
+  }
+
+  /**
    * Every 5 minutes, for a live steps quest: open what's due and complete activity steps whose goal
    * was reached, for everyone taking part
    * @param {Object} records - the quest's records (questEvents of its steps, entries, the game's sources)
@@ -239,7 +284,7 @@ function createStepsService({ db, identity, audit, loadQuest }) {
     return lists.flatMap(snap => snap.docs.map(doc => ({ id: doc.id, ...doc.data() })));
   }
 
-  return { operations, evaluate, claimQuests, stepEvents };
+  return { operations, evaluate, claimQuests, stepEvents, ensureProgress };
 }
 
 export { createStepsService };

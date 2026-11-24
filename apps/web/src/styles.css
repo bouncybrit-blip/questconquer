@@ -1607,6 +1607,51 @@ body.audit-page {
     background: #16a34a;
 }
 
+/* A spy hunt's revealed places */
+.quest-marker.spy {
+    background: #b45309;
+    font-size: 13px;
+}
+
+/* Steps quests: each step on the quest card */
+.quest-card ol.steps {
+    margin: 8px 0 4px 18px;
+}
+
+.quest-card ol.steps li {
+    padding: 4px 0;
+}
+
+.quest-card ol.steps li span {
+    float: none;
+}
+
+.quest-card ol.steps li.closed {
+    opacity: 0.7;
+}
+
+.step-reveal {
+    margin: 4px 0;
+    padding: 6px 8px;
+    border-left: 3px solid #b45309;
+    background: rgba(180, 83, 9, 0.08);
+    font-size: 13px;
+}
+
+.step-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+    margin-top: 4px;
+}
+
+.step-actions input,
+.step-actions select {
+    flex: 1 1 140px;
+    min-width: 0;
+}
+
 /* Five rank lists on desktop */
 .ranks-drop {
     grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));

@@ -97,6 +97,8 @@ let quests = [];                 // [{ id, title, description, type, startsAt, e
 let ledger = [];                 // [{ teamId, userId, delta, reason, timestamp }]
 let activities = [];             // [{ userId, teamId, mode, distanceKm, counted, timestamp }]
 let questEvents = [];
+let mySteps = [];                // steps quests: the player's and their team's progress (what's open, revealed)
+let stepsWatch = { team: undefined, stop: () => {} };
 let entries = [];
 let invites = [];                // team invitations (written by the server's teamAction)
 let pendingQuestEntry = null;     // team quest to enter once the player has a team                // quest entries (written by the server's enterQuest / withdrawQuest)
@@ -719,6 +721,8 @@ function loadData() {
         invalidate('flags', 'panel');
     });
 
+    watchMySteps();
+
     questClient.subscribeMyResults(userId, (list) => {
         myResults = list;
         invalidate('panel');
@@ -731,6 +735,20 @@ function loadData() {
         $('adminLink').hidden = !isAdmin;
         applyModeAccess();
     });
+}
+
+// Steps quests: follow the player's own progress and their team's (again when they change team)
+function watchMySteps() {
+    const team = myTeamId() || null;
+    if (stepsWatch.team === team) return;
+    stepsWatch.stop();
+    stepsWatch = {
+        team,
+        stop: questClient.subscribeMySteps({ userId, teamId: team }, (list) => {
+            mySteps = list;
+            invalidate('flags', 'panel');
+        })
+    };
 }
 
 // Pop up newly published quests once per device
@@ -1910,6 +1928,25 @@ function renderFlags() {
             `).addTo(flagLayer);
             flagMarkers.set(`${quest.id}:f${index}`, marker);
         });
+        // Steps quests: the places revealed to this player or team so far
+        const progress = myStepsProgress(quest);
+        if (progress) {
+            for (const step of quest.steps || []) {
+                const reveal = (progress.revealed || {})[step.id] || {};
+                const done = ((progress.steps || {})[step.id] || {}).completedAt != null;
+                ((reveal.open || {}).markers || []).forEach((m, index) => {
+                    L.circle([m.lat, m.lng], { radius: m.radiusM || 30, interactive: false, color: '#b45309', weight: 2, fillOpacity: 0.12 }).addTo(flagLayer);
+                    const marker = L.marker([m.lat, m.lng], {
+                        icon: L.divIcon({ className: `quest-marker spy${done ? ' reached' : ''}`, html: done ? '✓' : '🕵️', iconSize: [24, 24], iconAnchor: [12, 12] })
+                    }).bindPopup(`
+                        <b>${escapeHtml(quest.title)}</b><br>
+                        ${escapeHtml(step.title)}${reveal.open.text ? `<br>${escapeHtml(reveal.open.text)}` : ''}<br>
+                        ${done ? '✓ Reached' : `Pass within ${m.radiusM || 30} m. Check in there to see what's next at once.`}
+                    `).addTo(flagLayer);
+                    flagMarkers.set(`${quest.id}:s:${step.id}:${index}`, marker);
+                });
+            }
+        }
         const reached = myMarkerIndexes(quest);
         (quest.map.markers || []).forEach((m, index) => {
             const radius = m.radiusM || 30;
@@ -2208,6 +2245,19 @@ function sortQuests(questsToSort) {
 }
 
 function renderQuests() {
+    watchMySteps();
+    // Answers being typed survive the list being drawn again
+    const typing = [...questList.querySelectorAll('[data-step-answer-input]')].map(i => [i.dataset.stepAnswerInput, i.value, i === document.activeElement]);
+    renderQuestList();
+    for (const [ref, value, focused] of typing) {
+        const input = questList.querySelector(`[data-step-answer-input="${ref}"]`);
+        if (!input) continue;
+        input.value = value;
+        if (focused) input.focus();
+    }
+}
+
+function renderQuestList() {
     const now = Date.now();
     const participating = [];
     const available = [];
@@ -2302,7 +2352,7 @@ document.getElementById('questViews').addEventListener('click', (e) => {
 $('showHiddenResults').addEventListener('change', renderQuests);
 
 function questRecords() {
-    return { activities, ledger, questEvents, entries, territories: allTerritories };
+    return { activities, ledger, questEvents, entries, territories: allTerritories, questSteps: mySteps };
 }
 
 // Quest wording comes from the engine, so the admin quest builder's preview matches these cards
@@ -2394,6 +2444,8 @@ function questCard(raw, status, now, standingsIn = null, { available = false, fi
         ? `<div class="quest-meta">${quest.metric === 'courseLoops' ? `🔁 A course of ${markerCount} markers, in order${quest.rules.allowReverse ? ', either way round' : ''}` : `📍 ${myMarkerIndexes(quest).size} of ${markerCount} markers reached`} · <a href="#" data-show="${quest.id}:m0">show</a></div>`
         : '';
 
+    const steps = quest.metric === 'steps' ? stepsSection(quest, status, Boolean(myEntry && !otherTeam)) : '';
+
     return `
         <div class="quest-card ${status}">
             <div class="quest-meta">${timing} · ${escapeHtml(metric.label)}</div>
@@ -2407,6 +2459,7 @@ function questCard(raw, status, now, standingsIn = null, { available = false, fi
             ${available && standings.length ? `<div class="quest-meta">${standings.length} ${quest.participants === 'teams' ? 'team' : 'player'}${standings.length === 1 ? '' : 's'} taking part</div>` : ''}
             ${teamless}
             ${flags}${markers}
+            ${steps}
             ${you}
             ${top ? `<ol>${top}</ol>` : status !== 'upcoming' ? '<div class="quest-meta">No scores yet</div>' : ''}
             ${result}
@@ -2415,7 +2468,125 @@ function questCard(raw, status, now, standingsIn = null, { available = false, fi
 }
 
 
+// --- Steps quests (spy hunts and, later, story quests): each step, what it revealed, and what you can do ---
+
+function myStepsKey(quest) {
+    if (quest.participants === 'teams') return myTeamId() ? `team:${myTeamId()}` : null;
+    return `player:${userId}`;
+}
+
+function myStepsProgress(quest) {
+    if (quest.metric !== 'steps') return null;
+    const key = myStepsKey(quest);
+    return mySteps.find(p => p.questId === quest.id && p.key === key) || null;
+}
+
+function stepsSection(quest, status, entered) {
+    if (status === 'upcoming') return '<div class="quest-meta">🕵️ Its steps show once it starts</div>';
+    const progress = myStepsProgress(quest);
+    if (!progress) return entered ? '<div class="quest-meta">🕵️ Opening your first steps…</div>' : '';
+    const canAct = entered && status === 'active';
+    const captain = quest.participants === 'teams' && myTeam() && captainOf(myTeam()) === userId;
+    const teammates = entries.filter(e => e.questId === quest.id && e.status === 'active' && e.teamId === myTeamId()).map(e => e.userId);
+    const rows = (quest.steps || []).map((step) => {
+        const mine = (progress.steps || {})[step.id] || {};
+        const reveal = (progress.revealed || {})[step.id] || {};
+        const done = mine.completedAt != null;
+        const open = mine.openedAt != null && !done;
+        const ref = `${quest.id}|${step.id}`;
+        const byTeam = quest.participants !== 'teams' || step.by === 'team';
+        const doer = quest.participants !== 'teams' ? userId : byTeam ? '*' : (mine.assignee || null);
+        const mineToDo = doer === '*' || doer === userId;
+        let state;
+        if (done) state = `✓ Done${mine.completedBy ? ` by ${escapeHtml(playerName(mine.completedBy))}` : ''}`;
+        else if (open) state = byTeam ? (quest.participants === 'teams' ? 'Open · anyone on the team' : 'Open')
+            : `Open · ${mine.assignee ? escapeHtml(playerName(mine.assignee)) : 'nobody has taken it'}`;
+        else if (reveal.early) state = '👀 Shown early: it opens once your route confirms the step before';
+        else state = `🔒 Waits for ${escapeHtml((step.needs || []).map(id => ((quest.steps || []).find(s => s.id === id) || {}).title || id).join(' and '))}`;
+        const texts = [reveal.open && reveal.open.text, reveal.done && reveal.done.text].filter(Boolean)
+            .map(t => `<div class="step-reveal">${escapeHtml(t)}</div>`).join('');
+        const places = ((reveal.open || {}).markers || []).length && !done
+            ? `<a href="#" data-show="${quest.id}:s:${step.id}:0">show on map</a>` : '';
+        const actions = [];
+        if (canAct && open) {
+            if (!byTeam && !mine.assignee) actions.push(`<button class="small start" data-step-take="${ref}">Take it</button>`);
+            if (!byTeam && mine.assignee && (mine.assignee === userId || captain)) actions.push(`<button class="small secondary" data-step-release="${ref}">${mine.assignee === userId ? 'Give it up' : 'Take it back'}</button>`);
+            if (!byTeam && captain && teammates.length) {
+                actions.push(`<select data-step-assignee="${ref}">${teammates.map(id => `<option value="${escapeHtml(id)}" ${id === mine.assignee ? 'selected' : ''}>${escapeHtml(playerName(id))}</option>`).join('')}</select>
+                    <button class="small secondary" data-step-assign="${ref}">Assign</button>`);
+            }
+            if (mineToDo && step.kind === 'answer') {
+                actions.push(`<input type="text" data-step-answer-input="${ref}" placeholder="Your answer" maxlength="200" />
+                    <button class="small start" data-step-answer="${ref}">Check</button>`);
+            }
+            if (mineToDo && step.kind === 'activity' && ((reveal.open || {}).markers || []).length) {
+                actions.push(`<button class="small start" data-step-checkin="${ref}">📍 Check in here</button>`);
+            }
+        }
+        return `<li class="step ${done ? 'done' : open ? 'open' : 'closed'}">
+            <b>${escapeHtml(step.title)}</b> <span class="quest-meta">${state}${places ? ` · ${places}` : ''}</span>
+            ${texts}
+            ${actions.length ? `<div class="step-actions">${actions.join(' ')}</div>` : ''}
+        </li>`;
+    }).join('');
+    return `<ol class="steps">${rows}</ol>`;
+}
+
+// Where the player is now: the activity being recorded, or one reading from the phone
+function currentPosition() {
+    const last = routePoints[routePoints.length - 1];
+    const lastAt = routeTimes[routeTimes.length - 1];
+    if (session && last && Date.now() - lastAt < 30e3) return Promise.resolve({ lat: last[0], lng: last[1] });
+    return new Promise((resolve, reject) => {
+        if (!navigator.geolocation) { reject(new Error('This device can\'t share its location')); return; }
+        navigator.geolocation.getCurrentPosition(
+            p => resolve({ lat: p.coords.latitude, lng: p.coords.longitude }),
+            error => reject(new Error(error.code === 1 ? 'Allow location to check in' : 'Could not find where you are')),
+            { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 });
+    });
+}
+
+async function stepAction(target) {
+    const [kind] = Object.keys(target.dataset).filter(k => k.startsWith('step')).map(k => k.replace(/^step/, '').toLowerCase());
+    const [questId, stepId] = Object.values(target.dataset)[0].split('|');
+    const label = target.textContent;
+    target.disabled = true;
+    try {
+        if (kind === 'take') await questClient.steps.take(questId, stepId);
+        if (kind === 'release') await questClient.steps.release(questId, stepId);
+        if (kind === 'assign') {
+            const select = questList.querySelector(`[data-step-assignee="${questId}|${stepId}"]`);
+            await questClient.steps.assign(questId, stepId, select.value);
+            showToast(`Assigned to ${playerName(select.value)}.`, 'quests');
+        }
+        if (kind === 'answer') {
+            const input = questList.querySelector(`[data-step-answer-input="${questId}|${stepId}"]`);
+            if (!input.value.trim()) { target.disabled = false; return; }
+            const { correct, opened } = await questClient.steps.answer(questId, stepId, input.value);
+            showToast(correct ? `✓ That's it!${opened && opened.length ? ' Something new has opened.' : ''}` : 'Not that: try again.', 'quests');
+            if (correct) input.value = '';
+        }
+        if (kind === 'checkin') {
+            target.textContent = 'Finding you…';
+            const { here, revealed } = await questClient.steps.checkIn(questId, stepId, await currentPosition());
+            showToast(here ? `📍 Checked in.${revealed && revealed.length ? ' The next one is on your map.' : ''} It counts once your activity is saved.`
+                : 'Not there yet: get within the circle and try again.', 'quests');
+        }
+    } catch (error) {
+        showToast(error.message, 'quests');
+    } finally {
+        target.disabled = false;
+        target.textContent = label;
+    }
+}
+
 questList.addEventListener('click', async (e) => {
+    const stepButton = e.target.closest('[data-step-take], [data-step-release], [data-step-assign], [data-step-answer], [data-step-checkin]');
+    if (stepButton) {
+        e.preventDefault();
+        await stepAction(stepButton);
+        return;
+    }
     if (e.target.closest('[data-goto-team]')) {
         e.preventDefault();
         goToTeamPage();
