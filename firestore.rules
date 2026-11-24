@@ -34,7 +34,7 @@ service cloud.firestore {
     // which, like passkeys, webauthnChallenges, stepUpGrants, organiserSessions, suspensions, auditChain,
     // stravaLinks (encrypted Strava tokens), stravaStates, verifiedAccounts, routeKeys, rateLimits and changeIntents, only the server
     // can reach (no rule = no access).
-    // So are a player's privacy zones (privacyZones), how each piece of land was won (claimRecords: times,
+    // So are a player's privacy zones (privacyZones), steps quests' answers and hidden places (questSecrets), how each piece of land was won (claimRecords: times,
     // devices, sessions), presenceKeys, visits (each player's last visit) and migrations.
     // The public profile (description, pronouns, details shared with all players) is set by the server too,
     // which checks its wording
@@ -183,6 +183,14 @@ service cloud.firestore {
     match /quests/{id} {
       allow read: if signedIn();
       allow write: if organiserWith('questadmin');
+    }
+    // A steps quest's progress (quest-engine steps-server.js): what's open, who has it and what's been
+    // revealed, for that player or team only. Written by the server; the secrets themselves
+    // (questSecrets) are server-only
+    match /questSteps/{id} {
+      allow read: if signedIn() && (resource.data.playerId == request.auth.uid
+        || (resource.data.teamId != null
+            && get(/databases/$(database)/documents/players/$(request.auth.uid)).data.get('teamId', null) == resource.data.teamId));
     }
     // Audit log: written and read only through the server (audit_v1), which logs every read;
     // personal data in it is encrypted and only revealed after a passkey challenge (pii_v1)

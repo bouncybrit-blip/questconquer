@@ -58,7 +58,7 @@ function routeKeyOf(points) {
  * @param {Object} deps
  *   db: Firestore (admin), FieldValue
  *   identity: { getPlayer(userId), getPlayers(), addTotals(tx, totals), isSuspended(userId), privacyZones(userId) }
- *   quests: { allQuests(), recordEvents(tx, events) } or null to run without quests
+ *   quests: { allQuests(), questsForClaims(), recordEvents(tx, events) } or null to run without quests
  *   audit: { log(event) }
  *   patches: the patch service (quest engine), for loop and team land patches, or null
  *   rateLimits: { allow(key, { max, windowMs }) } or null
@@ -162,7 +162,7 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
           })
           : 'unsigned';
       const [players, questList, privateZones, settings] = await Promise.all([
-        identity.getPlayers(), quests ? quests.allQuests() : [],
+        identity.getPlayers(), quests ? (quests.questsForClaims || quests.allQuests)() : [],
         identity.privacyZones ? identity.privacyZones(session.userId) : [],
         gameSettings()
       ]);
@@ -412,7 +412,7 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
       const r = doc.data();
       const { winnerId, decidedBy } = runoffWinner(r);
       const players = await identity.getPlayers();
-      const questList = quests ? await quests.allQuests() : [];
+      const questList = quests ? await (quests.questsForClaims || quests.allQuests)() : [];
       const awarded = await db.runTransaction(async (tx) => {
         const current = await tx.get(doc.ref);
         if (!current.exists || current.data().status !== 'open') return null;
