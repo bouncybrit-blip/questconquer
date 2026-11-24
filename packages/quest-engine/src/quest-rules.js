@@ -300,6 +300,7 @@ class QuestRules {
   }
 
   static target(quest) {
+    if (quest.goal.target === 'all' && quest.metric === 'steps') return (quest.steps || []).length;
     if (quest.goal.target === 'all') return (quest.map.markers || []).length;
     return quest.goal.target;
   }

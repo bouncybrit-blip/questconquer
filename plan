@@ -719,6 +719,31 @@ Spy quests (new quest type; not agreed)
 - To work out: whether the next marker can be kept secret from the app until check-in (the server
   would hand it out, so it can't be read early), and what happens if a QR code goes missing
 
+Steps engine (built 24 Nov; under spy hunts, story quests and relays)
+- A steps quest is a quest with the metric "steps": entries, standings, completions, outcomes and
+  patches work as for any quest, and its goal is every step complete
+- Each step opens when the steps it waits for are all complete (none: at the start), so several
+  can be open at once and one can wait for several. It's completed by an answer the server
+  checks, or by an activity goal (any quest metric: markers, flags, distance...) that counts
+  only from when the step opened
+- Secrets stay on the server (questSecrets): answers, activity goals and their places, and what
+  each step reveals when it opens and when it's completed. A team or player sees a reveal only
+  when it happens, in their own progress (questSteps, readable by them only)
+- Organisers define the steps through the server (steps.define), before the quest starts. No
+  builder page yet
+- Defaults (agreed 24 Nov):
+  - A step is done by whoever took it, or was given it by the captain; a step marked for the
+    team (a spy's tags) by anyone who entered, with nothing to take. In a player's quest, the
+    player does every step
+  - An activity step counts from when it opened and, for a taken step, from when it was taken;
+    given up and taken by someone else, only the new player's activity counts
+  - Answers match ignoring case, accents, spaces and punctuation; up to 10 wrong answers per step
+    in 10 minutes, then a wait. Wrong answers never fail a step
+  - Activity steps are checked with the 5-minute quest evaluation; answers complete at once
+  - Nothing fails a step yet except the quest ending (open question: what makes a step fail)
+- Still to build on it: alerts (assigned, taken, opened, completed), the app's step pages, the
+  organisers' builder, patches and threads for each step, and the spy, story and relay types
+
 Story quests (new quest type; not agreed)
 - A quest that starts with a story and is made up of several elements
 - An element could be:
