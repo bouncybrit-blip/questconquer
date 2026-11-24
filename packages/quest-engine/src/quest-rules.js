@@ -218,6 +218,7 @@ class QuestRules {
   /**
    * Valid entries for a quest: not withdrawn, and paid if payment is required
    * @param {Array} records.entries - [{ questId, userId, teamId, enteredAt, status, payment: { status } }]
+   * @param {boolean} options.withWithdrawn - also those who withdrew (what they did while entered still counts)
    * @returns {Map} userId -> entry
    */
   static entrants(rawQuest, records, options = {}) {
@@ -225,7 +226,7 @@ class QuestRules {
     const mustPay = this.paymentRequired(quest, options);
     const valid = new Map();
     for (const e of records.entries || []) {
-      if (e.questId !== quest.id || e.status === 'withdrawn') continue;
+      if (e.questId !== quest.id || (e.status === 'withdrawn' && !options.withWithdrawn)) continue;
       if (mustPay && !(e.payment && e.payment.status === 'paid')) continue;
       valid.set(e.userId, e);
     }
@@ -233,12 +234,14 @@ class QuestRules {
   }
 
   /**
-   * The spells of an entry: the team the player entered with and from when, and, for players who
-   * changed team and entered again, the earlier ones (entry.earlier: [{ teamId, from, to }])
+   * The spells of an entry: the team the player entered with and from when (until they withdrew,
+   * if they did), and, for players who changed team or withdrew and entered again, the earlier
+   * ones (entry.earlier: [{ teamId, from, to }])
    * @returns {Array} [{ teamId, from, to }] oldest first
    */
   static entrySpells(entry) {
-    return [...(entry.earlier || []), { teamId: entry.teamId || null, from: entry.enteredAt, to: Infinity }];
+    const to = entry.status === 'withdrawn' ? entry.withdrawnAt ?? entry.enteredAt : Infinity;
+    return [...(entry.earlier || []), { teamId: entry.teamId || null, from: entry.enteredAt, to }];
   }
 
   /**
@@ -319,16 +322,19 @@ class QuestRules {
     // with. A quest's markers and flags
     // are only there for its entrants: what anyone else did, or an entrant did before entering,
     // doesn't take a marker's place in the order or a flag from its holder
+    // Withdrawing doesn't undo anything: what a player did while entered still counts
     const entrants = quest.entry.required ? this.entrants(quest, records, options) : null;
+    const everEntered = quest.entry.required ? this.entrants(quest, records, { ...options, withWithdrawn: true }) : null;
     if (entrants) {
-      const inQuest = e => e.questId !== quest.id || (entrants.has(e.userId) && this.inEntry(entrants.get(e.userId), e.timestamp, e.teamId));
+      const inQuest = e => e.questId !== quest.id || (everEntered.has(e.userId) && this.inEntry(everEntered.get(e.userId), e.timestamp, e.teamId));
       records = { ...records, questEvents: (records.questEvents || []).filter(inQuest) };
     }
     const enteredTeams = new Set(entrants ? [...entrants.values()].map(e => e.teamId).filter(Boolean) : []);
     const counts = (c) => {
       if (!entrants) return true;
       if (!c.playerId) return quest.participants === 'teams' && enteredTeams.has(c.teamId);   // e.g. a team's starting flag hold
-      const entry = entrants.get(c.playerId);
+      // What's held now counts only for those still entered
+      const entry = (metric.snapshot ? entrants : everEntered).get(c.playerId);
       return Boolean(entry) && this.inEntry(entry, metric.snapshot ? null : c.at, c.teamId);
     };
 
@@ -346,6 +352,10 @@ class QuestRules {
       const key = this.participantKey(quest, e.userId, e.teamId);
       if (key && !byKey.has(key)) byKey.set(key, []);
     }
+    // Completed stays completed: the server saves each completion when it first sees it
+    // (quest.completions: { key: completedAt }), so nothing later (losing land, a withdrawal) undoes it
+    const saved = quest.completions || {};
+    for (const key of Object.keys(saved)) if (!byKey.has(key)) byKey.set(key, []);
 
     const rows = [];
     for (const [key, list] of byKey) {
@@ -374,8 +384,9 @@ class QuestRules {
           contributors[e.userId] = { value: 0, teamId: e.teamId || null };
         }
       }
+      if (saved[key] != null && (completedAt === null || saved[key] < completedAt)) completedAt = saved[key];
       const firstAt = list.length ? (list[0].start != null ? list[0].start : list[0].at) : null;
-      const clockStart = quest.goal.clock === 'personal' ? firstAt : quest.startsAt;
+      const clockStart = quest.goal.clock === 'personal' ? (firstAt ?? quest.startsAt) : quest.startsAt;
       rows.push({
         key,
         value: total,
