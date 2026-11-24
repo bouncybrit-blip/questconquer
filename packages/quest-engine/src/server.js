@@ -125,6 +125,8 @@ function createQuestService({ db, identity, audit, settings = async () => ({}), 
           type: 'quest_enter', userId, userName: player.name || null, teamId: player.teamId || null,
           questId: quest.id, title: quest.title || null, timestamp: enteredAt
         }, context);
+        // A steps quest: the player's (or team's) first steps show at once
+        await steps.ensureProgress(quest, QuestRules.participantKey(quest, userId, player.teamId), enteredAt);
         return { entered: true, enteredAt };
       },
 

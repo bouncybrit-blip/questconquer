@@ -53,7 +53,7 @@ operation, its input and output.
   | API | Engine | Function | Operations |
   |---|---|---|---|
   | identity v1 | identity | `identity_v1` | `profile.*` (checkIn, setNickname, setPublic, share, delete), `team.*` (create, join, leave, invite, cancelInvite, respond, remove, makeCaptain, setPolicy, dissolve; organisers: adminCreate, adminDissolve, adminSetPaid), `passkey.*` (list, registerOptions, register, remove), `stepUp.options`, `stepUp.verify`, `device.*` (register, list, rename, retire), `privacy.zones`, `privacy.setZones`, `presence.update`, `presence.setVisibility`, `account.status`, `account.appeal`; organisers: `player.*` (review, suspend, unsuspend, emailStatus, setVerified, appealReply), `organiser.*` (status, list, set, remove, openEnrolment) |
-  | quests v1 | quest-engine | `quests_v1` | `entry.enter`, `entry.withdraw`; captains: `teamQuest.create`, `teamQuest.cancel`; steps quests: `steps.take`, `steps.assign`, `steps.release`, `steps.answer`, organisers `steps.define` |
+  | quests v1 | quest-engine | `quests_v1` | `entry.enter`, `entry.withdraw`; captains: `teamQuest.create`, `teamQuest.cancel`; steps quests: `steps.take`, `steps.assign`, `steps.release`, `steps.answer`, `steps.checkIn`, organisers `steps.define`, `steps.secrets` |
   | patches v1 | quest-engine | `patches_v1` | `patch.award`, `patch.remove` (organisers, by hand; the game awards the rest itself) |
   | strava v1 | territory | `strava_v1` | `connect.start`, `connect.finish`, `status`, `disconnect`, `activities.list`, `activities.route`, `activities.import` (only where Strava is set up: dev for now) |
   | audit v1 | platform | `audit_v1` | `log.page` (organisers), `client.report` and `client.key` (any player) |

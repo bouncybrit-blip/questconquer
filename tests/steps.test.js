@@ -4,7 +4,7 @@
 
 import { describe, test, expect } from 'vitest';
 import { createGameServer } from '../functions/src/server.js';
-import { StepRules, normaliseAnswer } from '@questconquer/quest-engine';
+import { StepRules, normaliseAnswer, spyHuntSteps, spyHuntMarkers } from '@questconquer/quest-engine';
 import { createLocalVault } from '@questconquer/platform/server';
 import { createFakeFirestore } from './support/fake-firestore.js';
 
@@ -277,10 +277,71 @@ describe('steps quests', () => {
     expect((await errorOf(w.op('cap', 'steps.take', { questId: 'story', stepId: 'riddle' }))).message).toMatch(/hasn't started/);
     w.setClock(0);
     await w.op('riv', 'entry.enter', { questId: 'story' });
+    expect(w.progress('story', 'team:blue').steps.riddle.openedAt).toBe(T0);   // entering during the quest opens the first steps at once
     await w.op('cap', 'steps.take', { questId: 'story', stepId: 'riddle' });
     await w.op('cap', 'steps.answer', { questId: 'story', stepId: 'riddle', answer: 'prince scumble' });
     await w.evaluate(1);
     expect(w.progress('story', 'team:blue').steps.riddle.completedAt).toBeUndefined();
     expect(w.progress('story', 'team:blue').revealed.find).toBeUndefined();
+  }));
+});
+
+describe('spy hunts (version 1, GPS)', () => {
+  const MARKERS = [{ ...place([0, 6]), name: 'The bridge', clue: 'Under the arches' }, place([1, 6]), place([2, 6])];
+
+  test('a spy hunt is a chain of steps, each revealing its own marker when it opens', () => {
+    const { steps, secrets } = spyHuntSteps(MARKERS);
+    expect(steps.map(s => [s.id, s.needs, s.by])).toEqual([['m1', [], 'team'], ['m2', ['m1'], 'team'], ['m3', ['m2'], 'team']]);
+    expect(steps[0].title).toBe('The bridge');
+    expect(secrets.m2.onOpen.markers).toEqual([{ lat: MARKERS[1].lat, lng: MARKERS[1].lng, radiusM: 40 }]);
+    expect(StepRules.validate({ id: 'q', participants: 'teams', startsAt: T0, endsAt: T0 + H }, steps, secrets)).toEqual([]);
+    expect(spyHuntMarkers(steps, StepRules.secretsOf(steps, secrets)).map(m => [m.name, m.clue || null]))
+      .toEqual([['The bridge', 'Under the arches'], ['', null], ['', null]]);
+  });
+
+  test('only the first marker shows; checking in there shows the next at once; the route completes them', inWorld(async (w) => {
+    await w.story('spy', spyHuntSteps(MARKERS));
+    expect(w.progress('spy')).toBeUndefined();                 // nothing until someone looks or it's evaluated
+    await w.evaluate(0.1);
+    let progress = w.progress('spy');
+    expect(progress.revealed.m1.open).toMatchObject({ text: 'Under the arches', markers: [expect.objectContaining({ lat: MARKERS[0].lat })] });
+    expect(progress.revealed.m2).toBeUndefined();
+
+    const there = { lat: MARKERS[0].lat + 0.0002, lng: MARKERS[0].lng };   // about 22 m off
+    expect(await w.op('ann', 'steps.checkIn', { questId: 'spy', stepId: 'm1', lat: there.lat + 0.01, lng: there.lng })).toEqual({ here: false, revealed: [] });
+    expect(await w.op('ann', 'steps.checkIn', { questId: 'spy', stepId: 'm1', ...there })).toEqual({ here: true, revealed: ['m2'] });
+    progress = w.progress('spy');
+    expect(progress.revealed.m2).toMatchObject({ early: true, open: { markers: [expect.objectContaining({ lat: MARKERS[1].lat })] } });
+    expect(progress.revealed.m3).toBeUndefined();
+    expect(progress.steps.m1.completedAt).toBeUndefined();     // not until the route shows it
+    expect((await errorOf(w.op('ann', 'steps.checkIn', { questId: 'spy', stepId: 'm2', ...there }))).message).toMatch(/isn't open/);
+
+    await w.run('ann', [[-0.1, 6], [1.1, 6]], 1);              // the first two, in one run
+    await w.evaluate(2);
+    progress = w.progress('spy');
+    expect(progress.steps.m1.completedBy).toBe('ann');
+    expect(progress.steps.m2.completedBy).toBe('ann');
+    expect(progress.revealed.m2.early).toBeUndefined();
+    expect(progress.revealed.m3.open.markers).toHaveLength(1);
+
+    await w.run('ben', [[1.9, 6], [2.1, 6]], 3);
+    await w.evaluate(4);
+    expect(w.row('spy')).toMatchObject({ value: 3, completed: true });
+    // Positions sent to check in are never logged
+    expect(JSON.stringify(w.docs('events'))).not.toContain(String(there.lat).slice(0, 8));
+  }));
+
+  test('check-ins away from the marker are limited, so a hidden place can\'t be found by trying everywhere', inWorld(async (w) => {
+    await w.story('spy', spyHuntSteps(MARKERS));
+    for (let i = 0; i < 10; i++) await w.op('ann', 'steps.checkIn', { questId: 'spy', stepId: 'm1', lat: LAT0 + i * 0.01, lng: LNG0 });
+    expect((await errorOf(w.op('ann', 'steps.checkIn', { questId: 'spy', stepId: 'm1', lat: MARKERS[0].lat, lng: MARKERS[0].lng }))).code)
+      .toBe('resource-exhausted');
+  }));
+
+  test('only an organiser reads a hunt\'s markers back', inWorld(async (w) => {
+    await w.story('spy', spyHuntSteps(MARKERS));
+    expect((await errorOf(w.op('cap', 'steps.secrets', { questId: 'spy' }))).code).toBe('permission-denied');
+    const { steps, secrets } = await w.op('olive', 'steps.secrets', { questId: 'spy' });
+    expect(spyHuntMarkers(steps, secrets)).toHaveLength(3);
   }));
 });

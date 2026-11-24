@@ -4,4 +4,4 @@ export {
 } from './quest-rules.js';
 export { questPatch, patchMonth, QUEST_LEVELS, PATCH_COLOURS } from './patches.js';
 export { CAPTAIN_QUEST_MODES, CAPTAIN_QUEST_METRICS, MAX_TEAM_QUESTS, MAX_TEAM_QUEST_DAYS, captainQuestsMode, captainQuestsAllowed, buildTeamQuest, captainQuestPrice, priceText, PRICE_PERIODS } from './team-quests.js';
-export { StepRules, normaliseAnswer, subQuestId, STEP_KINDS, STEP_BY, WRONG_ANSWERS } from './steps.js';
+export { StepRules, normaliseAnswer, subQuestId, spyHuntSteps, spyHuntMarkers, STEP_KINDS, STEP_BY, WRONG_ANSWERS, CHECK_IN_ALLOWANCE_M } from './steps.js';

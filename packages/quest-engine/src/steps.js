@@ -31,8 +31,17 @@ const STEP_KINDS = ['answer', 'activity'];
 const STEP_BY = ['assignee', 'team'];
 const MAX_STEPS = 60;
 const MAX_TEXT = 2000;
-// Wrong answers: at most this many per step in the window, then wait
+// Wrong answers (and check-ins away from the place): at most this many per step in the window, then wait.
+// For check-ins it also stops anyone finding a hidden place by trying position after position
 const WRONG_ANSWERS = { count: 10, windowMs: 10 * 60e3 };
+// A check-in counts this far beyond a marker's radius (a phone's reading is rarely exact)
+const CHECK_IN_ALLOWANCE_M = 20;
+const METRES_PER_DEGREE = 111195;
+
+const distanceM = (a, b) => {
+  const cos = Math.cos(((a.lat + b.lat) / 2) * Math.PI / 180);
+  return Math.hypot((a.lng - b.lng) * cos, a.lat - b.lat) * METRES_PER_DEGREE;
+};
 
 // The id of the quest an activity step runs as (its events are recorded under it)
 const subQuestId = (questId, stepId) => `${questId}~${stepId}`;
@@ -172,7 +181,8 @@ class StepRules {
         const openedAt = needs.length ? Math.max(...needs.map(n => n.completedAt)) : quest.startsAt;
         progress.steps[step.id] = { ...mine, openedAt, assignee: mine.assignee || null };
         const reveal = (secrets[step.id] || {}).onOpen;
-        progress.revealed[step.id] = { ...(progress.revealed[step.id] || {}), open: reveal || null };
+        const { early, ...before } = progress.revealed[step.id] || {};
+        progress.revealed[step.id] = { ...before, open: reveal || null };
         opened.push(step.id);
         more = true;
       }
@@ -236,6 +246,38 @@ class StepRules {
   }
 
   /**
+   * A check-in at an activity step's place (the player's phone says where they are): if they're
+   * there, what the steps waiting only for it reveal is shown at once, so a spy hunt's next marker
+   * appears while they're still out. The step itself is completed only by the recorded route (the
+   * 5-minute evaluation), so a faked position only shows the next marker early. Check-ins away from
+   * the place count as wrong tries, so a hidden place can't be found by trying everywhere.
+   * @returns {Object} { here, revealed: [step ids], wait }
+   */
+  static checkIn(quest, secrets, progress, stepId, position, now) {
+    const recent = ((progress.wrong || {})[stepId] || []).filter(t => now - t < WRONG_ANSWERS.windowMs);
+    if (recent.length >= WRONG_ANSWERS.count) return { here: false, revealed: [], wait: WRONG_ANSWERS.windowMs - (now - Math.min(...recent)) };
+    const markers = ((((secrets[stepId] || {}).activity || {}).map || {}).markers) || [];
+    const here = markers.some(m => distanceM(m, position) <= (m.radiusM || 30) + CHECK_IN_ALLOWANCE_M);
+    if (!here) {
+      progress.wrong = { ...(progress.wrong || {}), [stepId]: [...recent, now] };
+      return { here: false, revealed: [], wait: 0 };
+    }
+    progress.steps[stepId] = { ...progress.steps[stepId], checkedInAt: now };
+    // Steps that wait for this one and nothing else still open: reveal them early
+    const revealed = [];
+    for (const next of (quest.steps || []).filter(s => (s.needs || []).includes(stepId))) {
+      const others = (next.needs || []).filter(id => id !== stepId);
+      if (others.some(id => (progress.steps[id] || {}).completedAt == null)) continue;
+      if ((progress.revealed[next.id] || {}).open || (progress.steps[next.id] || {}).openedAt != null) continue;
+      const reveal = (secrets[next.id] || {}).onOpen;
+      if (!reveal) continue;
+      progress.revealed[next.id] = { ...(progress.revealed[next.id] || {}), open: reveal, early: true };
+      revealed.push(next.id);
+    }
+    return { here: true, revealed, wait: 0 };
+  }
+
+  /**
    * Check an answer. Wrong answers are limited (WRONG_ANSWERS); the answer itself is never stored.
    * @returns {Object} { correct, wait } wait: ms until another try is allowed, when limited
    */
@@ -246,6 +288,40 @@ class StepRules {
     if (!correct) progress.wrong = { ...(progress.wrong || {}), [stepId]: [...recent, now] };
     return { correct, wait: 0 };
   }
+}
+
+/**
+ * A spy hunt (version 1, GPS): markers in a chain, each shown only once the one before it is
+ * reached (a check-in shows it at once; the recorded route completes the step). Any teammate who
+ * entered can reach each one.
+ * @param {Array} markers - [{ lat, lng, radiusM, name, clue }] in order
+ * @param {Object} options - { modes } the activities that count (default live GPS and uploads)
+ * @returns {Object} { steps, secrets } for steps.define
+ */
+function spyHuntSteps(markers, { modes = ['gps', 'gpx'] } = {}) {
+  const steps = [];
+  const secrets = {};
+  markers.forEach((m, i) => {
+    const id = `m${i + 1}`;
+    const marker = { lat: Number(m.lat), lng: Number(m.lng), radiusM: Number(m.radiusM) || 30 };
+    steps.push({ id, title: m.name ? String(m.name) : `Marker ${i + 1}`, kind: 'activity', by: 'team', needs: i ? [`m${i}`] : [] });
+    secrets[id] = {
+      activity: { metric: 'markers', goal: { kind: 'target', target: 'all' }, map: { markers: [marker] }, rules: { modes } },
+      onOpen: { markers: [marker], ...(m.clue ? { text: String(m.clue) } : {}) }
+    };
+  });
+  return { steps, secrets };
+}
+
+// The markers of a spy hunt, back from its steps and secrets (for the organiser's builder)
+function spyHuntMarkers(steps = [], secrets = {}) {
+  return steps.map((s) => {
+    const secret = secrets[s.id] || {};
+    const marker = (((secret.activity || {}).map || {}).markers || [])[0];
+    if (!marker) return null;
+    const clue = (secret.onOpen || {}).text;
+    return { ...marker, name: /^Marker \d+$/.test(s.title) ? '' : s.title, ...(clue ? { clue } : {}) };
+  }).filter(Boolean);
 }
 
 // The steps quest's own metric: steps completed (each counts for whoever completed it, for the team
@@ -264,4 +340,4 @@ registerMetrics({
   }
 });
 
-export { StepRules, normaliseAnswer, subQuestId, STEP_KINDS, STEP_BY, WRONG_ANSWERS };
+export { StepRules, normaliseAnswer, subQuestId, spyHuntSteps, spyHuntMarkers, STEP_KINDS, STEP_BY, WRONG_ANSWERS, CHECK_IN_ALLOWANCE_M };

@@ -716,8 +716,18 @@ Spy quests (new quest type; not agreed)
   player types that message in to check in, which reveals a new message, and so on
 - Version 3, QR codes: checking in means scanning a QR code placed at the marker. The organiser
   generates and prints a code for each marker and places them all before the quest is launched
-- To work out: whether the next marker can be kept secret from the app until check-in (the server
-  would hand it out, so it can't be read early), and what happens if a QR code goes missing
+- To work out: what happens if a QR code goes missing
+- Version 1 built 24 Nov, on the steps engine: organisers pick "Spy hunt" in the quest builder and
+  place the markers in order (a name and a clue each, optional). The markers go only to the
+  server, never into the quest, and can't change once it starts. Each marker is a step any
+  teammate who entered can reach; a team sees only the first, then each next one once it reaches
+  the one before
+- Checking in (built 24 Nov): "Check in here" on the quest card sends the phone's position; at the
+  marker, the next one shows on the map at once, while the player is still out. The step itself
+  completes only when the saved activity's route passes the marker (checked every 5 minutes), so
+  a faked position only shows the next marker early. Positions are never stored or logged, and
+  10 check-ins away from a marker in 10 minutes means a wait, so a hidden place can't be found by
+  trying everywhere
 
 Steps engine (built 24 Nov; under spy hunts, story quests and relays)
 - A steps quest is a quest with the metric "steps": entries, standings, completions, outcomes and
