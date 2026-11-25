@@ -96,6 +96,7 @@ function world(people = RED) {
       clock = T0 + hours * H;
       await server.quests.evaluateAll(clock);
     },
+    quest: id => fake.get(`quests/${id}`),
     progress: (id = 'story', key = 'team:red') => fake.get(`questSteps/${id}_${key}`),
     row: (id = 'story', key = 'team:red') => (fake.get(`quests/${id}`).live?.standings || []).find(r => r.key === key)
   };
@@ -195,6 +196,60 @@ describe('steps quests', () => {
     expect((await errorOf(w.op('ann', 'steps.release', { questId: 'story', stepId: 'riddle' }))).code).toBe('permission-denied');
     await w.op('cap', 'steps.release', { questId: 'story', stepId: 'riddle' });
     expect(w.progress().steps.riddle.assignee).toBeNull();
+  }));
+
+  test('alerts: what teammates did, live and since a visit; what the player did themselves isn\'t news', inWorld(async (w) => {
+    await w.story();
+    await w.evaluate(0.1);
+    const quest = { ...w.quest('story'), id: 'story' };
+    const kinds = list => list.map(n => [n.kind, n.stepId, n.by ?? null, n.to ?? null]);
+    const visit = T0 + 0.2 * H;
+    // The riddle opened at the start
+    expect(kinds(StepRules.news(quest, w.progress(), { since: T0 - 1, userId: 'ann' }))).toEqual([['opened', 'riddle', null, null]]);
+
+    let before = structuredClone(w.progress());
+    w.setClock(0.3);
+    await w.op('cap', 'steps.assign', { questId: 'story', stepId: 'riddle', userId: 'ann' });
+    expect(kinds(StepRules.news(quest, w.progress(), { before, userId: 'ann' }))).toEqual([['assigned', 'riddle', 'cap', 'ann']]);
+    expect(StepRules.news(quest, w.progress(), { before, userId: 'cap' })).toEqual([]);   // the captain did it
+
+    before = structuredClone(w.progress());
+    w.setClock(0.4);
+    await w.op('ann', 'steps.answer', { questId: 'story', stepId: 'riddle', answer: 'prince scumble' });
+    // Ann answered (she saw it): the steps it opened are news to her; to Ben, her answer is too,
+    // then what it opened
+    expect(kinds(StepRules.news(quest, w.progress(), { before, userId: 'ann' }))).toEqual([['opened', 'find', null, null], ['opened', 'sweep', null, null]]);
+    expect(kinds(StepRules.news(quest, w.progress(), { before, userId: 'ben' }))).toEqual([
+      ['completed', 'riddle', 'ann', null], ['opened', 'find', null, null], ['opened', 'sweep', null, null]]);
+
+    w.setClock(0.5);
+    await w.op('ben', 'steps.take', { questId: 'story', stepId: 'find' });
+    w.setClock(0.6);
+    await w.op('cap', 'steps.release', { questId: 'story', stepId: 'find' });
+    // Since Ben's last visit: the answer, the steps it opened, and the captain taking his step back
+    expect(kinds(StepRules.news(quest, w.progress(), { since: visit, userId: 'ben' }))).toEqual([
+      ['completed', 'riddle', 'ann', null], ['opened', 'find', null, null], ['opened', 'sweep', null, null], ['released', 'find', 'cap', 'ben']]);
+  }));
+
+  test('alerts: a teammate\'s check-in shows the next marker; a route completes a step, even the player\'s own', inWorld(async (w) => {
+    const MARKERS = [place([0, 6]), place([1, 6]), place([2, 6])];
+    await w.story('spy', spyHuntSteps(MARKERS));
+    await w.evaluate(0.1);
+    const quest = { ...w.quest('spy'), id: 'spy' };
+    const kinds = list => list.map(n => [n.kind, n.stepId, n.by ?? null]);
+    let before = structuredClone(w.progress('spy'));
+    await w.op('ann', 'steps.checkIn', { questId: 'spy', stepId: 'm1', lat: MARKERS[0].lat, lng: MARKERS[0].lng });
+    expect(kinds(StepRules.news(quest, w.progress('spy'), { before, userId: 'ben' }))).toEqual([['shown', 'm2', 'ann']]);
+    expect(StepRules.news(quest, w.progress('spy'), { before, userId: 'ann' })).toEqual([]);   // she checked in
+    // Checked in since a visit: shown, while it's still only shown early
+    expect(kinds(StepRules.news(quest, w.progress('spy'), { since: T0 + 0.05 * H, userId: 'ben' })).filter(n => n[0] === 'shown')).toEqual([['shown', 'm2', 'ann']]);
+
+    before = structuredClone(w.progress('spy'));
+    await w.run('ann', [[-0.1, 6], [1.1, 6]], 1);
+    await w.evaluate(2);
+    // Her route completes both (news even to her: the check confirms it later); m2 was shown, m3 wasn't
+    expect(kinds(StepRules.news(quest, w.progress('spy'), { before, userId: 'ann' }))).toEqual([
+      ['completed', 'm1', 'ann'], ['completed', 'm2', 'ann'], ['opened', 'm3', null]]);
   }));
 
   test('an activity step counts only once it\'s open, and only for whoever took it', inWorld(async (w) => {

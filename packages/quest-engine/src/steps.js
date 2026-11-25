@@ -20,9 +20,13 @@
  * Players only ever see a step's reveals, copied into their own progress when they happen.
  *
  * Progress (questSteps/{questId_key}, readable by that player or team only), one per participant:
- *   { questId, key, teamId, playerId, steps: { [id]: { openedAt, assignee, assignedAt, completedAt,
- *     completedBy } }, revealed: { [id]: { open, done } }, wrong: { [id]: [times] } }
+ *   { questId, key, teamId, playerId, steps: { [id]: { openedAt, assignee, assignedAt, assignedBy,
+ *     released: { from, by, at }, checkedInAt, checkedInBy, completedAt, completedBy } },
+ *     revealed: { [id]: { open, early, done } }, wrong: { [id]: [times] } }
  * A completed step stays completed, whatever happens later.
+ *
+ * Alerts (StepRules.news): what changed in a player's or team's progress, for the app to tell them,
+ * live (comparing two copies of the progress) or since their last visit (from the times stored).
  */
 
 import { QuestRules, registerMetrics } from './quest-rules.js';
@@ -262,7 +266,7 @@ class StepRules {
    * the place count as wrong tries, so a hidden place can't be found by trying everywhere.
    * @returns {Object} { here, revealed: [step ids], wait }
    */
-  static checkIn(quest, secrets, progress, stepId, position, now) {
+  static checkIn(quest, secrets, progress, stepId, position, now, by = null) {
     const recent = ((progress.wrong || {})[stepId] || []).filter(t => now - t < WRONG_ANSWERS.windowMs);
     if (recent.length >= WRONG_ANSWERS.count) return { here: false, revealed: [], wait: WRONG_ANSWERS.windowMs - (now - Math.min(...recent)) };
     const markers = ((((secrets[stepId] || {}).activity || {}).map || {}).markers) || [];
@@ -271,7 +275,7 @@ class StepRules {
       progress.wrong = { ...(progress.wrong || {}), [stepId]: [...recent, now] };
       return { here: false, revealed: [], wait: 0 };
     }
-    progress.steps[stepId] = { ...(progress.steps[stepId] || {}), checkedInAt: now };
+    progress.steps[stepId] = { ...(progress.steps[stepId] || {}), checkedInAt: now, checkedInBy: by };
     // Steps that wait for this one and nothing else still open: reveal them early
     const revealed = [];
     for (const next of (quest.steps || []).filter(s => (s.needs || []).includes(stepId))) {
@@ -297,6 +301,52 @@ class StepRules {
     const correct = normaliseAnswer(answer) !== '' && normaliseAnswer(answer) === (secrets[stepId] || {}).answer;
     if (!correct) progress.wrong = { ...(progress.wrong || {}), [stepId]: [...recent, now] };
     return { correct, wait: 0 };
+  }
+
+  /**
+   * What changed in a player's or team's progress, for alerts. Either live, comparing the progress
+   * before and after (options.before), or since a time (options.since), from the times stored.
+   * What the player did themselves isn't news (they saw it happen), except a step completed by
+   * their activity, which the 5-minute check confirms later. A step given or taken back is news only
+   * to the player it was given to or taken from (the quest card shows who has what).
+   * @param {Object} quest - the quest, with its steps (titles and what each waits for)
+   * @param {Object} progress - the progress now
+   * @param {Object} options - { before } or { since }, and { userId } the player being told
+   * @returns {Array} [{ kind: 'opened'|'shown'|'completed'|'assigned'|'released', stepId, title,
+   *   by, to, at }] in the order they happened
+   */
+  static news(quest, progress, { before = null, since = null, userId = null } = {}) {
+    const out = [];
+    const was = id => ((before || {}).steps || {})[id] || {};
+    const wasShown = id => Boolean((((before || {}).revealed || {})[id] || {}).early);
+    const after = (t, then) => t != null && (before ? then == null : since != null && t > since);
+    for (const step of quest.steps || []) {
+      const now = (progress.steps || {})[step.id] || {};
+      const old = was(step.id);
+      const item = (kind, at, extra = {}) => out.push({ kind, stepId: step.id, title: step.title || step.id, at, ...extra });
+      const shownEarly = Boolean(((progress.revealed || {})[step.id] || {}).early);
+      // Shown early by a check-in at the step it waits for
+      const checkIn = (step.needs || []).map(id => (progress.steps || {})[id] || {}).find(n => n.checkedInAt != null) || {};
+      if (shownEarly && (before ? !wasShown(step.id) : since != null && checkIn.checkedInAt > since)) {
+        item('shown', checkIn.checkedInAt || null, { by: checkIn.checkedInBy || null });
+      }
+      // Opened (not news if it was already shown early: the player knows where it is)
+      if (after(now.openedAt, old.openedAt) && !(before ? wasShown(step.id) : false)) item('opened', now.openedAt);
+      if (after(now.completedAt, old.completedAt)) item('completed', now.completedAt, { by: now.completedBy || null });
+      if (now.assignee && now.assignedAt != null && (before ? now.assignee !== old.assignee : since != null && now.assignedAt > since)) {
+        item('assigned', now.assignedAt, { to: now.assignee, by: now.assignedBy || null });
+      }
+      const released = now.released || {};
+      if (released.at != null && !now.assignee && (before ? (old.released || {}).at !== released.at : since != null && released.at > since)) {
+        item('released', released.at, { to: released.from || null, by: released.by || null });
+      }
+    }
+    const mine = n => n.by != null && n.by === userId;
+    const answered = n => ((quest.steps || []).find(s => s.id === n.stepId) || {}).kind === 'answer';
+    return out
+      .filter(n => !['assigned', 'released'].includes(n.kind) || n.to === userId)
+      .filter(n => !(mine(n) && (n.kind !== 'completed' || answered(n))))
+      .sort((a, b) => (a.at || 0) - (b.at || 0));
   }
 }
 

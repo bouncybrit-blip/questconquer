@@ -59,13 +59,20 @@ function createQuestClient({ db, api, patchApi = null }) {
 
     // Steps quests: the player's own progress and their team's (database rules allow only these)
     subscribeMySteps({ userId, teamId }, cb) {
-      const lists = { player: [], team: [] };
-      const emit = () => cb([...lists.player, ...lists.team]);
+      // Called once both lists are in (the player's and the team's), so the first call is complete
+      const lists = { player: userId ? null : [], team: teamId ? null : [] };
+      const emit = () => {
+        if (lists.player && lists.team) cb([...lists.player, ...lists.team]);
+      };
       const listen = (field, value, slot) => (value
         ? db.collection('questSteps').where(field, '==', value).onSnapshot((snapshot) => {
           lists[slot] = docs(snapshot);
           emit();
-        }, error => console.error('Failed to load quest steps:', error))
+        }, (error) => {
+          console.error('Failed to load quest steps:', error);
+          lists[slot] = lists[slot] || [];
+          emit();
+        })
         : () => {});
       const stops = [listen('playerId', userId, 'player'), listen('teamId', teamId, 'team')];
       return () => stops.forEach(stop => stop());

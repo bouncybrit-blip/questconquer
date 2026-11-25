@@ -752,8 +752,13 @@ Steps engine (built 24 Nov; under spy hunts, story quests and relays)
     in 10 minutes, then a wait. Wrong answers never fail a step
   - Activity steps are checked with the 5-minute quest evaluation; answers complete at once
   - Nothing fails a step yet except the quest ending (open question: what makes a step fail)
-- Still to build on it: alerts (assigned, taken, opened, completed), the app's step pages, the
-  organisers' builder, patches and threads for each step, and the spy, story and relay types
+- Alerts (built 25 Nov), in the app like the other player alerts: a note while the game is open,
+  and a list in "Since your last visit". What's news: a step opening, one shown early by a
+  teammate's check-in, a step completed (and by whom), and a step given to or taken back from the
+  player. What the player did themselves isn't, except a step their route completes. Who takes
+  what is on the quest card, so a teammate taking a step isn't news. No phone notifications yet
+- Still to build on it: the organisers' builder for steps beyond spy hunts, patches and threads
+  for each step, and the story and relay types
 
 Story quests (new quest type; not agreed)
 - A quest that starts with a story and is made up of several elements

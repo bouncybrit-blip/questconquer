@@ -950,6 +950,19 @@ button.menu-btn {
     display: block;
 }
 
+/* Phones: smaller, clear of the screen's edges, one line per item */
+@media (max-width: 700px) {
+    .toast {
+        width: max-content;
+        max-width: calc(100vw - 48px - env(safe-area-inset-left) - env(safe-area-inset-right));
+        padding: 8px 12px;
+        font-size: 13px;
+        line-height: 1.35;
+        white-space: pre-line;
+        overflow-wrap: anywhere;
+    }
+}
+
 /* --- Login --- */
 
 .auth-overlay {
