@@ -314,7 +314,14 @@ describe('spy hunts (version 1, GPS)', () => {
     expect(progress.revealed.m2).toMatchObject({ early: true, open: { markers: [expect.objectContaining({ lat: MARKERS[1].lat })] } });
     expect(progress.revealed.m3).toBeUndefined();
     expect(progress.steps.m1.completedAt).toBeUndefined();     // not until the route shows it
-    expect((await errorOf(w.op('ann', 'steps.checkIn', { questId: 'spy', stepId: 'm2', ...there }))).message).toMatch(/isn't open/);
+    expect((await errorOf(w.op('ann', 'steps.checkIn', { questId: 'spy', stepId: 'm3', ...there }))).message).toMatch(/isn't open/);
+    // The one shown early can be checked in at too, before any route is saved: the next shows
+    const second = { lat: MARKERS[1].lat, lng: MARKERS[1].lng };
+    expect(await w.op('ann', 'steps.checkIn', { questId: 'spy', stepId: 'm2', ...there })).toEqual({ here: false, revealed: [] });
+    expect(await w.op('ann', 'steps.checkIn', { questId: 'spy', stepId: 'm2', ...second })).toEqual({ here: true, revealed: ['m3'] });
+    progress = w.progress('spy');
+    expect(progress.revealed.m3).toMatchObject({ early: true });
+    expect(progress.steps.m2.completedAt).toBeUndefined();
 
     await w.run('ann', [[-0.1, 6], [1.1, 6]], 1);              // the first two, in one run
     await w.evaluate(2);
