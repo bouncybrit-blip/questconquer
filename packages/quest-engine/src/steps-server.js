@@ -114,7 +114,7 @@ function createStepsService({ db, identity, audit, loadQuest }) {
         if (!StepRules.canCheckIn(progress, stepId)) throw new ApiError('failed-precondition', 'That step isn\'t open');
         const doer = StepRules.doerOf(quest, step, progress);
         if (doer !== '*' && doer !== context.uid) throw new ApiError('failed-precondition', doer ? 'A teammate has this step' : 'Take this step first');
-        const outcome = StepRules.checkIn(quest, secrets, progress, stepId, { lat: Number(lat), lng: Number(lng) }, now);
+        const outcome = StepRules.checkIn(quest, secrets, progress, stepId, { lat: Number(lat), lng: Number(lng) }, now, context.uid);
         if (!outcome.wait) tx.set(progressRef(quest.id, key), clean(progress));
         return outcome;
       });
@@ -137,7 +137,7 @@ function createStepsService({ db, identity, audit, loadQuest }) {
         if (mine.assignee && mine.assignee !== context.uid) {
           throw new ApiError('failed-precondition', 'A teammate has that step: they can give it up, or the captain can reassign it');
         }
-        if (mine.assignee !== context.uid) progress.steps[stepId] = { ...mine, assignee: context.uid, assignedAt: now };
+        if (mine.assignee !== context.uid) progress.steps[stepId] = { ...mine, assignee: context.uid, assignedAt: now, assignedBy: context.uid };
         tx.set(progressRef(quest.id, key), clean(progress));
       });
       await audit.log({ type: 'quest_step_take', userId: context.uid, questId: quest.id, stepId }, context);
@@ -159,7 +159,7 @@ function createStepsService({ db, identity, audit, loadQuest }) {
       await db.runTransaction(async (tx) => {
         const { progress } = await readProgress(tx, quest, key, now);
         if (!StepRules.isOpen(progress, stepId)) throw new ApiError('failed-precondition', 'That step isn\'t open');
-        progress.steps[stepId] = { ...progress.steps[stepId], assignee: userId, assignedAt: now };
+        progress.steps[stepId] = { ...progress.steps[stepId], assignee: userId, assignedAt: now, assignedBy: context.uid };
         tx.set(progressRef(quest.id, key), clean(progress));
       });
       await audit.log({ type: 'quest_step_assign', userId: context.uid, questId: quest.id, stepId, assignee: userId }, context);
@@ -178,7 +178,7 @@ function createStepsService({ db, identity, audit, loadQuest }) {
         if (!StepRules.isOpen(progress, stepId)) throw new ApiError('failed-precondition', 'That step isn\'t open');
         const mine = progress.steps[stepId];
         if (mine.assignee !== context.uid && !captain) throw new ApiError('permission-denied', 'Only its player or the captain can give it up');
-        progress.steps[stepId] = { ...mine, assignee: null, assignedAt: null };
+        progress.steps[stepId] = { ...mine, assignee: null, assignedAt: null, assignedBy: null, released: { from: mine.assignee || null, by: context.uid, at: now } };
         tx.set(progressRef(quest.id, key), clean(progress));
       });
       await audit.log({ type: 'quest_step_release', userId: context.uid, questId: quest.id, stepId }, context);

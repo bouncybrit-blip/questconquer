@@ -10,7 +10,7 @@ import 'leaflet/dist/leaflet.css';
 import * as turf from '@turf/turf';
 import './styles.css';
 
-import { QUEST_METRICS, QUEST_SETTLE_GRACE_MS, QuestRules, CAPTAIN_QUEST_METRICS, captainQuestsAllowed, captainQuestsMode } from '@questconquer/quest-engine';
+import { QUEST_METRICS, QUEST_SETTLE_GRACE_MS, QuestRules, StepRules, CAPTAIN_QUEST_METRICS, captainQuestsAllowed, captainQuestsMode } from '@questconquer/quest-engine';
 import { RULES, TerritoryLib, ConflictResolver, MIN_LEFTOVER_KM2, GPX, flagHolder, landLeaderboard, routeText,
     DEFAULT_CATEGORIES, activityCategories, categoryOf, minLoopKmOf, categoryFromStrava, categoryFromGpxType, RUNOFF_KINDS } from '@questconquer/territory';
 import { captainOf, validateTeamName, displayName, maxTeamSize, DEFAULT_MAX_TEAM_SIZE, PRESENCE_TIMEOUT_MS, ZONE_RADIUS_M } from '@questconquer/identity';
@@ -86,6 +86,7 @@ let patchesLoaded = false;
 let summarySince;                // the player's previous visit (from check-in), for "since your last visit"
 let ledgerLoaded = false;
 let summaryShown = false;
+let stepsLoaded = false;          // the player's steps progress is in (for "Since your last visit")
 let runoffs = [];                // runoffs this player is in (only they and their rivals can read them)
 let presence = {};               // userId -> { activeSince, activeMode, lastActiveAt }: players out now who chose to be shown to this player
 let questingCount = 0;           // how many players are out now, shown by name or not
@@ -742,13 +743,62 @@ function watchMySteps() {
     const team = myTeamId() || null;
     if (stepsWatch.team === team) return;
     stepsWatch.stop();
+    let seen = null;   // the progress last time, to tell what changed (none at first: nothing is news)
     stepsWatch = {
         team,
         stop: questClient.subscribeMySteps({ userId, teamId: team }, (list) => {
+            const before = seen;
             mySteps = list;
+            seen = new Map(list.map(p => [p.id, p]));
+            if (before) announceStepNews(list, before);
+            // Ready for "Since your last visit" once it's the player's whole progress (their team's too)
+            if (!stepsLoaded && players[userId] && stepsWatch.team === (myTeamId() || null)) {
+                stepsLoaded = true;
+                showChangesSince();
+            }
             invalidate('flags', 'panel');
         })
     };
+}
+
+// --- Step alerts: what changed in the player's or team's steps quests (StepRules.news) ---
+
+// As HTML (html: false for plain text, in a toast)
+function stepNewsText(quest, n, html = true) {
+    const esc = html ? escapeHtml : t => t;
+    const who = id => (id === userId ? 'you' : esc(playerName(id)));
+    const title = html ? `<b>${escapeHtml(n.title)}</b>` : n.title;
+    const reveal = ((myStepsProgress(quest) || {}).revealed || {})[n.stepId] || {};
+    const onMap = ((reveal.open || {}).markers || []).length ? ': it\'s on your map' : '';
+    if (n.kind === 'opened') return `🔓 ${title} is open${onMap}`;
+    if (n.kind === 'shown') return `📍 ${n.by ? `${who(n.by)} checked in, so ` : ''}${title} shows early${onMap}`;
+    if (n.kind === 'completed') return `✓ ${title} done${n.by ? ` by ${who(n.by)}` : ''}`;
+    if (n.kind === 'assigned') return `👉 ${n.by ? who(n.by) : 'The captain'} gave you ${title}`;
+    if (n.kind === 'released') return `↩️ ${n.by ? who(n.by) : 'The captain'} took back ${title}`;
+    return title;
+}
+
+// The news in each quest's progress, as [{ quest, items }]
+function stepNews(list, options) {
+    const out = [];
+    for (const progress of list) {
+        const raw = quests.find(q => q.id === progress.questId);
+        if (!raw || progress.key !== myStepsKey(raw)) continue;
+        const items = StepRules.news(raw, progress, { ...options(progress), userId });
+        if (items.length) out.push({ quest: raw, items });
+    }
+    return out;
+}
+
+// Live, while the game is open: a toast (a long list ends with "and N more")
+function announceStepNews(list, before) {
+    // Progress that's new (just entered, or the quest just started) is compared with nothing done
+    const news = stepNews(list, p => ({ before: before.get(p.id) || { steps: {}, revealed: {} } }));
+    if (!news.length) return;
+    // One line each (on a phone), under its quest's name
+    const lines = news.flatMap(({ quest, items }) => [{ text: quest.title }, ...items.map(n => ({ text: stepNewsText(quest, n, false), item: true }))]);
+    const more = lines.slice(4).filter(l => l.item).length;
+    showToast(lines.slice(0, 4).map(l => l.text).join('\n') + (more ? `\n…and ${more} more` : ''), 'quests');
 }
 
 // Pop up newly published quests once per device
@@ -2047,7 +2097,7 @@ function unseenPatches() {
 
 // Once per visit, when the check-in, the ledger and the patches are all in
 function showChangesSince() {
-    if (summaryShown || !ledgerLoaded || !patchesLoaded || summarySince === undefined) return;
+    if (summaryShown || !ledgerLoaded || !patchesLoaded || !stepsLoaded || summarySince === undefined) return;
     summaryShown = true;
     const newPatches = unseenPatches();
     markPatchesSeen();
@@ -2059,7 +2109,10 @@ function showChangesSince() {
         <h4>${title}</h4>
         <p>${p.won ? `🟢 Won ${km2(p.won)}` : ''}${p.won && p.lost ? ' · ' : ''}${p.lost ? `🔴 Lost ${km2(p.lost)}` : ''}</p>
         ${p.takers.length ? `<ul>${takerRows(p.takers)}</ul>` : ''}` : '');
+    const steps = stepNews(mySteps, () => ({ since: summarySince }))
+        .map(({ quest, items }) => `<h4>${escapeHtml(quest.title)}</h4><ul>${items.map(n => `<li>${stepNewsText(quest, n)}</li>`).join('')}</ul>`).join('');
     const body = section('You', mine) + (team ? section(`Your team, ${escapeHtml(teamName(team))} (your teammates)`, teamPart) : '')
+        + steps
         + (newPatches.length ? `<h4>New patches</h4>${tapestryHtml(newPatches, '', allPatches)}` : '');
     if (!body) return;
     $('sinceTitle').textContent = `Since your last visit (${new Date(summarySince).toLocaleString()})`;
