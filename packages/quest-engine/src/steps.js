@@ -210,6 +210,15 @@ class StepRules {
   }
 
   /**
+   * A step can be checked in at: open, or shown early by a check-in at the step before (so a team
+   * out on one activity can go marker to marker before their route is saved)
+   */
+  static canCheckIn(progress, stepId) {
+    const mine = progress.steps[stepId] || {};
+    return this.isOpen(progress, stepId) || Boolean(mine.completedAt == null && ((progress.revealed || {})[stepId] || {}).early);
+  }
+
+  /**
    * Who does a step: in a player's quest the player; a 'team' step anyone who entered; otherwise
    * whoever took it (nobody until someone does)
    * @returns {string|null|'*'} a player id, null (nobody yet), or '*' (anyone who entered)
@@ -262,12 +271,13 @@ class StepRules {
       progress.wrong = { ...(progress.wrong || {}), [stepId]: [...recent, now] };
       return { here: false, revealed: [], wait: 0 };
     }
-    progress.steps[stepId] = { ...progress.steps[stepId], checkedInAt: now };
+    progress.steps[stepId] = { ...(progress.steps[stepId] || {}), checkedInAt: now };
     // Steps that wait for this one and nothing else still open: reveal them early
     const revealed = [];
     for (const next of (quest.steps || []).filter(s => (s.needs || []).includes(stepId))) {
       const others = (next.needs || []).filter(id => id !== stepId);
       if (others.some(id => (progress.steps[id] || {}).completedAt == null)) continue;
+      // (the step before may itself be shown early: its check-in counts the same)
       if ((progress.revealed[next.id] || {}).open || (progress.steps[next.id] || {}).openedAt != null) continue;
       const reveal = (secrets[next.id] || {}).onOpen;
       if (!reveal) continue;

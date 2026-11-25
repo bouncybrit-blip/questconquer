@@ -2519,9 +2519,10 @@ function stepsSection(quest, status, entered) {
                 actions.push(`<input type="text" data-step-answer-input="${ref}" placeholder="Your answer" maxlength="200" />
                     <button class="small start" data-step-answer="${ref}">Check</button>`);
             }
-            if (mineToDo && step.kind === 'activity' && ((reveal.open || {}).markers || []).length) {
-                actions.push(`<button class="small start" data-step-checkin="${ref}">📍 Check in here</button>`);
-            }
+        }
+        // Checking in also works on a step shown early, so a team can go marker to marker in one activity
+        if (canAct && (open || (reveal.early && !done)) && mineToDo && step.kind === 'activity' && ((reveal.open || {}).markers || []).length) {
+            actions.push(`<button class="small start" data-step-checkin="${ref}">📍 Check in here</button>`);
         }
         return `<li class="step ${done ? 'done' : open ? 'open' : 'closed'}">
             <b>${escapeHtml(step.title)}</b> <span class="quest-meta">${state}${places ? ` · ${places}` : ''}</span>

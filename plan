@@ -727,7 +727,8 @@ Spy quests (new quest type; not agreed)
   completes only when the saved activity's route passes the marker (checked every 5 minutes), so
   a faked position only shows the next marker early. Positions are never stored or logged, and
   10 check-ins away from a marker in 10 minutes means a wait, so a hidden place can't be found by
-  trying everywhere
+  trying everywhere. A marker shown early can be checked in at too (fixed 24 Nov), so a team can go
+  marker to marker in one activity, before its route is saved
 
 Steps engine (built 24 Nov; under spy hunts, story quests and relays)
 - A steps quest is a quest with the metric "steps": entries, standings, completions, outcomes and

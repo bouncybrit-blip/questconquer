@@ -111,7 +111,7 @@ function createStepsService({ db, identity, audit, loadQuest }) {
       const { key } = await participantOf(quest, context.uid);
       const result = await db.runTransaction(async (tx) => {
         const { progress, secrets } = await readProgress(tx, quest, key, now);
-        if (!StepRules.isOpen(progress, stepId)) throw new ApiError('failed-precondition', 'That step isn\'t open');
+        if (!StepRules.canCheckIn(progress, stepId)) throw new ApiError('failed-precondition', 'That step isn\'t open');
         const doer = StepRules.doerOf(quest, step, progress);
         if (doer !== '*' && doer !== context.uid) throw new ApiError('failed-precondition', doer ? 'A teammate has this step' : 'Take this step first');
         const outcome = StepRules.checkIn(quest, secrets, progress, stepId, { lat: Number(lat), lng: Number(lng) }, now);
