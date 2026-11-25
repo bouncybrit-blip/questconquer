@@ -1364,10 +1364,27 @@ function watchSessionResult(sessionId) {
         lastShown = text;
     };
     territoryClient.watchSession(sessionId, ({ state, result }) => {
-        if (state === 'done') show(result.reason || 'Activity processed', result.result === 'claimed' ? 'success' : result.result === 'runoff' ? '' : 'error');
+        if (state === 'done') show(...sessionResultMessage(result));
         else if (state === 'saved-offline') show('Saved on this device. It will be submitted when you have a connection.', '');
         else show('Submitted. The server is checking your route (and, for a minute, whether anyone else finished the same ground with you)…', '');
     });
+}
+
+/**
+ * What to say about a processed activity: the claim's result, and what it did for quests. A route
+ * that claims no land (no loop) can still reach quest markers, so that isn't shown as a failure.
+ * @returns {Array} [text, message type]
+ */
+function sessionResultMessage(result) {
+    const reason = result.reason || 'Activity processed';
+    const markers = result.markersReached || 0;
+    const loops = result.loopsCompleted || 0;
+    const questPart = [markers && `${markers} quest marker${markers === 1 ? '' : 's'} reached`,
+        loops && `${loops} course loop${loops === 1 ? '' : 's'} completed`].filter(Boolean).join(', ');
+    if (result.result === 'claimed') return [questPart ? `${reason} · 📍 ${questPart}` : reason, 'success'];
+    if (result.result === 'runoff') return [questPart ? `${reason} · 📍 ${questPart}` : reason, ''];
+    if (questPart && result.result === 'rejected') return [`📍 ${questPart}. No land claimed: ${reason}`, ''];
+    return [reason, 'error'];
 }
 
 // After a reload: offer to resume an activity that was still recording, and pick up
