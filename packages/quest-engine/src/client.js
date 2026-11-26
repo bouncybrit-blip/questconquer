@@ -18,6 +18,12 @@
  *                                                     organisers (patches API)
  *   quests.admin.publish(definition) → id / .update(id, fields) / .end(id) / .remove(id)
  *                                                     organisers only (database rules check)
+ *   Steps quests (steps.js):
+ *   quests.subscribeMySteps({ userId, teamId }, cb)   cb([progress]) live: the player's and their team's
+ *                                                     progress in steps quests (what's open, revealed)
+ *   quests.steps.take / .release(questId, stepId), .assign(questId, stepId, userId),
+ *     .answer(questId, stepId, answer) → { correct, opened }, .checkIn(questId, stepId, { lat, lng }) → { here, revealed }
+ *   quests.admin.defineSteps(questId, { steps, secrets }) / .stepSecrets(questId)   organisers
  *
  * Standings, wording and validation come from QuestRules (the same code the server runs).
  */
@@ -51,6 +57,34 @@ function createQuestClient({ db, api, patchApi = null }) {
     }, error => console.error('Failed to load quest results:', error)),
     setResultHidden: (resultId, hidden) => db.collection('questResults').doc(resultId).update({ hidden: Boolean(hidden) }),
 
+    // Steps quests: the player's own progress and their team's (database rules allow only these)
+    subscribeMySteps({ userId, teamId }, cb) {
+      // Called once both lists are in (the player's and the team's), so the first call is complete
+      const lists = { player: userId ? null : [], team: teamId ? null : [] };
+      const emit = () => {
+        if (lists.player && lists.team) cb([...lists.player, ...lists.team]);
+      };
+      const listen = (field, value, slot) => (value
+        ? db.collection('questSteps').where(field, '==', value).onSnapshot((snapshot) => {
+          lists[slot] = docs(snapshot);
+          emit();
+        }, (error) => {
+          console.error('Failed to load quest steps:', error);
+          lists[slot] = lists[slot] || [];
+          emit();
+        })
+        : () => {});
+      const stops = [listen('playerId', userId, 'player'), listen('teamId', teamId, 'team')];
+      return () => stops.forEach(stop => stop());
+    },
+    steps: {
+      take: (questId, stepId) => api('steps.take', { questId, stepId }),
+      release: (questId, stepId) => api('steps.release', { questId, stepId }),
+      assign: (questId, stepId, userId) => api('steps.assign', { questId, stepId, userId }),
+      answer: (questId, stepId, answer) => api('steps.answer', { questId, stepId, answer }),
+      checkIn: (questId, stepId, { lat, lng }) => api('steps.checkIn', { questId, stepId, lat, lng })
+    },
+
     enter: questId => api('entry.enter', { questId }),
     withdraw: questId => api('entry.withdraw', { questId }),
     // A captain's quests for their own team (team-quests.js)
@@ -71,7 +105,9 @@ function createQuestClient({ db, api, patchApi = null }) {
       },
       update: (id, fields) => db.collection('quests').doc(id).update(fields),
       end: id => db.collection('quests').doc(id).update({ endsAt: Date.now() }),
-      remove: id => db.collection('quests').doc(id).delete()
+      remove: id => db.collection('quests').doc(id).delete(),
+      defineSteps: (questId, { steps, secrets }) => api('steps.define', { questId, steps, secrets }),
+      stepSecrets: questId => api('steps.secrets', { questId })
     }
   };
 }

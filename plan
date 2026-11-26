@@ -221,6 +221,8 @@ Captains' quests
 - Inside the team (Team page): what counts (distance, activities or territory gained),
   most-when-it-ends or a target, 1 day to 4 weeks, starting now; up to 5 at a time; the
   captain can cancel one
+- They belong to whoever is captain now: a new captain takes over the team's quests, whoever
+  built them (how it already works; confirmed as the rule 22 Nov)
 - Only members' activities for the team count, ranked against each other
 - Each player who takes part earns their own quest patch (upgraded for completing or
   winning; decided 30 Oct); no quest points, no team patch and no wins/losses, so they can't
@@ -297,8 +299,17 @@ Privacy
 In a public game about places, each player decides how much of where and when they play
 others can see.
 - Privacy zones: up to 3 circles (100-500 m, e.g. home, work). Land claimed inside them
-  counts for the player and their team but is never shown to anyone else and can't be taken;
-  only the player sees their zones (stored server-only)
+  counts for the player and their team but is never shown to anyone else; only the player
+  sees their zones (stored server-only)
+- Hidden edges (built 22 Nov): land is hidden up to an irregular edge 50 to 150 m outside each
+  zone's circle, so the map shows neither the circle nor where a route went in and out. The
+  server draws each zone's edge once, when it's saved, and keeps it (a new edge for every claim
+  could be averaged out); it never goes to the app. A zone kept when others change keeps its
+  edge. Its widest wave also moves the outline's middle 9 to 14 m off the zone's. Fitting a
+  circle to published land found the centre within 2 cm before, and 11 to 44 m off now
+- Rivals take private land (built 22 Nov): a rival's claim takes the player's private land
+  under it like land on the map. The player's and team's totals drop, the ledger records
+  private_loss, and the rival's message counts it with the rest of what was taken
 - Drawing a zone: press the middle and drag outwards, any size from 100 to 500 m (10 m
   steps), then save or redraw. "Add where I am now" stays, with a size choice; "middle of the
   map" is gone
@@ -448,12 +459,16 @@ Rules
 - What happens when an activity runs past 8 hours: discard or submit the first 8 hours?
   (currently discarded)
 
-Relays (see Future plans)
+Relays (see Future plans; loop relays only, as point-to-point relays were decided 22 Nov)
 - How legs are linked (a relay started by one player, teammates join it)
 - How close leg ends must meet (e.g. 10 m, as for loops)
 - The time limit for the whole relay (8 hours, or longer?)
 - Whether the minimum loop is judged on the whole loop
-- Who the land goes to (the starter, the player who closes it, or shared)
+- Team-only land (decided for relays 22 Nov) is new, as all land has a player holder today:
+  - can a member's own claim take it? (As the code stands it would, turning team land personal)
+  - can members expand from it, and does it merge with the team's other relay land?
+  - what happens to it when the team dissolves?
+  - what happens where it crosses a runner's privacy zone, as private land belongs to a player?
 - How each leg's speed check and device record apply
 
 Mass start events (see Future plans)
@@ -483,6 +498,57 @@ Fox and hounds (see Future plans)
 - Whether the course is hidden until it's run or revealed as the fox goes
 - A head start for the fox
 - Whether hounds win by finishing in time or by catching the fox
+
+Story quests (see Future plans)
+- Can the captain line someone up for an element before it opens? (The rule so far starts when it
+  opens)
+- An element that is itself a quest can be slow to open the next: results can take 5 minutes to
+  update, and leaderboard results wait for that quest to end. Is that acceptable?
+- A flag the team already holds can't be captured again: is that element already done, or stuck?
+- Keeping it secret: any signed-in player can read every quest today, so answers and later parts
+  of the story would need to be kept on the server, which would also check answers and game
+  results. Can teams that finish early, or players who change team mid-story, spoil it for the
+  rest?
+- What makes a step fail: the quest's time running out, a time limit on the step, too many wrong
+  answers, or losing a quest that is the step? Until then, can the player retry freely?
+- Asking for help: with no team chat, is a "needs help" alert to the team enough, with the talking
+  done outside the app? And in a player's story or a team of one, are there hints from the
+  organiser instead?
+- Matching by ability: does each element show what it needs (e.g. trail running, maths, sight)
+  before anyone enrols or takes it, so nobody has to tell the game about their own abilities?
+- Playing alone (a player's story, a team of one) there's nobody better to assign: do puzzles
+  built into the app work with screen readers and without colour vision, and does the organiser
+  offer another way through the rest?
+- Safety: can every puzzle and game wait until the player has stopped moving?
+- From the acceptance test (see Future plans):
+  - A missed spy tag: can the spy tag again, or does it fail the story?
+  - Elements with no patch (solving the message, earning threads) and one with several (the
+    relay's 4 legs), while the plan says each element is a patch
+  - The scenario has the captain assign every step; the decision also lets players take one
+  - Securing the location: one loop of at least 5 km around the flag. Does it count on land the
+    team already holds, or inside the runner's privacy zone? (Neither counts today)
+  - Is a patch earned before a thread sews it in?
+  - One secret place for every team gives it away once the first team's loop is on the map: a
+    different place for each team?
+  - The final answer: the cipher is solved in Part 2, so is the last one a separate "who killed
+    him" answer? Do wrong guesses have to wait?
+  - Winning: the first team to finish, or every team that finishes?
+  - How long the whole quest runs
+  - Patches are drawn from a colour and an icon: a picture made of 12 pieces needs artwork, and
+    patches are public, so the picture shows before the end
+- Threads for other activity categories (cycle, paddle and so on): what minimum?
+
+----------------------------------------------------------------
+Patches and tapestries
+----------------------------------------------------------------
+Story quests (see Future plans)
+- "The people in the story": does an element's patch go to those who worked on that element
+  (e.g. every runner in a relay), or to everyone taking part in the story? If everyone, how does
+  that fit with only getting patches for the elements they completed when the story fails?
+- Is a story that's abandoned, or cancelled by an organiser, treated like a failed one?
+- A quest earns one patch per owner today, so each element needs its own. Does the cap on patches
+  from one activity apply to them?
+- Patches are visible to every player: can their names and icons give the story away?
 
 ----------------------------------------------------------------
 Players and identity
@@ -561,6 +627,13 @@ Rules
 Relays
 - Teammates take "legs" of one loop: each runs part of it, and when the legs join up into a
   closed loop the team claims the land
+- Patches (decided 22 Nov): a relay's patch goes to the people in the relay, not the whole team
+- Land (decided 22 Nov): only the team gets a relay's land: no player holds it or is credited
+  with it (an exception to individual ownership). Threads are being considered as the record of
+  each player's leg (see Threads)
+- Point-to-point relays (decided 22 Nov): a second kind of relay, from a start to a finish through
+  checkpoints, claiming no land. Legs are run in order, each from one checkpoint to the next, with
+  the handover at the checkpoint. Each leg earns its runner a thread (see Threads)
 
 Mass start events
 - A race around a loop course, with many players recording it or importing it afterwards, all
@@ -572,14 +645,212 @@ Threads
 - Players earn threads for out-and-back or point-to-point sections, which claim no land on their
   own today
 - Threads might also be useful for tracking relay legs
+- Relay threads (decided 22 Nov): each leg of a point-to-point relay earns its runner a thread
+- Threads in a story quest (decided 22 Nov): pooled by the team for the story, and earned from
+  activities after the step opens: at least 1 km for a walk and 3 km for a run
+
+Seeing the land you claimed (possible enhancement; not agreed)
+- The map shows only who holds land now, so a claim can look smaller than the loop that made it:
+  teammates' land is cut out of it (working as intended), and rivals may have taken parts since.
+  Example: a loop on 15 Nov over a teammate's land from 24 Oct reported "teammates' land excluded",
+  and the teammate's land still shows on the map
+- Idea: pick one of your past activities and see what it claimed next to what you hold now: the
+  loop's outline, the part cut out for teammates, and what rivals have taken since (the server
+  already keeps each activity's route and every gain and loss, though not the claim's shape)
+- Not decided: where it lives (Play, Profile or Tapestries), how far back it goes, and whether
+  teammates can see each other's claims
 
 ----------------------------------------------------------------
 Quests
 ----------------------------------------------------------------
+Quest engine fixes (agreed 22 Nov): the first step, before spy, story and relay quests, which all
+use quests as their steps. One fix per branch, each with a test; the story quest acceptance test
+(tests/story-acceptance.test.js) marks those it covers as known failures until they're fixed
+- Only what's done inside the quest counts, whenever it's uploaded: a flag captured before the
+  quest starts or the player enters doesn't count, and land or flags gained before the end but
+  uploaded after it (within the 15 minutes' grace) do. Flag captures take their time from the
+  route, not from when the server processed it
+  - Decided 23 Nov: a quest's items (its markers and flags) are only there inside the quest they
+    are for: while it runs and, if it needs entry, for its entrants from when they entered.
+    Anyone else passing a marker or enclosing a flag changes nothing in that quest
+  - Built 23 Nov: flag captures and land won or lost count at the activity's finish (ledger
+    `at`); flags change hands in the order the map did; markers count by when each was passed,
+    even if the activity finished after the quest ended
+- Flag quests that count only live GPS ignore GPX uploads, as other quests do
+  - Built 23 Nov: a flag counts only for quests whose rules count the activity that won the land
+    (its mode and category). Imports still claim land, and count in quests that allow uploads
+  - Decided 23 Nov: Apple Health and Health Connect imports will count as uploaded, like GPX and
+    Strava, as the game can't check them. When they're built, the quest builder's choice
+    becomes "recorded in this app" or "imported (GPX, Strava, Apple Health, Health Connect)"
+- What a player does counts for the team they entered with: after changing team, only once they
+  enter again
+  - Built 23 Nov: an entry keeps the team it was made with. After changing team, the quest card
+    says to enter again; entering again counts for the new team from then on, and what they did
+    for the old team while entered with it still counts for that team (entry `earlier`)
+- Markers in order: a route counts if any of its passes makes the order, not only the closest pass
+  of each marker (a route passing 3, then 1, 2, 3, 4, 5 counts)
+  - Built 24 Nov: every separate pass of a marker inside the quest's dates is recorded (a
+    public quest event, like before), and markers in order use whichever passes make the order,
+    within one activity or across a team's activities. Each marker still counts once
+- Completed stays completed: each completion is saved when it happens, so a player withdrawing
+  doesn't undo it (as decided for story quests)
+  - Built 24 Nov: the server saves each completion the first time it sees it (quest
+    `completions`), so losing land or a withdrawal doesn't undo it. What a player did while
+    entered still counts after they withdraw (flags, markers, distance); nothing counts while
+    they're out; entering again keeps the earlier spell (entry `earlier`)
+- Privacy zone edges: see Privacy
+
 New game types, built on the quest engine (which already measures distance, markers in order,
 land and flags, with time limits, speed limits and live standings).
 - Fox and hounds: one runner (the fox) sets a course; the others (hounds) must follow it
   within a set time
+- Spy hunt in a story quest (decided 22 Nov): one player (the spy) tags places on a run, and
+  teammates find them. Tags must be at least 500 m apart and outside every privacy zone, and any
+  teammate can find each one. A team of one gets tags the organiser sets instead
+
+Spy quests (new quest type; not agreed)
+- Like a checkpoint course, but players see only the next marker: each one is revealed when the
+  one before it is checked in, so nobody knows the route in advance
+- Version 1, GPS: reaching a marker by GPS reveals the next one
+- Version 2, coded messages: reaching the first marker reveals a message. At the next marker the
+  player types that message in to check in, which reveals a new message, and so on
+- Version 3, QR codes: checking in means scanning a QR code placed at the marker. The organiser
+  generates and prints a code for each marker and places them all before the quest is launched
+- To work out: what happens if a QR code goes missing
+- Version 1 built 24 Nov, on the steps engine: organisers pick "Spy hunt" in the quest builder and
+  place the markers in order (a name and a clue each, optional). The markers go only to the
+  server, never into the quest, and can't change once it starts. Each marker is a step any
+  teammate who entered can reach; a team sees only the first, then each next one once it reaches
+  the one before
+- Checking in (built 24 Nov): "Check in here" on the quest card sends the phone's position; at the
+  marker, the next one shows on the map at once, while the player is still out. The step itself
+  completes only when the saved activity's route passes the marker (checked every 5 minutes), so
+  a faked position only shows the next marker early. Positions are never stored or logged, and
+  10 check-ins away from a marker in 10 minutes means a wait, so a hidden place can't be found by
+  trying everywhere. A marker shown early can be checked in at too (fixed 24 Nov), so a team can go
+  marker to marker in one activity, before its route is saved
+
+Steps engine (built 24 Nov; under spy hunts, story quests and relays)
+- A steps quest is a quest with the metric "steps": entries, standings, completions, outcomes and
+  patches work as for any quest, and its goal is every step complete
+- Each step opens when the steps it waits for are all complete (none: at the start), so several
+  can be open at once and one can wait for several. It's completed by an answer the server
+  checks, or by an activity goal (any quest metric: markers, flags, distance...) that counts
+  only from when the step opened
+- Secrets stay on the server (questSecrets): answers, activity goals and their places, and what
+  each step reveals when it opens and when it's completed. A team or player sees a reveal only
+  when it happens, in their own progress (questSteps, readable by them only)
+- Organisers define the steps through the server (steps.define), before the quest starts. No
+  builder page yet
+- Defaults (agreed 24 Nov):
+  - A step is done by whoever took it, or was given it by the captain; a step marked for the
+    team (a spy's tags) by anyone who entered, with nothing to take. In a player's quest, the
+    player does every step
+  - An activity step counts from when it opened and, for a taken step, from when it was taken;
+    given up and taken by someone else, only the new player's activity counts
+  - Answers match ignoring case, accents, spaces and punctuation; up to 10 wrong answers per step
+    in 10 minutes, then a wait. Wrong answers never fail a step
+  - Activity steps are checked with the 5-minute quest evaluation; answers complete at once
+  - Nothing fails a step yet except the quest ending (open question: what makes a step fail)
+- Alerts (built 25 Nov), in the app like the other player alerts: a note while the game is open,
+  and a list in "Since your last visit". What's news: a step opening, one shown early by a
+  teammate's check-in, a step completed (and by whom), and a step given to or taken back from the
+  player. What the player did themselves isn't, except a step their route completes. Who takes
+  what is on the quest card, so a teammate taking a step isn't news. No phone notifications yet
+- Still to build on it: the organisers' builder for steps beyond spy hunts, patches and threads
+  for each step, and the story and relay types
+
+Story quests (new quest type; not agreed)
+- A quest that starts with a story and is made up of several elements
+- An element could be:
+  - a puzzle to solve
+  - something a teammate does, such as capturing a flag or completing a quest, before handing
+    the next part on to someone else (or carrying on alone: see below)
+  - a game played on the phone or computer, to be solved before or after an activity is claimed
+  - others to come
+- Players or teams (decided 22 Nov): a story can be for a player or for a team. A team's story
+  can be accomplished by a single player, e.g. a captain who is the team's only member, so no
+  element can depend on there being a second player
+- Assigning (decided 22 Nov): in a team's story, enrolled players can assign themselves to an
+  open element, or the captain can assign it to them. The same goes for members who join the team
+  after the story has started, for any items still open
+- Changing an assignment (decided 22 Nov): until an element is complete, its player can give it
+  up and the captain can reassign it
+- Branching (decided 22 Nov): a story can branch, with several elements open at once, and an
+  element can wait for several others, e.g. two elements must both be completed before the next
+  opens
+- Elements that open later (decided 22 Nov): an element can stay closed until another is
+  complete. When it opens, the same rules apply: players assign themselves or the captain
+  assigns it
+- New captain (decided 22 Nov): if the captain changes, the new captain takes on all the roles
+  and the ownership of any team quests, story or otherwise
+- Lone captain leaving (decided 22 Nov): the team dissolves, so its story ends. Patches already
+  earned are kept
+- Taking part (decided 22 Nov): players enrol themselves first, the same as any quest, and only
+  then can they take elements or be assigned them (late joiners and captains too). Taking or
+  being assigned an element never enrols anyone
+- Changing team (decided 22 Nov): a player withdraws and enters again for the new team; only
+  what they do from then on counts for it
+- Completed stays completed (decided 22 Nov): a completed element stays complete for the team it
+  was done for, with its patch kept, even if the player who did it withdraws or changes team. So
+  each completion is saved when it happens: today's scoring works from current entries and would
+  drop it
+- Messaging (decided 22 Nov): automatic alerts when an element is assigned, taken, opened or
+  completed, in the app first and pushed later (see Player alerts). Still to build; it doesn't
+  wait for team chat
+- Getting stuck (decided 22 Nov): the player can reach out to the team for help, and the captain
+  can reassign the step if someone else can take it
+- Failing (decided 22 Nov): if a step fails, the story quest fails for that player or team
+- Everyone can play (decided 22 Nov): elements can be assigned by ability, to the best person on
+  the team for each, e.g. trail running to someone capable of it, a maths puzzle to whoever is
+  best at maths
+- Who writes them (decided 22 Nov): organisers organise the stories, puzzles and games. Captains
+  don't write them; they assign the elements
+- Where puzzles and games come from (decided 22 Nov): both of these, but not game code uploaded
+  by organisers
+  - built into the app: a set of kinds of puzzle and game, which organisers fill in with their
+    own content (story, clues, answers)
+  - made elsewhere: any web page, printed or physical puzzle that gives a code, which the player
+    types into the app
+- Games and land (decided 22 Nov): a game never affects a claim, whether it's solved before or
+  after the activity. Land is claimed as usual, and the game only completes its story element and
+  that element's patch. (Holding back a claim would run into the 48-hour limit and into rivals
+  claiming the same ground meanwhile)
+- Each element is a patch in the quest's own tapestry, and the whole quest completes that
+  tapestry (see Patches and tapestries)
+- Element patches (decided 22 Nov): an element's patch goes to the player and the people in the
+  story, relay etc., not to the whole team
+- Quest tapestry (decided 22 Nov): it's separate from the player's and team's tapestries. A
+  completed quest also earns a patch for the player and for the team
+- Failed quest's patches (decided 22 Nov): the quest's tapestry stays incomplete, and players
+  only get patches for the elements they completed (so no quest patch, not even "Took part")
+- To work out: see Open questions, under Quests and under Patches and tapestries
+
+Story quest acceptance test: "Who Killed Prince Scumble" (agreed 22 Nov)
+An automated test, run in memory like tests/server.test.js, that story quests must pass. A team
+story whose 12 patches, each sewn in with a thread, make a picture of Prince Scumble in his
+study with a steaming glass of something.
+- Part 1, all open at once: capture the flag (patch); a loop along a trail (patch); capture the
+  spy: the spy tags 3 places on a run and teammates find each within 8 hours of its tag (thread
+  and patch); a 5-checkpoint course (thread and patch)
+- Part 2, once Part 1 is complete: the captain gets a substitution cipher to assign. A spy quest
+  of 3 GPS markers that gives a secret message (thread and patch); solving the message (thread);
+  running to the place it names (thread and patch); a loop of at least 5 km around it (patch)
+- Part 3: a point-to-point relay of 4 legs from the secret place through 4 checkpoints, each leg
+  a patch and a thread; earning the rest of the threads (12 needed, 9 come from the stages);
+  entering the final answer for the last patch, which wins the quest
+- It must also show:
+  - a team of one can finish it
+  - nothing done before a step opens counts, even if uploaded later
+  - relay legs count only in order, each run from one checkpoint to the next
+  - patches go as decided under Element patches, and one player can earn several
+  - a completed step stays complete when its player withdraws
+  - no later step, answer or place can be read early, by this team or any other
+  - spy tags are never inside a privacy zone (quest markers inside one stay public, as decided
+    under Privacy)
+- Run against today's engine as 12 separate quests (22 Nov): all of them completed, but in any
+  order and by anyone. Every player and the team got all 12 patches, the team got 12 wins, and
+  each of the checks above except the first failed
 
 Multi-quest events
 - A series of quests: complete several of them to earn a larger patch
@@ -601,6 +872,7 @@ Teams
 ----------------------------------------------------------------
 Team communications
 - Team chat and messages between teammates
+- Story quests don't wait for this: they use automatic alerts (see Story quests, under Quests)
 - All team communications kept encrypted in the database
 - If kept, they must be discoverable: organisers can retrieve them for a dispute, abuse report
   or legal request (sealed like personal data and revealed with a passkey check and a reason,
@@ -613,6 +885,9 @@ Paid features
 ----------------------------------------------------------------
 Patches and tapestries
 ----------------------------------------------------------------
+- Story quest tapestries (decided 22 Nov): separate from player and team tapestries. Each element
+  of a story quest is a patch, and completing the quest completes the tapestry and earns a patch
+  for the player and the team (see Story quests, under Quests)
 - Different quests can earn different sized patches
 - Players can arrange the patches in their own tapestry the way they want
 
@@ -623,6 +898,32 @@ To fix before a real launch
 - Private details can't be recovered if a player loses both their passphrase and recovery
   code. Teammates who haven't set up private details can't receive teammate shares
 - Look-alike letters in names (F9)
+
+----------------------------------------------------------------
+Privacy
+----------------------------------------------------------------
+Privacy zone edges (agreed 22 Nov; part of the quest engine fixes, see Quests)
+- Published land is cut along the exact circle, so where a route enters and leaves a zone shows
+  on the map, and so does the circle. A zone is drawn from a click on the map rather than an
+  address, so its centre needn't be the player's home; what to hide is where they go in and out
+- Decided 22 Nov: a fixed, irregular hidden edge for each zone (built; see Built → Privacy)
+- No repair of land already published (decided 24 Nov): there are no live players yet, so
+  land in dev and QA cut along the old circles is left as it is
+
+Private land can be taken (decided 22 Nov): rivals take it like any land. Land that couldn't
+be taken would show which land is private; what matters is hiding where a player starts and
+finishes inside a zone
+- Rivals can still tell from the numbers that someone's private land lay inside their loop
+  (what they took is more than the land on the map, and totals are public), but not where
+- Claiming inside your own zone (decided 24 Nov): a player's claim inside their zone takes
+  rival land there (on the map and private) like anywhere else, and keeps it private. The aim
+  is to hide where a player starts and finishes, not that they play there: the irregular
+  hidden edge and never claiming the way to the first loop and back from the last do that.
+  The rival sees their land shrink along the route inside the zone. Built 24 Nov
+
+Markers inside privacy zones (decided 22 Nov): left as they are. A quest marker inside a zone
+still counts, and the marker event (player, marker, time) is public like any other. Hiding the
+event while the land around it is claimed would make it easier to work out whose zone it is
 
 ----------------------------------------------------------------
 Security and audit
@@ -676,6 +977,8 @@ Still to do in the summary since the player's last visit
 Push notifications
 - The same alerts sent as push notifications (e.g. "Blue Foxes took 0.4 km² of your land"), each
   kind switchable in Profile. Today there are none: new quests only show when the app is open
+- Story quest alerts (an element assigned, taken, opened or completed) come in the app first,
+  then as push (see Story quests, under Quests)
 
 ----------------------------------------------------------------
 Imports and connectors

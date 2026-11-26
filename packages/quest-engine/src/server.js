@@ -2,7 +2,8 @@
  * Quest service (server): entries, standings, points and outcomes.
  *
  * API quests v1 (operations, all for signed-in players):
- *   entry.enter { questId }    → { entered, enteredAt }   fails with details.reason 'needs-team'
+ *   entry.enter { questId }    → { entered, enteredAt }   fails with details.reason 'needs-team'; after
+ *                                changing team, entering again counts for the new team from then
  *                                                          for a team quest when the player has no team.
  *                                                          Quests open to everyone can be joined too: it
  *                                                          puts them on the player's list (activities
@@ -13,8 +14,13 @@
  *                              page allows it for the team; up to MAX_TEAM_QUESTS not yet ended
  *   teamQuest.cancel { questId } → { cancelled }   the team's captain (or whoever built it, while captain)
  *
+ * Steps quests (steps.js, steps-server.js): steps.define, steps.take, steps.assign, steps.release,
+ * steps.answer, for quests made of steps (spy hunts, story quests, relays).
+ *
  * Server-side, for the game and the scheduler:
- *   allQuests()                    every quest definition (the game checks claims and activities against them)
+ *   allQuests()                    every quest definition
+ *   questsForClaims()              those plus the activity steps of steps quests (the game checks claims
+ *                                  and activities against them)
  *   recordEvents(tx, events)       store quest events a game produced (flag captures, markers reached)
  *   evaluateAll(now)               every 5 minutes: live standings, points and outcomes written once each,
  *                                  running totals, final results 15 minutes after a quest ends
@@ -31,13 +37,15 @@
  * Who is on which team, and the running totals on players and teams, come from the identity service.
  *
  * Storage: quests/{id}, entries/{questId_userId}, questEvents/{id}, points/{id}, questOutcomes/{id},
- * questResults/{questId_userId}.
+ * questResults/{questId_userId}; for steps quests questSecrets/{questId} (server only) and
+ * questSteps/{questId_key}.
  */
 
 import { ApiError, defineApi, clean } from '@questconquer/platform';
 import { QuestRules, QUEST_METRICS, QUEST_SETTLE_GRACE_MS } from './quest-rules.js';
 import { questPatch } from './patches.js';
 import { captainQuestsAllowed, buildTeamQuest, MAX_TEAM_QUESTS } from './team-quests.js';
+import { createStepsService } from './steps-server.js';
 
 /**
  * @param {Object} deps
@@ -63,6 +71,15 @@ function createQuestService({ db, identity, audit, settings = async () => ({}), 
     return (await quests().get()).docs.map(doc => ({ id: doc.id, ...doc.data() }));
   }
 
+  // Steps quests (steps-server.js): their operations join this API, and they're evaluated with the rest
+  const steps = createStepsService({ db, identity, audit, loadQuest });
+
+  // Every quest, plus the activity steps of steps quests, for the game to check claims against
+  async function questsForClaims() {
+    const all = await allQuests();
+    return [...all, ...(await steps.claimQuests(all))];
+  }
+
   function recordEvents(tx, events) {
     for (const event of events) tx.set(db.collection('questEvents').doc(), clean(event));
   }
@@ -71,6 +88,7 @@ function createQuestService({ db, identity, audit, settings = async () => ({}), 
     name: 'quests',
     version: 1,
     operations: {
+      ...steps.operations,
       'entry.enter': async ({ questId }, context) => {
         const userId = context.uid;
         const quest = await loadQuest(questId);
@@ -89,17 +107,26 @@ function createQuestService({ db, identity, audit, settings = async () => ({}), 
         }
         const ref = db.collection('entries').doc(`${quest.id}_${userId}`);
         const existing = await ref.get();
-        if (existing.exists && existing.data().status === 'active') return { entered: true, enteredAt: existing.data().enteredAt };
+        const before = existing.exists ? existing.data() : null;
+        const was = before && before.status === 'active' ? before : null;
+        if (was && (was.teamId || null) === (player.teamId || null)) return { entered: true, enteredAt: was.enteredAt };
 
+        // Entering again after changing team or withdrawing: from now on it counts for their team now,
+        // and what they did while entered before still counts for the team they were entered with
         const enteredAt = Date.now();
+        const to = was ? enteredAt : before && before.withdrawnAt;
+        const earlier = before && to != null
+          ? [...(before.earlier || []), { teamId: before.teamId || null, from: before.enteredAt, to }] : null;
         await ref.set({
           questId: quest.id, userId, userName: player.name || null, teamId: player.teamId || null,
-          enteredAt, status: 'active', payment: { status: 'not_required' }
+          enteredAt, status: 'active', payment: { status: 'not_required' }, ...(earlier ? { earlier } : {})
         });
         await audit.log({
           type: 'quest_enter', userId, userName: player.name || null, teamId: player.teamId || null,
           questId: quest.id, title: quest.title || null, timestamp: enteredAt
         }, context);
+        // A steps quest: the player's (or team's) first steps show at once
+        await steps.ensureProgress(quest, QuestRules.participantKey(quest, userId, player.teamId), enteredAt);
         return { entered: true, enteredAt };
       },
 
@@ -163,6 +190,10 @@ function createQuestService({ db, identity, audit, settings = async () => ({}), 
       db.collection('entries').where('questId', '==', quest.id).get()
     ]);
     const records = { questEvents: data(questEvents), entries: data(entries) };
+    if (quest.metric === 'steps') {
+      records.questEvents.push(...await steps.stepEvents(quest));
+      records.questSteps = data(await db.collection('questSteps').where('questId', '==', quest.id).get());
+    }
     await Promise.all(Object.entries(sources).map(async ([name, load]) => { records[name] = await load(quest); }));
     return records;
   }
@@ -322,6 +353,7 @@ function createQuestService({ db, identity, audit, settings = async () => ({}), 
 
   async function evaluateQuest(rawQuest, now, options) {
     const records = await questRecords(QuestRules.normalize(rawQuest));
+    if (rawQuest.metric === 'steps') records.questSteps = await steps.evaluate(QuestRules.normalize(rawQuest), records, now);
     const { quest, standings, awards, outcomes, finalize } = QuestRules.settle(rawQuest, records, now, options);
     const questRef = quests().doc(quest.id);
     const trimmed = standings.slice(0, 50).map(r => ({
@@ -374,6 +406,10 @@ function createQuestService({ db, identity, audit, settings = async () => ({}), 
       identity.addTotals(tx, totals);
 
       const update = { live: clean({ updatedAt: now, standings: trimmed }) };
+      // Completed stays completed: save each completion the first time it's seen (QuestRules.standings)
+      const saved = rawQuest.completions || {};
+      const fresh = standings.filter(r => r.completed && r.completedAt != null && saved[r.key] == null);
+      if (fresh.length) update.completions = { ...saved, ...Object.fromEntries(fresh.map(r => [r.key, r.completedAt])) };
       if (finalize) {
         update.finalized = true;
         update.final = clean({ finalizedAt: now, standings: trimmed });
@@ -389,7 +425,7 @@ function createQuestService({ db, identity, audit, settings = async () => ({}), 
     logger.info('Evaluated quest', { questId: quest.id, participants: standings.length, awards: awards.length, outcomes: outcomes.length, finalize });
   }
 
-  return { api, allQuests, recordEvents, evaluateAll, evaluateQuest, onQuestDeleted, writeResults, forgetPlayer, playerFile };
+  return { api, allQuests, questsForClaims, recordEvents, evaluateAll, evaluateQuest, onQuestDeleted, writeResults, forgetPlayer, playerFile };
 }
 
 export { createQuestService };

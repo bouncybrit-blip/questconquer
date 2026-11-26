@@ -709,6 +709,38 @@ test('Capture the flag: a capture before the start sets the starting holder', ()
     assert(s.length === 1 && s[0].key === 'team:blue' && Math.round(s[0].value) === 60, JSON.stringify(s));
 });
 
+test('Capture the flag: captures change hands in the order the map did, at the time of each run', () => {
+    // Blue's run (hour 3) was uploaded at once; red's earlier run (hour 1) only at hour 4, when it took
+    // the flag from blue on the map. Red holds it from then, and its capture counts at hour 1's time.
+    const q = { id: 'q1', metric: 'flagHold', participants: 'teams', map: { flags: [{ lat: 0, lng: 0, initialHolder: null }] },
+        startsAt: T0, endsAt: T0 + 7 * 24 * HOUR };
+    const questEvents = [
+        { questId: 'q1', flagIndex: 0, holderKey: 'team:blue', teamId: 'blue', userId: 'charlie', timestamp: T0 + 3 * HOUR, processedAt: T0 + 3 * HOUR },
+        { questId: 'q1', flagIndex: 0, holderKey: 'team:red', teamId: 'red', userId: 'alice', timestamp: T0 + HOUR, processedAt: T0 + 4 * HOUR }
+    ];
+    const held = QuestRules.standings({ ...q, metric: 'flagHeldAtEnd' }, { questEvents }, T0 + 6 * HOUR);
+    assert(held.length === 1 && held[0].key === 'team:red', JSON.stringify(held));
+    const minutes = Object.fromEntries(QuestRules.standings(q, { questEvents }, T0 + 6 * HOUR).map(x => [x.key, Math.round(x.value)]));
+    assert(!minutes['team:blue'] && minutes['team:red'] === 180, JSON.stringify(minutes));
+    const caps = QuestRules.standings({ ...q, metric: 'flagCaptures' }, { questEvents }, T0 + 6 * HOUR);
+    assert(caps.find(r => r.key === 'team:red').value === 1 && caps.find(r => r.key === 'team:blue').value === 1, JSON.stringify(caps));
+});
+
+test('Capture the flag: a capture by a player who later withdrew stays in the flag\'s history', () => {
+    const q = { id: 'q1', metric: 'flagCaptures', participants: 'teams', entry: { required: true }, goal: { kind: 'target', target: 1 },
+        map: { flags: [{ lat: 0, lng: 0, initialHolder: 'team:blue' }] }, startsAt: T0, endsAt: T0 + 7 * 24 * HOUR };
+    const entries = [
+        { questId: 'q1', userId: 'alice', teamId: 'red', enteredAt: T0, status: 'active' },
+        { questId: 'q1', userId: 'bob', teamId: 'red', enteredAt: T0, status: 'withdrawn', withdrawnAt: T0 + 3 * HOUR }
+    ];
+    const questEvents = [
+        { questId: 'q1', flagIndex: 0, holderKey: 'team:red', teamId: 'red', userId: 'bob', timestamp: T0 + 2 * HOUR },
+        { questId: 'q1', flagIndex: 0, holderKey: 'team:red', teamId: 'red', userId: 'alice', timestamp: T0 + 4 * HOUR }
+    ];
+    const [row] = QuestRules.standings(q, { questEvents, entries }, T0 + 5 * HOUR);
+    assert(row.value === 1 && row.contributors.bob.value === 1 && !row.contributors.alice.value, JSON.stringify(row));   // alice's isn't a capture: red held it
+});
+
 test('Claim enclosing a flag records a capture for the credit team', () => {
     const flagAt = at(1, 1);
     const q = { ...quest('capture_flag'), startsAt: Date.now() - HOUR, endsAt: Date.now() + HOUR, flags: [{ lat: flagAt[0], lng: flagAt[1] }] };
@@ -842,6 +874,29 @@ test('Quest E: marker detection from a route (within the marker radius only)', (
     const quest = qdef({ metric: 'markers', map: { markers: [{ lat: near1[0], lng: near1[1], radiusM: 30 }, { lat: far[0], lng: far[1], radiusM: 30 }] } });
     const hits = QuestRules.markerHits(quest, route, times, 'alice', 'red');
     assert(hits.length === 1 && hits[0].markerIndex === 0 && hits[0].timestamp === 2 && hits[0].kind === 'marker', JSON.stringify(hits));
+});
+
+test('Quest E: every separate pass of a marker is a hit, so markers in order can use any of them', () => {
+    // The walk goes 0 → 2 → 0 → 2 km east. The quest's first marker is at 2 km and its second at
+    // 1 km, so the route passes second, first, second, second, first
+    const route = [...walk([0, 0], [2, 0]), ...walk([2, 0], [0, 0]).slice(1), ...walk([0, 0], [2, 0]).slice(1)];
+    const times = route.map((p, i) => T0 + i * 60000);
+    const m = ([x, y]) => ({ lat: at(x, y)[0], lng: at(x, y)[1], radiusM: 30 });
+    const quest = qdef({ metric: 'markers', participants: 'teams', goal: { kind: 'target', target: 'all' },
+        map: { markers: [m([2, 0]), m([1, 0])] }, rules: { markerOrder: 'sequential' } });   // first 2 km, then 1 km
+    const hits = QuestRules.markerHits(quest, route, times, 'alice', 'red');
+    assert(hits.map(h => h.markerIndex).join() === '1,0,1,1,0', hits.map(h => h.markerIndex).join());
+    assert(hits.every((h, i) => !i || h.timestamp >= hits[i - 1].timestamp), 'hits in route order');
+    const [row] = QuestRules.standings(quest, { questEvents: hits }, afterEnd);
+    assert(row.completed && row.value === 2, JSON.stringify(row));   // the first 2 km pass, then the later 1 km pass
+
+    // Across activities too: a teammate's later pass of marker 1 completes the order
+    const split = [hits[1], { ...hits[0], userId: 'bob', timestamp: hits[1].timestamp + 1 }];
+    const [team] = QuestRules.standings(quest, { questEvents: split }, afterEnd);
+    assert(team.completed, JSON.stringify(team));
+    // In any order, each marker still counts once
+    const [any] = QuestRules.standings({ ...quest, rules: {} }, { questEvents: hits }, afterEnd);
+    assert(any.value === 2, JSON.stringify(any));
 });
 
 test('Quest F: area held, counting only land inside the quest area', () => {

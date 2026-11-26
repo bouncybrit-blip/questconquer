@@ -950,6 +950,19 @@ button.menu-btn {
     display: block;
 }
 
+/* Phones: smaller, clear of the screen's edges, one line per item */
+@media (max-width: 700px) {
+    .toast {
+        width: max-content;
+        max-width: calc(100vw - 48px - env(safe-area-inset-left) - env(safe-area-inset-right));
+        padding: 8px 12px;
+        font-size: 13px;
+        line-height: 1.35;
+        white-space: pre-line;
+        overflow-wrap: anywhere;
+    }
+}
+
 /* --- Login --- */
 
 .auth-overlay {
@@ -1605,6 +1618,51 @@ body.audit-page {
 
 .quest-marker.reached {
     background: #16a34a;
+}
+
+/* A spy hunt's revealed places */
+.quest-marker.spy {
+    background: #b45309;
+    font-size: 13px;
+}
+
+/* Steps quests: each step on the quest card */
+.quest-card ol.steps {
+    margin: 8px 0 4px 18px;
+}
+
+.quest-card ol.steps li {
+    padding: 4px 0;
+}
+
+.quest-card ol.steps li span {
+    float: none;
+}
+
+.quest-card ol.steps li.closed {
+    opacity: 0.7;
+}
+
+.step-reveal {
+    margin: 4px 0;
+    padding: 6px 8px;
+    border-left: 3px solid #b45309;
+    background: rgba(180, 83, 9, 0.08);
+    font-size: 13px;
+}
+
+.step-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+    margin-top: 4px;
+}
+
+.step-actions input,
+.step-actions select {
+    flex: 1 1 140px;
+    min-width: 0;
 }
 
 /* Five rank lists on desktop */

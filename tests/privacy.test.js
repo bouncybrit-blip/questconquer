@@ -6,6 +6,8 @@ import { describe, test, expect, beforeAll } from 'vitest';
 import { createGameServer } from '../functions/src/server.js';
 import { createLocalVault } from '@questconquer/platform/server';
 import { createFakeFirestore } from './support/fake-firestore.js';
+import { zoneEdge, ZONE_MARGIN_M } from '@questconquer/identity';
+import { TerritoryLib } from '@questconquer/territory';
 
 const quiet = { info() {}, warn() {}, error() {} };
 const AUTH_TIME = Date.now() - 60e3;
@@ -26,12 +28,12 @@ function world() {
 
 const errorOf = promise => promise.then(() => null, error => error);
 
-// A walked 1.2 km square from (x0, 0), at 5 km/h, finished an hour ago
-function recordLoop(w, id, userId, x0 = 0) {
+// A walked 1.2 km square from (x0, 0), at 5 km/h, started `hoursAgo` (finished an hour later)
+function recordLoop(w, id, userId, x0 = 0, hoursAgo = 2) {
   const corners = [[x0, 0], [x0 + 1.2, 0], [x0 + 1.2, 1.2], [x0, 1.2], [x0, 0]];
   const pts = [];
   const ts = [];
-  let t = Date.now() - 2 * H;
+  let t = Date.now() - hoursAgo * H;
   for (let i = 0; i < corners.length - 1; i++) {
     const [ax, ay] = corners[i];
     const [bx, by] = corners[i + 1];
@@ -94,10 +96,60 @@ describe('privacy zones', () => {
     expect(file.land.privateAreaKm2).toBeCloseTo(result.privateArea, 6);
   });
 
-  test('another player\'s claim there is unaffected by Pat\'s zone', async () => {
-    await recordLoop(w, 'run2', 'kim', 0.4);
-    expect(w.get('sessions/run2').result.privateArea || 0).toBe(0);
+  // Decided 22 Nov: land that couldn't be taken would show where a zone is
+  test('a rival\'s claim there isn\'t hidden, and takes Pat\'s private land like any land', async () => {
+    const privateBefore = w.get('players/pat').privateLandKm2;
+    const scoreBefore = w.get(`teams/${teamId}`).score;
+    const shownBefore = w.docs('territories').filter(t => t.userId === 'pat').reduce((sum, t) => sum + t.area, 0);
+    await recordLoop(w, 'run2', 'kim', 0.1, 5);   // not at the same time, which would be a runoff
+    const result = w.get('sessions/run2').result;
+    expect(result.privateArea || 0).toBe(0);
     expect(w.docs('privateLand').filter(p => p.userId === 'kim')).toHaveLength(0);
+
+    const lost = -w.docs('ledger').filter(e => e.reason === 'private_loss' && e.userId === 'pat')
+      .reduce((sum, e) => sum + e.delta, 0);
+    expect(lost).toBeGreaterThan(0.005);
+    expect(w.get('players/pat').privateLandKm2).toBeCloseTo(privateBefore - lost, 6);
+    const left = w.docs('privateLand').filter(p => p.userId === 'pat').reduce((sum, p) => sum + p.area, 0);
+    expect(left).toBeCloseTo(privateBefore - lost, 6);
+    const shownLost = shownBefore - w.docs('territories').filter(t => t.userId === 'pat').reduce((sum, t) => sum + t.area, 0);
+    expect(w.get(`teams/${teamId}`).score).toBeCloseTo(scoreBefore - shownLost - lost, 6);
+    // Kim is told it was taken, counted with the land on the map, without saying which was which
+    const taken = Number(result.reason.match(/claiming ([\d.]+) km² from rival teams/)[1]);
+    expect(taken).toBeCloseTo(shownLost + lost, 2);
+    expect(result.takenFrom.every(t => t.territoryId)).toBe(true);
+  });
+
+  test('a teammate\'s claim there leaves Pat\'s private land alone', async () => {
+    w.write('players/lou', { name: 'Lou' });
+    await w.identityOp('lou', 'team.join', { teamId });
+    const privateBefore = w.get('players/pat').privateLandKm2;
+    await recordLoop(w, 'run3', 'lou', -0.6);
+    expect(w.get('sessions/run3').result.result).toBe('claimed');
+    expect(w.get('players/pat').privateLandKm2).toBeCloseTo(privateBefore, 6);
+    await w.identityOp('lou', 'team.leave');
+  });
+
+  // Decided 24 Nov: players claim their own ground inside their zones, taking rival land there
+  test('Pat\'s claim inside the zone takes the rival land there, and keeps it private', async () => {
+    await recordLoop(w, 'run4', 'pat', 0.05, 3);
+    const result = w.get('sessions/run4').result;
+    expect(result.result).toBe('claimed');
+    expect(result.privateArea).toBeGreaterThan(0.005);
+
+    // Losses beyond what the part on the map took were inside the zone
+    const lost = -w.docs('ledger').filter(e => e.claimedBy === 'pat' && e.reason === 'loss').reduce((sum, e) => sum + e.delta, 0);
+    const onMap = result.takenFrom.reduce((sum, t) => sum + t.areaLost, 0);
+    expect(lost - onMap).toBeGreaterThan(0.005);
+    expect(Number(result.reason.match(/claiming ([\d.]+) km² from rival teams/)[1])).toBeCloseTo(lost, 2);
+
+    // No rival land is left under Pat's new private land, and none of Pat's land on the map is there
+    const area = t => TerritoryLib.deserializeTerritory(t);
+    const added = w.docs('privateLand').find(p => p.userId === 'pat' && Math.abs(p.area - result.privateArea) < 1e-9);
+    for (const t of w.docs('territories')) {
+      const overlap = TerritoryLib.intersect(area(t), area(added));
+      expect(overlap ? TerritoryLib.areaKm2(overlap) : 0).toBeLessThan(0.001);
+    }
   });
 
   test('deleting the account removes the zones and private land, and takes it off the team\'s score', async () => {
@@ -186,5 +238,75 @@ describe('last visit', () => {
     const first = w.get('visits/pat').lastVisitAt;
     expect((await w.identityOp('pat', 'profile.checkIn')).previousVisitAt).toBe(first);
     expect(w.get('players/pat')).not.toHaveProperty('lastVisitAt');
+  });
+});
+
+// Land is hidden up to a zone's hidden edge, an irregular outline beyond its circle, so the map shows
+// neither the circle nor where a route went in and out (plan, Privacy: privacy zone edges)
+describe('privacy zones: hidden edges', () => {
+  // Metres east and north of a point
+  const offset = ([lng, lat], zone) => [(lng - zone.lng) * 111195 * Math.cos(zone.lat * Math.PI / 180), (lat - zone.lat) * 111195];
+
+  test('the edge wanders 50 to 150 m outside the circle, and its middle is not the zone\'s', () => {
+    for (let i = 0; i < 50; i++) {
+      const zone = { lat: 41.09, lng: -73.91, radiusM: 100 + 4 * i };
+      const ring = zoneEdge(zone).slice(0, -1).map(p => offset(p, zone));
+      const margins = ring.map(([x, y]) => Math.hypot(x, y) - zone.radiusM);
+      expect(Math.min(...margins)).toBeGreaterThanOrEqual(ZONE_MARGIN_M.min - 0.5);
+      expect(Math.max(...margins)).toBeLessThanOrEqual(ZONE_MARGIN_M.max + 0.5);
+      expect(Math.max(...margins) - Math.min(...margins)).toBeGreaterThan(30);
+      const middle = ring.reduce(([a, b], [x, y]) => [a + x / ring.length, b + y / ring.length], [0, 0]);
+      expect(Math.hypot(...middle)).toBeGreaterThan(8);
+    }
+  });
+
+  test('each zone gets its edge once, on the server only; a zone kept when saving keeps it', async () => {
+    const w = world();
+    w.write('players/pat', { name: 'Pat' });
+    const home = at(0, 0);
+    const work = at(3, 0);
+    const { zones } = await w.identityOp('pat', 'privacy.setZones', { zones: [{ lat: home[0], lng: home[1], radiusM: 200 }] });
+    expect(zones[0]).not.toHaveProperty('edge');
+    expect((await w.identityOp('pat', 'privacy.zones')).zones[0]).not.toHaveProperty('edge');
+    const edge = w.get('privacyZones/pat').zones[0].edge;
+    expect(JSON.parse(edge).length).toBeGreaterThan(60);
+
+    await w.identityOp('pat', 'privacy.setZones', { zones: [...zones, { lat: work[0], lng: work[1], radiusM: 200 }] });
+    const [kept, added] = w.get('privacyZones/pat').zones;
+    expect(kept.edge).toBe(edge);
+    expect(added.edge).toBeTruthy();
+    await w.identityOp('pat', 'privacy.setZones', { zones: [{ lat: home[0], lng: home[1], radiusM: 250 }] });
+    expect(w.get('privacyZones/pat').zones[0].edge).not.toBe(edge);   // a changed zone gets a new edge
+  });
+
+  test('a zone saved before hidden edges gets one the first time it\'s read', async () => {
+    const w = world();
+    const home = at(0, 0);
+    w.write('privacyZones/pat', { zones: [{ lat: home[0], lng: home[1], radiusM: 200, label: null }] });
+    const [zone] = await w.identity.privacyZones('pat');
+    expect(zone.edge).toBeTruthy();
+    expect(w.get('privacyZones/pat').zones[0].edge).toBe(zone.edge);
+    expect((await w.identity.privacyZones('pat'))[0].edge).toBe(zone.edge);
+  });
+
+  test('a route through a zone shows nothing within its edge: no circle, and no crossing points at it', async () => {
+    const w = world();
+    w.write('players/pat', { name: 'Pat' });
+    const middle = at(0.6, 0);   // on the loop's first side, so the route goes in and out of the zone
+    await w.identityOp('pat', 'privacy.setZones', { zones: [{ lat: middle[0], lng: middle[1], radiusM: 150 }] });
+    await recordLoop(w, 'run1', 'pat');
+    const result = w.get('sessions/run1').result;
+    expect(result.result).toBe('claimed');
+
+    const zone = { lat: middle[0], lng: middle[1] };
+    const [land] = w.docs('territories').filter(t => t.userId === 'pat');
+    const points = TerritoryLib.rings(TerritoryLib.deserializeTerritory(land)).flat().map(p => Math.hypot(...offset(p, zone)));
+    const near = points.filter(d => d < 400);
+    // Nothing published within the circle plus the smallest margin, and the cut isn't one distance
+    expect(Math.min(...points)).toBeGreaterThan(150 + ZONE_MARGIN_M.min - 1);
+    expect(Math.max(...near) - Math.min(...near)).toBeGreaterThan(5);
+    // What the edge hides beyond the circle is private land too: more than the circle alone would hide
+    const insideCircle = Math.PI * 150 ** 2 / 2 / 1e6;   // about half the circle lies inside the loop
+    expect(result.privateArea).toBeGreaterThan(insideCircle);
   });
 });

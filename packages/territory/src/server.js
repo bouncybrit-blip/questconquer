@@ -58,7 +58,7 @@ function routeKeyOf(points) {
  * @param {Object} deps
  *   db: Firestore (admin), FieldValue
  *   identity: { getPlayer(userId), getPlayers(), addTotals(tx, totals), isSuspended(userId), privacyZones(userId) }
- *   quests: { allQuests(), recordEvents(tx, events) } or null to run without quests
+ *   quests: { allQuests(), questsForClaims(), recordEvents(tx, events) } or null to run without quests
  *   audit: { log(event) }
  *   patches: the patch service (quest engine), for loop and team land patches, or null
  *   rateLimits: { allow(key, { max, windowMs }) } or null
@@ -162,7 +162,7 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
           })
           : 'unsigned';
       const [players, questList, privateZones, settings] = await Promise.all([
-        identity.getPlayers(), quests ? quests.allQuests() : [],
+        identity.getPlayers(), quests ? (quests.questsForClaims || quests.allQuests)() : [],
         identity.privacyZones ? identity.privacyZones(session.userId) : [],
         gameSettings()
       ]);
@@ -204,10 +204,15 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
         const territorySnap = await tx.get(db.collection('territories'));
         const territories = territorySnap.docs.map(readTerritory).filter(Boolean)
           .map(t => ({ ...t, userName: (players[t.userId] && players[t.userId].name) || null }));
-        const privateLand = privateZones.length
-          ? (await tx.get(db.collection('privateLand').where('userId', '==', session.userId))).docs
-            .map(doc => TerritoryLib.deserializeTerritory(doc.data())).filter(Boolean)
-          : [];
+        // Private land: the player's own (so it isn't counted twice) and everyone else's (a claim
+        // takes rivals' private land like land on the map)
+        const allPrivate = (await tx.get(db.collection('privateLand'))).docs.map(doc => {
+          const data = doc.data();
+          const parsed = TerritoryLib.deserializeTerritory(data);
+          return parsed && { id: doc.id, userId: data.userId, teamId: data.teamId || null, feature: parsed, area: data.area || 0 };
+        }).filter(Boolean);
+        const privateLand = allPrivate.filter(p => p.userId === session.userId).map(p => p.feature);
+        const othersPrivateLand = allPrivate.filter(p => p.userId !== session.userId);
 
         // A runoff one of the rivals already started, to join (read before any write)
         const runoffRefs = rivalClaims.length
@@ -220,7 +225,7 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
         const now = Date.now();
         const { outcome, writes } = ClaimEngine.evaluate({
           activity, territories, players, quests: questList, questHooks, duplicateGpx, duplicateRoute, privateZones, privateLand,
-          categories, rivalClaims, newTerritoryId: newTerritoryRef.id, now
+          othersPrivateLand, categories, rivalClaims, newTerritoryId: newTerritoryRef.id, now
         });
         applyWrites(tx, writes, newTerritoryRef, sessionId);
         if (routeRef && writes.activity && writes.activity.counted) tx.set(routeRef, { at: now });
@@ -407,7 +412,7 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
       const r = doc.data();
       const { winnerId, decidedBy } = runoffWinner(r);
       const players = await identity.getPlayers();
-      const questList = quests ? await quests.allQuests() : [];
+      const questList = quests ? await (quests.questsForClaims || quests.allQuests)() : [];
       const awarded = await db.runTransaction(async (tx) => {
         const current = await tx.get(doc.ref);
         if (!current.exists || current.data().status !== 'open') return null;
@@ -448,6 +453,10 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
     if (writes.territory) tx.set(newTerritoryRef, clean(writes.territory.data));
     if (writes.claimRecord && sessionId) tx.set(db.collection('claimRecords').doc(sessionId), clean(writes.claimRecord));
     if (writes.privateLand) tx.set(db.collection('privateLand').doc(), clean(writes.privateLand.data));
+    for (const change of writes.privateLandChanges || []) {
+      if (change.action === 'delete') tx.delete(db.collection('privateLand').doc(change.id));
+      else tx.update(db.collection('privateLand').doc(change.id), { geometry: change.geometry, area: change.area });
+    }
     for (const id of writes.deleteTerritoryIds) tx.delete(db.collection('territories').doc(id));
     for (const update of writes.updateTerritories) {
       tx.update(db.collection('territories').doc(update.id), {

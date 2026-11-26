@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Patch Quest Architecture</title>
+<!-- Made from docs/architecture-diagrams.md and docs/architecture.md (19 Nov 2026). Open in a browser;
+     the diagrams are drawn by Mermaid, loaded from jsDelivr. -->
+<style>
+  :root {
+    --bg: #f7f8fa; --panel: #ffffff; --text: #1d2330; --muted: #5b6475; --line: #dde1e8;
+    --accent: #1e3a8a; --accent-soft: #e6ecfa; --chip: #eef1f6; --code: #f1f3f7;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #12151c; --panel: #1a1f29; --text: #e6e9ef; --muted: #9aa3b5; --line: #2c3342;
+      --accent: #8fb0ff; --accent-soft: #1f2a44; --chip: #232a37; --code: #222836;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #12151c; --panel: #1a1f29; --text: #e6e9ef; --muted: #9aa3b5; --line: #2c3342;
+    --accent: #8fb0ff; --accent-soft: #1f2a44; --chip: #232a37; --code: #222836;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { padding: 28px 16px 12px; max-width: 1200px; margin: 0 auto; }
+  h1 { margin: 0 0 4px; font-size: 26px; }
+  header p { margin: 0; color: var(--muted); }
+  nav { position: sticky; top: 0; z-index: 2; background: var(--bg); border-bottom: 1px solid var(--line); }
+  nav .tabs { max-width: 1200px; margin: 0 auto; padding: 8px 16px; display: flex; gap: 6px; overflow-x: auto; }
+  nav button { flex: none; border: 1px solid var(--line); background: var(--panel); color: var(--text);
+    padding: 6px 12px; border-radius: 999px; font: inherit; font-size: 14px; cursor: pointer; }
+  nav button[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+  main { max-width: 1200px; margin: 0 auto; padding: 16px; }
+  section { display: none; }
+  section.active { display: block; }
+  h2 { font-size: 20px; margin: 8px 0 6px; }
+  .intro { color: var(--muted); max-width: 820px; margin: 0 0 16px; }
+  .diagram { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px;
+    overflow-x: auto; }
+  .diagram svg { max-width: none; height: auto; }
+  .diagram.fit svg { max-width: 100% !important; height: auto !important; }
+  .diagram svg { display: block; margin: 0 auto; }
+  .tools { display: flex; justify-content: flex-end; margin: 0 0 8px; }
+  .tools button { border: 1px solid var(--line); background: var(--panel); color: var(--muted);
+    border-radius: 8px; padding: 4px 10px; font: inherit; font-size: 13px; cursor: pointer; }
+  table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line);
+    border-radius: 12px; overflow: hidden; margin: 16px 0; font-size: 14px; }
+  th, td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  th { background: var(--accent-soft); }
+  tr:last-child td { border-bottom: none; }
+  code { background: var(--code); padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+  .chip { display: inline-block; background: var(--chip); border-radius: 6px; padding: 1px 6px; margin: 1px 2px;
+    font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .error { color: #c0392b; white-space: pre-wrap; }
+  .table-wrap { overflow-x: auto; }
+  footer { max-width: 1200px; margin: 0 auto; padding: 8px 16px 32px; color: var(--muted); font-size: 13px; }
+  @media (max-width: 700px) { h1 { font-size: 22px; } th, td { padding: 6px 8px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Patch Quest architecture</h1>
+  <p>What is built today (19 Nov 2026), drawn from the code, and what the plan would add.</p>
+</header>
+<nav><div class="tabs" role="tablist">
+  <button role="tab" data-tab="system" aria-selected="true">Whole system</button>
+  <button role="tab" data-tab="call">An API call</button>
+  <button role="tab" data-tab="engines">Engines</button>
+  <button role="tab" data-tab="apis">APIs</button>
+  <button role="tab" data-tab="wiring">Server wiring</button>
+  <button role="tab" data-tab="claim">Activity to points</button>
+  <button role="tab" data-tab="planned">Planned</button>
+</div></nav>
+<main>
+  <section id="system" class="active">
+    <h2>The whole system</h2>
+    <p class="intro">Devices run one web part (website, iPhone and Android apps). Pages use only the client
+      SDKs: live reads and a few direct writes go to Firestore; anything that needs trust goes through an API.
+      The server's services are wired together in one place and write the database.</p>
+    <div class="tools"><button data-fit>Full size</button></div>
+    <div class="diagram fit"><pre class="mermaid">flowchart TB
+    subgraph Devices[&quot;Devices&quot;]
+        direction LR
+        Web[&quot;Website&lt;br/&gt;game · admin · tester sign-up · feedback&quot;]
+        IOS[&quot;iPhone app&lt;br/&gt;Capacitor&quot;]
+        Android[&quot;Android app&lt;br/&gt;Capacitor&quot;]
+    end
+
+    subgraph App[&quot;apps/web: one web part&quot;]
+        direction LR
+        Pages[&quot;Pages&lt;br/&gt;app.js · admin/* · profile-page.js&lt;br/&gt;patches-view.js · tester-signup.js · feedback.js&quot;]
+        Services[&quot;services.js&lt;br/&gt;builds the client SDKs&quot;]
+        Native[&quot;native.js&lt;br/&gt;background GPS, native sign-in&quot;]
+    end
+
+    subgraph SDKs[&quot;Client SDKs&quot;]
+        direction LR
+        CI[&quot;identity client&quot;]
+        CQ[&quot;quest client&quot;]
+        CT[&quot;territory + Strava client&quot;]
+        CP[&quot;audit + alerts client&quot;]
+    end
+
+    subgraph Cloud[&quot;Cloud Functions&quot;]
+        direction LR
+        APIs[&quot;8 callable APIs&lt;br/&gt;identity · quests · patches · strava&lt;br/&gt;audit · pii · alerts · feedback&quot;]
+        Triggers[&quot;Triggers and schedules&lt;br/&gt;processSession · finishStaleSessions&lt;br/&gt;evaluateQuests · sealAuditLog · audit watchers&quot;]
+        Server[&quot;createGameServer&lt;br/&gt;the engines&#x27; services, wired together&quot;]
+    end
+
+    subgraph Firebase[&quot;Firebase: dev and QA projects&quot;]
+        direction LR
+        Hosting[&quot;Hosting&quot;]
+        Auth[&quot;Auth&quot;]
+        DB[(&quot;Firestore&quot;)]
+        KMS[&quot;Cloud KMS&lt;br/&gt;PII key&quot;]
+        Bucket[(&quot;Audit bucket&lt;br/&gt;locked copy&quot;)]
+    end
+
+    Strava([&quot;Strava&quot;])
+    Mail([&quot;SMTP mail&lt;br/&gt;tester feedback emails&quot;])
+
+    Devices --&gt; App
+    IOS -.-&gt; Native
+    Android -.-&gt; Native
+    Pages --&gt; Services --&gt; SDKs
+    SDKs --&gt;|&quot;live listeners and a few direct writes&lt;br/&gt;(route uploads, own private details, organiser edits)&quot;| DB
+    SDKs --&gt;|&quot;API calls&quot;| APIs
+    SDKs --&gt; Auth
+    Hosting -.-&gt;|&quot;serves&quot;| App
+    APIs --&gt; Server
+    Triggers --&gt; Server
+    Server --&gt; DB
+    Server --&gt; KMS
+    Server --&gt; Bucket
+    Server &lt;--&gt; Strava
+    Server --&gt; Mail
+    DB --&gt;|&quot;sessions/{id} written&quot;| Triggers
+</pre></div>
+  </section>
+
+  <section id="call">
+    <h2>How an API call travels</h2>
+    <p class="intro">Every API goes through the same steps, whichever engine it belongs to.</p>
+    <div class="tools"><button data-fit>Full size</button></div>
+    <div class="diagram fit"><pre class="mermaid">sequenceDiagram
+    autonumber
+    participant Page as Page (app.js, admin…)
+    participant SDK as Client SDK
+    participant Kit as createApiClient (platform)
+    participant Fn as Callable function, e.g. identity_v1
+    participant Guard as guardApi (platform)
+    participant Op as Engine operation, e.g. team.join
+    participant DB as Firestore
+    participant Audit as Audit service
+
+    Page-&gt;&gt;SDK: identity.joinTeam(teamId)
+    SDK-&gt;&gt;Kit: api(&#x27;identity&#x27;, 1).call(&#x27;team.join&#x27;, payload)
+    Kit-&gt;&gt;Fn: Firebase callable, with the sign-in token (and App Check once enforced)
+    Fn-&gt;&gt;Guard: payload, { uid }
+    Guard-&gt;&gt;Guard: assertActive (suspended players are refused)&lt;br/&gt;assertWithinLimits (rate limits)
+    Guard-&gt;&gt;Op: run the operation
+    Op-&gt;&gt;DB: read and write in a transaction
+    Op-&gt;&gt;Audit: log the event (sealed, hash-chained every 5 min)
+    Op--&gt;&gt;Page: result, or an ApiError code (not-found, failed-precondition…)
+</pre></div>
+  </section>
+
+  <section id="engines">
+    <h2>Each engine: its API, client, service and data</h2>
+    <p class="intro">Each engine has three faces: pure rules (<code>index.js</code>), a client SDK
+      (<code>client.js</code>) and a server service (<code>server.js</code>). Arrows between engines show who
+      calls whom. It is large: use Full size to read it, and scroll sideways.</p>
+    <div class="tools"><button data-fit>Full size</button></div>
+    <div class="diagram fit"><pre class="mermaid">flowchart LR
+    subgraph IDENTITY[&quot;packages/identity&quot;]
+        direction TB
+        I_API[&quot;&lt;b&gt;identity_v1&lt;/b&gt;&lt;br/&gt;profile.* checkIn, setNickname, setPublic, share, delete&lt;br/&gt;team.* create, join, leave, invite, cancelInvite, respond,&lt;br/&gt;remove, makeCaptain, setPolicy, dissolve, admin*&lt;br/&gt;passkey.* · stepUp.* · device.* · privacy.* · presence.*&lt;br/&gt;player.* review, suspend, setVerified… · account.* · organiser.*&quot;]
+        I_SVC[&quot;createIdentityService&lt;br/&gt;getPlayer · addTotals · requireOrganiser&lt;br/&gt;isSuspended · privacyZones · verifyActivitySignature&lt;br/&gt;hooks: onAccountDelete · onPlayerFile · onTeamJoined&quot;]
+        I_RULES[&quot;rules: names.js (wording) · teams.js&lt;br/&gt;organiser-roles.js · private-vault.js (device encryption)&quot;]
+        I_DB[(&quot;players · identityPrivate · teams · invites&lt;br/&gt;admins · passkeys · stepUpGrants · privacyZones&lt;br/&gt;presence · suspensions · verifiedAccounts&quot;)]
+        I_API --&gt; I_SVC --&gt; I_DB
+        I_RULES -.-&gt; I_SVC
+    end
+
+    subgraph QUEST[&quot;packages/quest-engine&quot;]
+        direction TB
+        Q_API[&quot;&lt;b&gt;quests_v1&lt;/b&gt;&lt;br/&gt;entry.enter · entry.withdraw&lt;br/&gt;teamQuest.create · teamQuest.cancel&quot;]
+        P_API[&quot;&lt;b&gt;patches_v1&lt;/b&gt;&lt;br/&gt;patch.award · patch.remove&lt;br/&gt;(organisers, by hand)&quot;]
+        Q_SVC[&quot;createQuestService&lt;br/&gt;evaluateAll (every 5 min) · recordEvents&lt;br/&gt;allQuests&quot;]
+        P_SVC[&quot;createPatchService&lt;br/&gt;award · forget&quot;]
+        Q_RULES[&quot;rules: quest-rules.js (metrics, goals, validate,&lt;br/&gt;registerMetrics)&lt;br/&gt;team-quests.js · patches.js&quot;]
+        Q_DB[(&quot;quests · entries · questEvents&lt;br/&gt;points · questOutcomes · patches&quot;)]
+        Q_API --&gt; Q_SVC --&gt; Q_DB
+        P_API --&gt; P_SVC --&gt; Q_DB
+        Q_RULES -.-&gt; Q_SVC
+    end
+
+    subgraph TERRITORY[&quot;packages/territory&quot;]
+        direction TB
+        S_API[&quot;&lt;b&gt;strava_v1&lt;/b&gt; (dev only)&lt;br/&gt;connect.start · connect.finish · status · disconnect&lt;br/&gt;activities.list · activities.route · activities.import&quot;]
+        T_SVC[&quot;createTerritoryService&lt;br/&gt;processSession · finishStaleSessions&lt;br/&gt;resolveRunoffs · questRecordSources&lt;br/&gt;forgetPlayer · playerFile&quot;]
+        S_SVC[&quot;createStravaService&quot;]
+        T_RULES[&quot;rules: claim-engine.js · conflict-resolver.js&lt;br/&gt;territory-lib.js (Turf) · runoffs.js · gpx.js&lt;br/&gt;route-signature.js · leaderboard.js · patches.js&quot;]
+        PLUGIN[&quot;quest-plugin.js&lt;br/&gt;metrics: land gained, land held,&lt;br/&gt;flag captures, flag hold time, markers&quot;]
+        T_DB[(&quot;territories · ledger · activities · conflicts&lt;br/&gt;sessions + chunks · runoffs · privateLand&lt;br/&gt;claimRecords · settings · stravaLinks&quot;)]
+        S_API --&gt; S_SVC --&gt; T_DB
+        T_SVC --&gt; T_DB
+        T_RULES -.-&gt; T_SVC
+    end
+
+    subgraph PLATFORM[&quot;packages/platform&quot;]
+        direction TB
+        A_API[&quot;&lt;b&gt;audit_v1&lt;/b&gt;&lt;br/&gt;log.page · client.report&lt;br/&gt;client.key&quot;]
+        PII_API[&quot;&lt;b&gt;pii_v1&lt;/b&gt; (runs as pii-reveal)&lt;br/&gt;reveal · appLog.open&quot;]
+        AL_API[&quot;&lt;b&gt;alerts_v1&lt;/b&gt;&lt;br/&gt;alert.update&quot;]
+        F_API[&quot;&lt;b&gt;feedback_v1&lt;/b&gt; (public)&lt;br/&gt;tester.signUp · run.get&lt;br/&gt;response.submit&quot;]
+        KIT[&quot;api.js: defineApi · toCallable · guardApi&lt;br/&gt;rate-limit.js · change-intents.js&lt;br/&gt;content-rules.js · sealed-log.js&quot;]
+        A_SVC[&quot;createAuditService&lt;br/&gt;log · sealPending · eventsFor&quot;]
+        AL_SVC[&quot;createAlertService&lt;br/&gt;raise · aboutPlayer&quot;]
+        F_SVC[&quot;createFeedbackService&lt;br/&gt;testers, runs, emails&quot;]
+        VAULT[&quot;vault.js&lt;br/&gt;KMS-sealed personal data&quot;]
+        P_DB[(&quot;events · auditChain · appLogs · alerts&lt;br/&gt;testers · testerRuns · testerFeedback&lt;br/&gt;+ audit bucket&quot;)]
+        A_API --&gt; A_SVC
+        PII_API --&gt; A_SVC
+        AL_API --&gt; AL_SVC
+        F_API --&gt; F_SVC
+        A_SVC --&gt; VAULT
+        F_SVC --&gt; VAULT
+        A_SVC --&gt; P_DB
+        AL_SVC --&gt; P_DB
+        F_SVC --&gt; P_DB
+    end
+
+    T_SVC --&gt;|&quot;players, teams, team land score,&lt;br/&gt;privacy zones, signatures&quot;| I_SVC
+    T_SVC --&gt;|&quot;flag captures, markers,&lt;br/&gt;activity quest events&quot;| Q_SVC
+    T_SVC --&gt;|&quot;claim and team patches&quot;| P_SVC
+    Q_SVC --&gt;|&quot;player&#x27;s team, add quest points&quot;| I_SVC
+    Q_SVC --&gt;|&quot;quest patches&quot;| P_SVC
+    PLUGIN --&gt;|&quot;registerMetrics&quot;| Q_RULES
+    Q_SVC --&gt;|&quot;reads activities, ledger,&lt;br/&gt;territories (questRecordSources)&quot;| T_SVC
+    I_SVC --&gt;|&quot;log events&quot;| A_SVC
+    Q_SVC --&gt;|&quot;log events&quot;| A_SVC
+    T_SVC --&gt;|&quot;log events&quot;| A_SVC
+    A_SVC --&gt;|&quot;events that need a look&quot;| AL_SVC
+    I_SVC --&gt;|&quot;questionable names&quot;| AL_SVC
+</pre></div>
+  </section>
+
+  <section id="apis">
+    <h2>The 8 APIs</h2>
+    <p class="intro">Each is one callable Cloud Function named <code>&lt;name&gt;_v&lt;version&gt;</code>, wrapped
+      by <code>guardApi</code>: suspended players are refused and rate limits apply before any operation runs.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Function</th><th>Engine</th><th>Operations</th><th>Who</th></tr></thead>
+      <tbody>
+        <tr><td><code>identity_v1</code></td><td>identity</td><td><span class="chip">profile.checkIn</span> <span class="chip">profile.setNickname</span> <span class="chip">profile.setPublic</span> <span class="chip">profile.share</span> <span class="chip">profile.delete</span> <span class="chip">team.create</span> <span class="chip">team.join</span> <span class="chip">team.leave</span> <span class="chip">team.invite</span> <span class="chip">team.cancelInvite</span> <span class="chip">team.respond</span> <span class="chip">team.remove</span> <span class="chip">team.makeCaptain</span> <span class="chip">team.setPolicy</span> <span class="chip">team.dissolve</span> <span class="chip">team.adminCreate</span> <span class="chip">team.adminDissolve</span> <span class="chip">team.adminSetPaid</span> <span class="chip">passkey.list</span> <span class="chip">passkey.registerOptions</span> <span class="chip">passkey.register</span> <span class="chip">passkey.remove</span> <span class="chip">stepUp.options</span> <span class="chip">stepUp.verify</span> <span class="chip">device.register</span> <span class="chip">device.list</span> <span class="chip">device.rename</span> <span class="chip">device.retire</span> <span class="chip">privacy.zones</span> <span class="chip">privacy.setZones</span> <span class="chip">presence.update</span> <span class="chip">presence.setVisibility</span> <span class="chip">account.status</span> <span class="chip">account.appeal</span> <span class="chip">player.review</span> <span class="chip">player.suspend</span> <span class="chip">player.unsuspend</span> <span class="chip">player.emailStatus</span> <span class="chip">player.setVerified</span> <span class="chip">player.appealReply</span> <span class="chip">organiser.status</span> <span class="chip">organiser.list</span> <span class="chip">organiser.set</span> <span class="chip">organiser.remove</span> <span class="chip">organiser.openEnrolment</span></td><td>players; <code>player.*</code>, <code>organiser.*</code> and <code>team.admin*</code> organisers</td></tr>
+        <tr><td><code>quests_v1</code></td><td>quest-engine</td><td><span class="chip">entry.enter</span> <span class="chip">entry.withdraw</span> <span class="chip">teamQuest.create</span> <span class="chip">teamQuest.cancel</span></td><td>players; <code>teamQuest.*</code> captains</td></tr>
+        <tr><td><code>patches_v1</code></td><td>quest-engine</td><td><span class="chip">patch.award</span> <span class="chip">patch.remove</span></td><td>organisers (the game awards the rest itself)</td></tr>
+        <tr><td><code>strava_v1</code></td><td>territory</td><td><span class="chip">connect.start</span> <span class="chip">connect.finish</span> <span class="chip">status</span> <span class="chip">disconnect</span> <span class="chip">activities.list</span> <span class="chip">activities.route</span> <span class="chip">activities.import</span></td><td>players; only where Strava is set up (dev)</td></tr>
+        <tr><td><code>audit_v1</code></td><td>platform</td><td><span class="chip">log.page</span> <span class="chip">client.report</span> <span class="chip">client.key</span></td><td><code>log.page</code> organisers; reports any player</td></tr>
+        <tr><td><code>pii_v1</code></td><td>platform</td><td><span class="chip">reveal</span> <span class="chip">appLog.open</span></td><td>organisers with a passkey grant and a reason; runs as <code>pii-reveal</code></td></tr>
+        <tr><td><code>alerts_v1</code></td><td>platform</td><td><span class="chip">alert.update</span></td><td>organisers</td></tr>
+        <tr><td><code>feedback_v1</code></td><td>platform</td><td><span class="chip">tester.signUp</span> <span class="chip">run.get</span> <span class="chip">response.submit</span></td><td>public (tester pages); no App Check</td></tr>
+      </tbody>
+    </table></div>
+    <h2>Triggers and schedules</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Function</th><th>Runs</th><th>Does</th></tr></thead>
+      <tbody>
+        <tr><td><code>processSession</code></td><td>each write to <code>sessions/{id}</code></td><td>a finished activity becomes a claim; a tester's new run gets its feedback email</td></tr>
+        <tr><td><code>finishStaleSessions</code></td><td>every 15 min</td><td>one-off conversions, abandoned and unprocessed activities, runoffs, old rate-limit counters</td></tr>
+        <tr><td><code>evaluateQuests</code></td><td>every 5 min</td><td>quest standings, points, outcomes and quest patches</td></tr>
+        <tr><td><code>sealAuditLog</code></td><td>every 5 min</td><td>hash-chains new audit events and copies them to the locked bucket</td></tr>
+        <tr><td><code>audit*Changes</code></td><td>writes to quests, settings, players, admins, passkeys, verifiedAccounts, suspensions</td><td>records direct database edits with who made them</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="wiring">
+    <h2>How the server wires the engines together</h2>
+    <p class="intro"><code>functions/src/server.js</code> (<code>createGameServer</code>) builds every service, then
+      connects them. Engines never import each other's services; they are handed in here.</p>
+    <div class="tools"><button data-fit>Full size</button></div>
+    <div class="diagram fit"><pre class="mermaid">flowchart TB
+    START([&quot;createGameServer({ db, vault, bucket, authAdmin, mailer, strava })&quot;])
+
+    START --&gt; PLUG[&quot;installTerritoryQuests()&lt;br/&gt;game metrics into the quest engine&quot;]
+    PLUG --&gt; AUD[&quot;audit = createAuditService&quot;]
+    AUD --&gt; ALR[&quot;alerts = createAlertService&quot;]
+    ALR --&gt; CHG[&quot;changeIntents = createChangeIntents&quot;]
+    CHG --&gt; IDN[&quot;identity = createIdentityService&quot;]
+    IDN --&gt; LINK[&quot;audit.useIdentity · audit.useAlerts · alerts.useAudit&quot;]
+    LINK --&gt; PAT[&quot;patches = createPatchService&quot;]
+    PAT --&gt; QST[&quot;quests = createQuestService({ identity, patches, sources })&quot;]
+    QST --&gt; RL[&quot;rateLimits = createRateLimiter&quot;]
+    RL --&gt; TER[&quot;territory = createTerritoryService({ identity, quests, patches, rateLimits })&quot;]
+    TER --&gt; SRC[&quot;sources ← territory.questRecordSources&quot;]
+    SRC --&gt; MISC[&quot;changes = createChangeAuditor&lt;br/&gt;feedback = createFeedbackService&lt;br/&gt;strava = createStravaService (if configured)&quot;]
+    MISC --&gt; HOOKS
+
+    subgraph HOOKS[&quot;Identity hooks&quot;]
+        direction LR
+        H1[&quot;onAccountDelete →&lt;br/&gt;territory.forgetPlayer · quests.forgetPlayer&lt;br/&gt;patches.forget · audit.forgetAppLogs&lt;br/&gt;strava.forgetPlayer&quot;]
+        H2[&quot;onPlayerFile (organiser review) →&lt;br/&gt;quests · territory · strava&lt;br/&gt;audit trail · alerts&quot;]
+        H3[&quot;onTeamJoined →&lt;br/&gt;patches.award first-team&quot;]
+    end
+
+    HOOKS --&gt; GUARD[&quot;guardApi on every API:&lt;br/&gt;identity.assertActive + rateLimits.assertWithinLimits&quot;]
+    GUARD --&gt; EXPORT([&quot;functions/src/index.js exports them:&lt;br/&gt;identity_v1 · quests_v1 · patches_v1 · strava_v1&lt;br/&gt;audit_v1 · pii_v1 · alerts_v1 · feedback_v1&lt;br/&gt;processSession · finishStaleSessions · evaluateQuests&lt;br/&gt;sealAuditLog · audit*Changes&quot;])
+</pre></div>
+  </section>
+
+  <section id="claim">
+    <h2>From a finished activity to land, patches and quest points</h2>
+    <p class="intro">Players' devices only record and upload GPS; the server makes every claim.</p>
+    <div class="tools"><button data-fit>Full size</button></div>
+    <div class="diagram fit"><pre class="mermaid">sequenceDiagram
+    autonumber
+    actor Player
+    participant Phone as App (app.js / native.js)
+    participant DB as Firestore
+    participant PS as processSession (territory)
+    participant ID as identity service
+    participant CE as ClaimEngine + ConflictResolver
+    participant PA as patches service
+    participant QS as quest service
+    participant AU as audit service
+    participant EQ as evaluateQuests (every 5 min)
+
+    Player-&gt;&gt;Phone: start, walk or run a loop, finish
+    Phone-&gt;&gt;DB: sessions/{id} + route chunks (works offline)
+    Phone-&gt;&gt;DB: status → finished
+    DB-&gt;&gt;PS: sessions/{id} written
+    PS-&gt;&gt;ID: suspended? verified? signature, players, privacy zones
+    PS-&gt;&gt;PS: rate limit, wait the runoff window for anyone finishing together
+    PS-&gt;&gt;CE: route + current land + quests
+    CE--&gt;&gt;PS: claim: teammates&#x27; land cut out, rivals&#x27; land taken,&lt;br/&gt;drift kept by the holder, contested ground
+    PS-&gt;&gt;DB: one transaction: territories, ledger, activities,&lt;br/&gt;conflicts, claimRecords, runoffs, team totals
+    PS-&gt;&gt;AU: activity_finish (and runoff_started)
+    PS-&gt;&gt;QS: flag captures, markers reached, activity events
+    PS-&gt;&gt;PA: claim and team patches
+    Note over DB,Phone: the map and scores update live through the listeners
+    EQ-&gt;&gt;QS: evaluateAll
+    QS-&gt;&gt;PS: questRecordSources: activities, ledger, territories since each start
+    QS-&gt;&gt;DB: standings, points, outcomes, quest patches
+    QS-&gt;&gt;ID: addTotals (quest points)
+</pre></div>
+  </section>
+
+  <section id="planned">
+    <h2>Planned</h2>
+    <p class="intro">What the plan (section 3) would change in this architecture. None of it is built.</p>
+    <div class="table-wrap"><table><thead><tr><th>Area</th><th>Planned</th><th>Where it would go</th></tr></thead><tbody><tr><td>Server efficiency (batch 3, agreed)</td><td>Quest scoring loads only the records each metric needs, once per run; standings are written only when they change; the checks before each API call run side by side; game settings are read once per claim</td><td>quest service, <code>guardApi</code>, territory service</td></tr><tr><td>Scale (before a real launch)</td><td>Clients stop downloading every territory, ledger entry and activity; claims stop reading every territory, player and quest; recording stops starting a function every minute</td><td>client SDKs, territory service, sessions</td></tr><tr><td>Security (before a real launch)</td><td>Enforce App Check (needs reCAPTCHA Enterprise, Play Integrity and App Attest in both apps); GPS spoofing remains open; a Content-Security-Policy; lock the audit bucket&#x27;s retention</td><td><code>functions/src/index.js</code>, the apps, hosting</td></tr><tr><td>New quest types</td><td>Fox and hounds; spy quests (only the next marker shown; GPS, coded-message and QR-code versions, with the server handing out each marker); series of quests and tapestry quests</td><td>quest engine metrics, plus a game plugin</td></tr><tr><td>Rules</td><td>Relays, mass-start events, threads, and seeing the land each activity claimed</td><td>territory rules and service</td></tr><tr><td>Payments</td><td>Paid quest entry and captains&#x27; quests (each entry already has a <code>payment</code> record)</td><td>quest engine, a payment provider</td></tr><tr><td>Teams</td><td>Team chat, encrypted and sealed like personal data</td><td>likely a new engine or identity</td></tr><tr><td>Alerts</td><td>The &quot;since your last visit&quot; summary (team news, quest results) and push notifications</td><td>identity (<code>visits</code>), a push service</td></tr><tr><td>Imports</td><td>Apple Health, Health Connect and social connectors (routes only, no health data)</td><td>territory, like Strava</td></tr><tr><td>Audit</td><td>Choose which categories are audited; archive old events and recover them with the chain intact</td><td>audit service</td></tr><tr><td>REST</td><td>Serve the same APIs over HTTP (<code>toHttp</code>)</td><td>platform API kit</td></tr></tbody></table></div>
+  </section>
+</main>
+<footer>Source: docs/architecture.md and docs/architecture-diagrams.md in the repository.</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js"></script>
+<script>
+  const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+  mermaid.initialize({
+    startOnLoad: false, securityLevel: 'loose', theme: dark ? 'dark' : 'default',
+    flowchart: { htmlLabels: true, curve: 'basis', useMaxWidth: false, subGraphTitleMargin: { top: 4, bottom: 16 } },
+    sequence: { wrap: true, useMaxWidth: false }
+  });
+  const rendered = new Set();
+  async function show(id) {
+    document.querySelectorAll('nav button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === id)));
+    document.querySelectorAll('main section').forEach(s => s.classList.toggle('active', s.id === id));
+    if (!rendered.has(id)) {
+      rendered.add(id);
+      const nodes = document.querySelectorAll(`#${id} pre.mermaid`);
+      if (nodes.length) {
+        try { await mermaid.run({ nodes }); }
+        catch (e) { nodes.forEach(n => { n.classList.add('error'); n.textContent = 'This diagram could not be drawn: ' + e.message; }); }
+      }
+    }
+    try { history.replaceState(null, '', '#/' + id); } catch (e) {}
+  }
+  document.querySelectorAll('nav button').forEach(b => b.addEventListener('click', () => show(b.dataset.tab)));
+  document.querySelectorAll('[data-fit]').forEach(b => b.addEventListener('click', () => {
+    const d = b.closest('section').querySelector('.diagram');
+    d.classList.toggle('fit');
+    b.textContent = d.classList.contains('fit') ? 'Full size' : 'Fit to width';
+  }));
+  const start = location.hash.replace(/^#\/?/, '');
+  show(document.getElementById(start) ? start : 'system');
+</script>
+</body>
+</html>

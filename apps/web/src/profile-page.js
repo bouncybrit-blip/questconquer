@@ -160,7 +160,8 @@ export function startProfile(ctx) {
                     `<option value="${v}" ${v === visibility ? 'selected' : ''}>${escapeHtml(label)}</option>`).join('')}</select>
             </label>
             <p class="quest-meta">Privacy zones: land you claim inside one (e.g. around home or work) counts for you and your team,
-                but nobody else ever sees it on the map. Only you can see your zones. The way to your first loop
+                but nobody else ever sees it on the map (rivals can still take it, as they can any land). Land is also hidden for 50 to 150 m beyond the zone's edge, a
+                distance that varies around it, so the map doesn't show its circle or where you went in and out. Only you can see your zones. The way to your first loop
                 and back from your last is never claimed, so your land doesn't lead home. Land you claimed in a
                 zone before you set it stays on the map.</p>
             ${zones.map((z, i) => `

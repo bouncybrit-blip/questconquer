@@ -218,6 +218,7 @@ class QuestRules {
   /**
    * Valid entries for a quest: not withdrawn, and paid if payment is required
    * @param {Array} records.entries - [{ questId, userId, teamId, enteredAt, status, payment: { status } }]
+   * @param {boolean} options.withWithdrawn - also those who withdrew (what they did while entered still counts)
    * @returns {Map} userId -> entry
    */
   static entrants(rawQuest, records, options = {}) {
@@ -225,11 +226,32 @@ class QuestRules {
     const mustPay = this.paymentRequired(quest, options);
     const valid = new Map();
     for (const e of records.entries || []) {
-      if (e.questId !== quest.id || e.status === 'withdrawn') continue;
+      if (e.questId !== quest.id || (e.status === 'withdrawn' && !options.withWithdrawn)) continue;
       if (mustPay && !(e.payment && e.payment.status === 'paid')) continue;
       valid.set(e.userId, e);
     }
     return valid;
+  }
+
+  /**
+   * The spells of an entry: the team the player entered with and from when (until they withdrew,
+   * if they did), and, for players who changed team or withdrew and entered again, the earlier
+   * ones (entry.earlier: [{ teamId, from, to }])
+   * @returns {Array} [{ teamId, from, to }] oldest first
+   */
+  static entrySpells(entry) {
+    const to = entry.status === 'withdrawn' ? entry.withdrawnAt ?? entry.enteredAt : Infinity;
+    return [...(entry.earlier || []), { teamId: entry.teamId || null, from: entry.enteredAt, to }];
+  }
+
+  /**
+   * Whether what a player did at `at`, counted for `teamId`, is inside their entry: it counts for
+   * the team they entered with, while they were entered with it. After changing team, nothing
+   * counts again until they enter again (with the new team). Without `at`, any spell will do (for
+   * what they hold now, such as land won for a team they entered with).
+   */
+  static inEntry(entry, at, teamId) {
+    return this.entrySpells(entry).some(s => (s.teamId || null) === (teamId || null) && (at == null || (at >= s.from && at < s.to)));
   }
 
   static status(quest, now = Date.now()) {
@@ -247,11 +269,12 @@ class QuestRules {
     return (records.activities || []).filter(a => !this.whyNotEligible(quest, a));
   }
 
-  // Why this quest's rules leave an activity out, or null if it counts
-  static whyNotEligible(quest, a) {
+  // Why this quest's rules leave an activity out, or null if it counts (anyTime: leaving out the
+  // quest's dates, for what's checked against them point by point, such as markers passed)
+  static whyNotEligible(quest, a, { anyTime = false } = {}) {
     const r = quest.rules;
     if (!a.counted) return 'The activity itself didn\'t count';
-    if (!this.inWindow(quest, a.timestamp)) return 'Finished outside the quest\'s dates';
+    if (!anyTime && !this.inWindow(quest, a.timestamp)) return 'Finished outside the quest\'s dates';
     if (!r.modes.includes(a.mode)) return `The quest doesn't count ${a.mode} activities`;
     // Activities from before categories count for any category
     if ((r.categories || []).length && a.category && !r.categories.includes(a.category)) return `The quest doesn't count the ${a.category} category`;
@@ -277,6 +300,7 @@ class QuestRules {
   }
 
   static target(quest) {
+    if (quest.goal.target === 'all' && quest.metric === 'steps') return (quest.steps || []).length;
     if (quest.goal.target === 'all') return (quest.map.markers || []).length;
     return quest.goal.target;
   }
@@ -295,14 +319,24 @@ class QuestRules {
     const target = this.target(quest);
     const upTo = Math.min(quest.endsAt, now);
 
-    // Entry quests: only entrants count, from the moment they entered
+    // Entry quests: only entrants count, from the moment they entered and for the team they entered
+    // with. A quest's markers and flags
+    // are only there for its entrants: what anyone else did, or an entrant did before entering,
+    // doesn't take a marker's place in the order or a flag from its holder
+    // Withdrawing doesn't undo anything: what a player did while entered still counts
     const entrants = quest.entry.required ? this.entrants(quest, records, options) : null;
+    const everEntered = quest.entry.required ? this.entrants(quest, records, { ...options, withWithdrawn: true }) : null;
+    if (entrants) {
+      const inQuest = e => e.questId !== quest.id || (everEntered.has(e.userId) && this.inEntry(everEntered.get(e.userId), e.timestamp, e.teamId));
+      records = { ...records, questEvents: (records.questEvents || []).filter(inQuest) };
+    }
     const enteredTeams = new Set(entrants ? [...entrants.values()].map(e => e.teamId).filter(Boolean) : []);
     const counts = (c) => {
       if (!entrants) return true;
       if (!c.playerId) return quest.participants === 'teams' && enteredTeams.has(c.teamId);   // e.g. a team's starting flag hold
-      const entry = entrants.get(c.playerId);
-      return Boolean(entry) && (metric.snapshot || c.at >= entry.enteredAt);
+      // What's held now counts only for those still entered
+      const entry = (metric.snapshot ? entrants : everEntered).get(c.playerId);
+      return Boolean(entry) && this.inEntry(entry, metric.snapshot ? null : c.at, c.teamId);
     };
 
     const byKey = new Map();
@@ -319,6 +353,10 @@ class QuestRules {
       const key = this.participantKey(quest, e.userId, e.teamId);
       if (key && !byKey.has(key)) byKey.set(key, []);
     }
+    // Completed stays completed: the server saves each completion when it first sees it
+    // (quest.completions: { key: completedAt }), so nothing later (losing land, a withdrawal) undoes it
+    const saved = quest.completions || {};
+    for (const key of Object.keys(saved)) if (!byKey.has(key)) byKey.set(key, []);
 
     const rows = [];
     for (const [key, list] of byKey) {
@@ -347,8 +385,9 @@ class QuestRules {
           contributors[e.userId] = { value: 0, teamId: e.teamId || null };
         }
       }
+      if (saved[key] != null && (completedAt === null || saved[key] < completedAt)) completedAt = saved[key];
       const firstAt = list.length ? (list[0].start != null ? list[0].start : list[0].at) : null;
-      const clockStart = quest.goal.clock === 'personal' ? firstAt : quest.startsAt;
+      const clockStart = quest.goal.clock === 'personal' ? (firstAt ?? quest.startsAt) : quest.startsAt;
       rows.push({
         key,
         value: total,
@@ -482,18 +521,19 @@ class QuestRules {
   }
 
   /**
-   * GPS markers a route reached: passing within a marker's radius (default 30 m). The server
-   * runs this on every valid activity during the quest and stores the hits as questEvents.
+   * GPS markers a route reached: passing within a marker's radius (default 30 m), one hit for each
+   * separate pass (going 1.5 radii away and back is another pass), in the order they were made.
+   * Every pass is kept so markers in order can use whichever passes make the order (a route
+   * passing 3, then 1, 2, 3 counts). The server runs this on every valid activity and stores the
+   * hits inside the quest's dates as questEvents.
    * @returns {Array} [{ questId, kind: 'marker', markerIndex, userId, teamId, timestamp }]
    */
   static markerHits(rawQuest, points, times, userId, teamId) {
     const quest = this.normalize(rawQuest);
-    const hits = [];
-    (quest.map.markers || []).forEach((marker, markerIndex) => {
-      const best = markerPasses(marker, points, times).reduce((a, b) => (a && a.d <= b.d ? a : b), null);
-      if (best) hits.push({ questId: quest.id, kind: 'marker', markerIndex, userId, teamId: teamId || null, timestamp: best.timestamp });
-    });
-    return hits;
+    return (quest.map.markers || [])
+      .flatMap((marker, markerIndex) => markerPasses(marker, points, times).map(pass => ({ ...pass, markerIndex })))
+      .sort((a, b) => a.along - b.along)
+      .map(pass => ({ questId: quest.id, kind: 'marker', markerIndex: pass.markerIndex, userId, teamId: teamId || null, timestamp: pass.timestamp }));
   }
 
   /**
