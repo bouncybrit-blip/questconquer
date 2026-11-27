@@ -2302,7 +2302,16 @@ button.info-btn {
     margin: 6px 0;
 }
 
+/* Centred inside the screen's safe area (clear of the iPhone's status bar, notch and home bar):
+   the reset at the top takes away the browser's own margin: auto, which centres a dialog */
 dialog.info-dialog {
+    --dialog-top: calc(16px + max(env(safe-area-inset-top), var(--safe-area-inset-top, 0px)));
+    --dialog-bottom: calc(16px + max(env(safe-area-inset-bottom), var(--safe-area-inset-bottom, 0px)));
+    margin: auto;
+    inset: var(--dialog-top) calc(16px + max(env(safe-area-inset-right), var(--safe-area-inset-right, 0px)))
+        var(--dialog-bottom) calc(16px + max(env(safe-area-inset-left), var(--safe-area-inset-left, 0px)));
+    max-height: calc(100dvh - var(--dialog-top) - var(--dialog-bottom));
+    overflow-y: auto;
     max-width: min(440px, calc(100vw - 32px));
     border: none;
     border-radius: 10px;
