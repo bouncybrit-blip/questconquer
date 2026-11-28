@@ -216,6 +216,11 @@ Teams
   (angled lines, crossed lines or dots), seen by everyone; tap for the name. The Team page
   shows each member's hatching next to their name. A member keeps theirs as others join
   (given out in the order members first claimed land)
+- Highlight my claims (decided 28 Nov): a switch in Profile, so players can see what they've
+  done. On, the player's own land is solid and outlined on top, their private land stronger, and
+  the routes that claimed their land are drawn over it; everyone else's land fades. Only they see
+  it, it's remembered on that device, and it changes no scores (teammates' land a route went
+  round, which a claim can't take, shows only as the route)
 
 Captains' quests
 - Inside the team (Team page): what counts (distance, activities or territory gained),

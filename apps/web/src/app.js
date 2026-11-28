@@ -98,6 +98,9 @@ let quests = [];                 // [{ id, title, description, type, startsAt, e
 let ledger = [];                 // [{ teamId, userId, delta, reason, timestamp }]
 let activities = [];             // [{ userId, teamId, mode, distanceKm, counted, timestamp }]
 let questEvents = [];
+let highlightMine = false;        // Profile → Highlight my claims (this device): own land and routes stand out
+let myRoutes = null;              // the routes that claimed the player's land, loaded when highlighting
+let myRoutesLoading = false;
 let mySteps = [];                // steps quests: the player's and their team's progress (what's open, revealed)
 let stepsWatch = { team: undefined, stop: () => {} };
 let entries = [];
@@ -633,6 +636,7 @@ function watchPresence(teamId) {
 }
 
 function loadData() {
+    setHighlightMine(storageGet(`tc.highlightMine.${userId}`) === '1');   // as the player left it on this device
     territoryClient.subscribeTerritories((list, { fromCache }) => {
         allTerritories = list;
         territoriesFrom = fromCache ? 'phone copy' : 'server';
@@ -1414,7 +1418,10 @@ function watchSessionResult(sessionId) {
         lastShown = text;
     };
     territoryClient.watchSession(sessionId, ({ state, result }) => {
-        if (state === 'done') show(...sessionResultMessage(result));
+        if (state === 'done') {
+            show(...sessionResultMessage(result));
+            if (highlightMine && ['claimed', 'runoff'].includes(result.result)) loadMyRoutes();
+        }
         else if (state === 'saved-offline') show('Saved on this device. It will be submitted when you have a connection.', '');
         else show('Submitted. The server is checking your route (and, for a minute, whether anyone else finished the same ground with you)…', '');
     });
@@ -1864,13 +1871,20 @@ stravaPanel.addEventListener('click', async (e) => {
 function renderTerritories() {
     territoryLayer.clearLayers();
     const hatchOf = assignHatches(allTerritories);
-    for (const t of allTerritories) {
+    // Highlighting: the player's own land is drawn last (on top), solid and outlined; the rest fades
+    const ordered = highlightMine ? [...allTerritories.filter(t => t.userId !== userId), ...allTerritories.filter(t => t.userId === userId)] : allTerritories;
+    for (const t of ordered) {
         // Colour by the team the land was won for, so team territory reads as one block; within it,
         // each member's land has its own hatching (hatching.js)
         const color = getUserColor(t.teamId || t.userId);
-        const style = t.teamId
+        let style = t.teamId
             ? { color, fillColor: `url(#${hatchPattern(color, hatchOf(t.teamId, t.userId))})`, fillOpacity: 1, weight: 2 }
             : { color, fillColor: color, fillOpacity: 0.3, weight: 2 };
+        if (highlightMine) {
+            style = t.userId === userId
+                ? { color, fillColor: color, fillOpacity: 0.55, weight: 4, opacity: 1 }
+                : { ...style, fillOpacity: t.teamId ? 0.3 : 0.1, weight: 1, opacity: 0.35 };
+        }
         L.geoJSON(t.feature, { style }).bindPopup(`
             <span class="territory-type-badge ${t.type}">${t.type.charAt(0).toUpperCase() + t.type.slice(1)}</span>
             <b>${escapeHtml(playerName(t.userId))}</b><br>
@@ -1894,11 +1908,51 @@ function renderTerritories() {
         L.circle([zone.lat, zone.lng], { radius: zone.radiusM, interactive: false, color: '#475569', weight: 1, dashArray: '4 4', fill: false }).addTo(territoryLayer);
     }
     for (const t of myPrivateLand) {
-        L.geoJSON(t.feature, { style: { color: mine, fillColor: mine, fillOpacity: 0.15, weight: 1, dashArray: '4 4' } })
+        const style = highlightMine ? { color: mine, fillColor: mine, fillOpacity: 0.4, weight: 3, dashArray: '4 4' }
+            : { color: mine, fillColor: mine, fillOpacity: 0.15, weight: 1, dashArray: '4 4' };
+        L.geoJSON(t.feature, { style })
             .bindPopup(`<b>Your private land</b><br>Area: ${t.area.toFixed(2)} km²<br>In your privacy zone: it counts for you, but only you see it`)
             .addTo(territoryLayer);
     }
+    // Highlighting: the routes that claimed the player's land, over everything (only they see them),
+    // so ground they went round, such as a teammate's they couldn't take, still shows as theirs to see
+    if (highlightMine && myRoutes) {
+        for (const r of myRoutes.filter(x => x.points.length >= 2)) {
+            L.polyline(r.points, { color: 'white', weight: 6, opacity: 0.9, interactive: false }).addTo(territoryLayer);
+            L.polyline(r.points, { color: '#111827', weight: 3, opacity: 0.9 })
+                .bindPopup(`<b>Your route</b>${r.finishedAt ? `<br>Claimed ${escapeHtml(new Date(r.finishedAt).toLocaleDateString())}` : ''}`)
+                .addTo(territoryLayer);
+        }
+    }
 }
+
+// --- Profile → Highlight my claims: a view only (this device); scores don't change ---
+
+function setHighlightMine(on) {
+    highlightMine = Boolean(on);
+    storageSet(`tc.highlightMine.${userId}`, highlightMine ? '1' : '');
+    $('highlightMine').checked = highlightMine;
+    if (highlightMine && !myRoutes) loadMyRoutes();
+    invalidate('map');
+}
+
+async function loadMyRoutes() {
+    if (myRoutesLoading) return;
+    myRoutesLoading = true;
+    try {
+        myRoutes = await territoryClient.myClaimRoutes(userId);
+        if (highlightMine) invalidate('map');
+    } catch (error) {
+        console.error('Failed to load your routes:', error);
+    } finally {
+        myRoutesLoading = false;
+    }
+}
+
+$('highlightMine').addEventListener('change', (e) => {
+    setHighlightMine(e.target.checked);
+    if (e.target.checked) showToast('Your land and routes are highlighted on the map. Turn it off in Profile.', 'profile');
+});
 
 /**
  * Draw a privacy zone on the map: press at its middle and drag outwards (100 to 500 m, in 10 m steps),

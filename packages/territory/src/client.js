@@ -18,6 +18,8 @@
  *     startSession(fields)       → recorder: { id, pointCount, add(point, time), flushIfDue(), finish(fields), cancel() }
  *     resumeSession(id)          → { data, points, times, recorder }   carry on after a reload
  *     findUnfinished(userId)     → [{ id, data }] still recording, finished or processing
+ *     myClaimRoutes(userId, { limit })   → [{ id, finishedAt, territoryId, points }] the player's own
+ *                                routes that claimed land, newest first (only they can read them)
  *     finishSession(id, fields), cancelSession(id)
  *     watchSession(id, cb)       cb({ state: 'saved-offline' | 'submitted' | 'done', result }) → unsubscribe
  *     submitRoute(fields, points, times)   a whole route at once (GPX upload) → session id
@@ -181,6 +183,19 @@ function createTerritoryClient({ db }) {
         .where('status', 'in', ['recording', 'finished', 'processing'])
         .get();
       return snapshot.docs.map(doc => ({ id: doc.id, data: doc.data() }));
+    },
+
+    async myClaimRoutes(userId, { limit = 30 } = {}) {
+      const snapshot = await sessions().where('userId', '==', userId).where('status', '==', 'done').get();
+      const claims = snapshot.docs
+        .map(doc => ({ ref: doc.ref, id: doc.id, data: doc.data() }))
+        .filter(s => s.data.result && ['claimed', 'runoff'].includes(s.data.result.result))
+        .sort((a, b) => (b.data.finishedAt || 0) - (a.data.finishedAt || 0))
+        .slice(0, limit);
+      return Promise.all(claims.map(async (s) => {
+        const { points } = await loadRoute(s.ref);
+        return { id: s.id, finishedAt: s.data.finishedAt || null, territoryId: s.data.result.territoryId || null, points };
+      }));
     },
 
     finishSession: (id, fields = {}) => sessions().doc(id).update({ status: 'finished', ...fields }),
