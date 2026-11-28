@@ -566,15 +566,6 @@ Verification
 Account deletion
 - Should a suspended player be able to delete their account? (currently no: they can only
   appeal.) And players under investigation: hold deletion until it's resolved?
-- A grace period (e.g. 30 days) during which the player can sign in and undo it, with the
-  account hidden and frozen meanwhile; after that it's gone?
-- What can be recovered after deletion: nothing by the player? Organisers only from the audit
-  log and archive, for disputes or legal requests?
-- What the audit log keeps about a deleted player: their sealed personal data (email, IP
-  addresses) could be erased by destroying its key while the entries stay, so the hash chain
-  still checks out
-- Land, quest results and leaderboards: history shown as "deleted player", and whether past
-  quest winners keep their place
 - Team captains, teammate shares of their private details, and devices shared with other
   accounts
 - Exporting your data before deleting, and what the privacy policy promises
@@ -605,8 +596,8 @@ GPX and Strava
   (they are easier to fake)? (Each quest can already choose which activity types count.)
 
 Strava
-- Strava's API terms restrict showing one athlete's data to others, and territories from
-  Strava runs are public. Keep Strava, or rely on GPX uploads?
+- Left out of the public launch (decided 28 Nov). For later: Strava's API terms restrict
+  showing one athlete's data to others, and territories from Strava runs are public
 - Ask for "activity:read" instead of "read_all", so privacy zones (often around home) are
   respected?
 - QA (testers) needs its own Strava app or the callback domain moved; new Strava apps allow
@@ -899,6 +890,22 @@ Patches and tapestries
 ----------------------------------------------------------------
 Players and identity
 ----------------------------------------------------------------
+Account deletion scrubs everything (decided 28 Nov)
+- Deleting an account shows a warning of what will go, then asks "Are you sure?". Once the
+  player confirms, the account is gone at once: no grace period, and nothing can be recovered,
+  by the player or by organisers
+- All the player's data is removed from the servers, including any location data: routes,
+  land, private land, privacy zones, marker passes and check-ins, flags, runoff ground, quest
+  results, patches, devices, sign-in details, and their sealed records in the audit log and its
+  archive copy (by destroying the key they're sealed with, so the log's chain still checks)
+- Other players' results (decided 28 Nov): finished quests keep their final results, with the
+  deleted player's name removed; live quests drop their points
+- Download my data (decided 28 Nov): a player can download a readable copy of their data at
+  any time, including their audit log records, and the deletion warning offers it first. The
+  copy is the player's to keep; the servers' key is still destroyed when the account goes
+- To build: today the activity history, ledger, quest events and points stay by ID, and the
+  audit log keeps their sealed records (see Built)
+
 To fix before a real launch
 - Private details can't be recovered if a player loses both their passphrase and recovery
   code. Teammates who haven't set up private details can't receive teammate shares
@@ -1000,6 +1007,25 @@ Social connectors
 ----------------------------------------------------------------
 Apps and platform
 ----------------------------------------------------------------
+Limited public release (decided 28 Nov)
+- The game's name is Patch Quest
+- Local: players within about 100 miles of New York City
+- Free at launch: no entry fees, paid teams or paid captains' quests
+- Strava is left out; GPX uploads stay
+- Account deletion as decided under Players and identity: immediate, and everything is scrubbed
+- Sign-ups limited by zip code (decided 28 Nov): a new player gives their zip code, and only
+  zip codes the organisers have opened can sign up. Once in, they play wherever they go. The
+  zip code is kept encrypted with their personal data. Organisers choose the zip codes on a map
+  in the admin page
+  - Players already signed up (decided 28 Nov) are asked for their zip code at their next
+    sign-in, and keep playing whatever they answer
+  - A player can change their zip code, and keeps playing whether or not the new one is open
+  - Closing a zip code stops new sign-ups from it; players already signed up keep playing
+- Still to do, the rest of the checklist: a production project, App Check, a map tile provider,
+  a domain and support email, the App Store and Google Play listings (Google's 12-tester,
+  14-day closed test first), the privacy policy's contact and legal review, and the security
+  fixes before a launch
+
 Clean-up and efficiency changes (review of 13 Nov; batches 1 and 2 done, batch 3 not started)
 A review of the app and its configuration for leftovers, duplicates and waste. The item numbers
 are the review's own. Each batch: make the changes on a branch, run the tests (npm test), build,
