@@ -123,6 +123,9 @@ $('gateEnrolForm').addEventListener('submit', async (e) => {
 });
 
 function startAdmin() {
+    // Removed as an organiser, or levels or areas changed, while the page is open: start again under
+    // the new rights (the server and database rules already apply them)
+    identity.watchOrganiser(state.adminUser.uid, () => location.reload());
     questClient.subscribeQuests((list) => {
         state.quests = list;
         renderQuestList();

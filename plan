@@ -287,6 +287,13 @@ Players and identity
   land goes back on the map, and their audit records keep only a summary (built 28 Nov)
 - Suspension: organisers can suspend a player (with a passkey check); the player sees the
   organisers' message and can appeal (up to 3 times per suspension)
+- Suspension stops every open device at once (decided 29 Nov): the server writes a notice only
+  the player can read, and each open copy of the game watches it. It stops recording, closes its
+  connection to the database, clears the device's copy of the game and shows the suspended
+  screen; a phone that's offline does this as soon as it's back online. The suspended screen
+  checks again every couple of minutes, so replies show and a lifted suspension reopens the game.
+  The same goes for an account deleted on another device, and the admin page starts again when
+  an organiser is removed or their levels change
 - Account verification: a player must verify their account before their play affects anyone
   else (claiming land, creating or joining a team, entering quests). Google and Apple sign-ins
   count as verified; email-and-password accounts verify by the emailed link. Until then they

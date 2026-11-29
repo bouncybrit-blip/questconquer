@@ -21,7 +21,7 @@ import { startProfile } from './profile-page.js';
 import { tapestryHtml } from './patches-view.js';
 import { hatchPattern, assignHatches, hatchSwatch } from './hatching.js';
 
-const { identity, quests: questClient, territory: territoryClient, audit, strava } = createServices({ offline: true });
+const { db, identity, quests: questClient, territory: territoryClient, audit, strava } = createServices({ offline: true });
 
 // The Profile tab and players' profile cards (profile-page.js)
 const profile = startProfile({
@@ -384,10 +384,13 @@ async function enterGame(user) {
     const account = await identity.account.status().catch(() => null);
     startupLog('account checked');
     if (account && account.suspended) {
+        await stopGame();
         showSuspended(account);
+        watchWhileSuspended();
         return;
     }
     $('suspendedPanel').classList.remove('open');
+    watchAccount(user.uid);
     // A new account gives its zip code first (sign-ups may be open only in some areas)
     if (account && account.signingUp) {
         showSignup(user);
@@ -517,6 +520,72 @@ $('verifyCheckBtn').addEventListener('click', async () => {
     }
 });
 
+// --- Suspended or deleted while the game is open, on this device or another ---
+// The server and the database rules refuse the account from that moment; this makes every open copy
+// of the game stop at once too (as soon as it's online), instead of failing until its sign-in runs out
+
+let accountWatch = null;
+let gameStopped = false;
+
+function watchAccount(uid) {
+    if (accountWatch) return;
+    accountWatch = identity.watchAccount(uid, {
+        onSuspended: async () => {
+            await stopGame();
+            const account = await identity.account.status().catch(() => null);
+            if (account && !account.suspended) return location.reload();
+            // The details couldn't be fetched just now: the screen fills them in shortly
+            showSuspended(account || { since: null, message: 'Your account has been suspended by the organisers.', appeals: [], appealsLeft: null });
+            watchWhileSuspended(!account);
+        },
+        // Deleted on another device: nothing left to show
+        onDeleted: async () => {
+            await stopGame();
+            await identity.signOut().catch(() => {});
+            alert('This account has been deleted.');
+            location.reload();
+        }
+    });
+}
+
+// Stop recording (the readings would be refused), close every live connection to the database and
+// clear this device's copy of the game's data. Server calls (seeing why, appealing) still work
+async function stopGame() {
+    if (gameStopped) return;
+    gameStopped = true;
+    if (accountWatch) accountWatch();
+    if (active || session) {
+        await stopActivity();
+        session = null;
+        await clearRecorder();
+        resetActivity();
+    }
+    try {
+        await db.terminate();
+        await db.clearPersistence();
+    } catch (error) {
+        // Another tab still has the copy open; it clears it when it stops too
+        console.warn('The device copy stays until the other tabs close:', error.message);
+    }
+}
+
+// The suspended screen checks again when it's back on screen and every couple of minutes: an
+// organiser's reply shows, and when the suspension is lifted the game starts again
+let suspendedWatch = null;
+function watchWhileSuspended(soon = false) {
+    if (suspendedWatch) return;
+    const check = async () => {
+        if (document.hidden) return;
+        const account = await identity.account.status().catch(() => null);
+        if (!account) return;
+        if (!account.suspended) location.reload();
+        else if (!$('appealForm').contains(document.activeElement)) showSuspended(account);
+    };
+    suspendedWatch = setInterval(check, 2 * 60e3);
+    document.addEventListener('visibilitychange', check);
+    if (soon) setTimeout(check, 5000);
+}
+
 // --- A suspended account: the organisers' message, the appeals so far, and an appeal box ---
 
 const APPEAL_STATUS = { pending: 'Waiting for a reply', rejected: 'Not upheld', accepted: 'Upheld' };
@@ -531,9 +600,10 @@ function showSuspended(account) {
             ${a.response ? `<div class="appeal-reply"><b>The organisers replied:</b> ${escapeHtml(a.response)}</div>` : ''}
         </div>`).join('');
     const pending = account.appeals.some(a => a.status === 'pending');
-    $('appealForm').hidden = pending || account.appealsLeft === 0;
+    $('appealForm').hidden = pending || !account.appealsLeft;
     setMessage($('appealMessage'), pending
-        ? 'Your appeal has been sent. You\'ll see the reply here when you next sign in.'
+        ? 'Your appeal has been sent. You\'ll see the reply here.'
+        : account.appealsLeft == null ? ''
         : account.appealsLeft === 0 ? 'You\'ve used all your appeals for this suspension.'
             : `You can appeal ${account.appealsLeft} more time${account.appealsLeft === 1 ? '' : 's'}.`, '');
     $('suspendedPanel').classList.add('open');

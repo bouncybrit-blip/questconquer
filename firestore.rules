@@ -227,6 +227,12 @@ service cloud.firestore {
     match /areas/{id} {
       allow read: if organiserNow();
     }
+    // Each player's account notice (identity player.suspend): every open copy of the game watches its
+    // own, so a suspension stops it at once. Only that player reads it, suspended or not; the server
+    // writes it
+    match /accountNotices/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+    }
     match /admins/{uid} {
       allow read: if signedIn() && request.auth.uid == uid;
     }

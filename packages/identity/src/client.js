@@ -49,6 +49,10 @@
  *   identity.device.list() / .rename(deviceId, name) / .retire(deviceId)   the player's devices
  *   identity.account.status()                         → { suspended, since, message, appeals, appealsLeft }
  *   identity.account.appeal(text)                     a suspended player appeals
+ *   identity.watchAccount(uid, { onSuspended, onDeleted })   this player's account, live from the server (not the
+ *                                                       device's copy): suspended, or deleted from another device
+ *   identity.watchOrganiser(uid, onChange)            the organiser's own record: onChange() when their levels or
+ *                                                       areas change or they're removed
  *   identity.organiser.status()                       → { admin, roles, hasPasskey, canEnrol, session: { expiresAt } | null }
  *   identity.organiser.list() / .set(playerId, roles, reason, areaIds?) / .remove(playerId, reason) / .openEnrolment(playerId, reason)   (super admins)
  *   identity.organiser.start()                        → { expiresAt }   asks for the passkey: organiser tools work for 30 minutes
@@ -298,6 +302,31 @@ function createIdentityClient({ firebase, db, auth, api, nativeSignIn = null }) 
         const active = (doc.exists && doc.data().active) || {};
         cb(Object.values(active).filter(at => now - at < PRESENCE_TIMEOUT_MS).length);
       }, error => console.error('Failed to load who is out:', error));
+    },
+
+    // The server's word only (fromCache false): a phone that was offline acts once it's back online
+    watchAccount(uid, { onSuspended, onDeleted }) {
+      let seen = false;
+      const stops = [
+        db.collection('accountNotices').doc(uid).onSnapshot((doc) => {
+          if (!doc.metadata.fromCache && doc.exists && doc.data().suspended) onSuspended(doc.data());
+        }, error => console.error('Failed to watch the account:', error)),
+        db.collection('players').doc(uid).onSnapshot((doc) => {
+          if (doc.exists) seen = true;
+          else if (seen && !doc.metadata.fromCache) onDeleted();
+        }, error => console.error('Failed to watch the player record:', error))
+      ];
+      return () => stops.forEach(stop => stop());
+    },
+
+    watchOrganiser(uid, onChange) {
+      let first = null;
+      const key = doc => (doc.exists ? JSON.stringify({ roles: doc.data().roles || null, areaIds: doc.data().areaIds || [] }) : 'removed');
+      return db.collection('admins').doc(uid).onSnapshot((doc) => {
+        if (doc.metadata.fromCache) return;
+        if (first === null) first = key(doc);
+        else if (key(doc) !== first) onChange();
+      }, error => console.error('Failed to watch the organiser record:', error));
     },
 
     async isAdmin(userId) {
