@@ -569,9 +569,10 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
   // --- A deleted account ---
 
   /**
-   * Remove a player's routes and land when they delete their account. Their land goes back on the
-   * map (their team's land score drops by it, with a ledger entry); activity and ledger history
-   * stay, without their nickname, because other players' results depend on it.
+   * Remove everything of a player's when they delete their account: routes, activities, ledger
+   * history, land, private land, claim records and their part in runoffs and conflicts. Their land
+   * goes back on the map (their team's land score drops by it, with an anonymous ledger entry);
+   * other players' records keep what happened to them, without the deleted player's ID.
    */
   async function forgetPlayer(userId) {
     const sessions = await db.collection('sessions').where('userId', '==', userId).get();
@@ -621,12 +622,35 @@ function createTerritoryService({ db, FieldValue, identity, quests = null, audit
       for (const doc of snap.docs) await doc.ref.delete();
     }
 
-    // Records from before nicknames came off them
-    for (const name of ['activities', 'ledger']) {
-      const snap = await db.collection(name).where('userId', '==', userId).get();
-      for (const doc of snap.docs) if ('userName' in doc.data()) await doc.ref.update({ userName: FieldValue.delete() });
+    // Their activities and ledger history (live quests drop what they did; finished quests keep their results)
+    const activities = await db.collection('activities').where('userId', '==', userId).get();
+    for (const doc of activities.docs) await doc.ref.delete();
+    for (const doc of (await db.collection('ledger').where('userId', '==', userId).get()).docs) await doc.ref.delete();
+    // Other players' losses to them stay, without who took the land
+    for (const doc of (await db.collection('ledger').where('claimedBy', '==', userId).get()).docs) await doc.ref.update({ claimedBy: null });
+
+    // Conflicts: theirs go; in others', what they lost stays without their ID
+    for (const field of ['userId', 'claimedBy']) {
+      for (const doc of (await db.collection('conflicts').where(field, '==', userId).get()).docs) await doc.ref.delete();
     }
-    return { sessions: sessions.size, territories: territories.size, privateLand: privateLand.size };
+    for (const doc of (await db.collection('conflicts').get()).docs) {
+      const { actions = [] } = doc.data();
+      if (actions.some(a => a.from === userId)) await doc.ref.update({ actions: actions.map(a => (a.from === userId ? { ...a, from: null } : a)) });
+    }
+
+    // Runoffs: they drop out (one nobody else is left in goes)
+    const runoffs = await db.collection('runoffs').where('playerIds', 'array-contains', userId).get();
+    for (const doc of runoffs.docs) {
+      const r = doc.data();
+      const playerIds = (r.playerIds || []).filter(id => id !== userId);
+      if (!playerIds.length) { await doc.ref.delete(); continue; }
+      const without = (map = {}) => Object.fromEntries(Object.entries(map).filter(([id]) => id !== userId));
+      const update = { playerIds, results: without(r.results), teams: without(r.teams) };
+      if (r.firstClaimant === userId) update.firstClaimant = playerIds[0];
+      if (r.winnerId === userId) update.winnerId = null;
+      await doc.ref.update(update);
+    }
+    return { sessions: sessions.size, territories: territories.size, privateLand: privateLand.size, activities: activities.size };
   }
 
   // --- What quests read from this game ---

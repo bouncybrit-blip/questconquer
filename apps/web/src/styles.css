@@ -2327,6 +2327,14 @@ dialog.info-dialog ul {
     padding-left: 1.2em;
 }
 
+dialog.info-dialog .dialog-actions {
+    display: flex;
+    gap: 10px;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    margin-top: 14px;
+}
+
 .recovery-code {
     font-family: ui-monospace, Menlo, monospace;
     font-size: 18px;
