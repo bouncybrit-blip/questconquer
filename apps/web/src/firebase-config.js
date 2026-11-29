@@ -36,6 +36,12 @@ export const FIREBASE_ENV = (() => {
 
 export const firebaseConfig = FIREBASE_PROJECTS[FIREBASE_ENV];
 
+// Projects whose server has Strava import (a Strava client ID in functions/.env.<project>): the
+// others have no strava_v1 function, so the app doesn't call it (the browser reports a missing
+// function as a CORS error)
+const STRAVA_PROJECTS = ['questconquer-dev'];
+export const STRAVA_ENABLED = STRAVA_PROJECTS.includes(firebaseConfig.projectId);
+
 // The project's website (the iPhone app opens it for things only the website does, e.g. the admin page)
 export const SITE_URL = `https://${firebaseConfig.projectId}.web.app`;
 
