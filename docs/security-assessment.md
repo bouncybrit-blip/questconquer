@@ -42,7 +42,7 @@ The weak points sit around that core:
 | F6 | The audit chain has no secret and the bucket retention isn't locked | Medium | From code |
 | F7 | No Content-Security-Policy, and the admin page shares the game's origin | Medium | From code |
 | F8 | Strava import doesn't check that the activity belongs to the player; the same run can count twice | Medium | Needs a live check |
-| F9 | Look-alike letters (e.g. Cyrillic і, с) get rude names past the filter | Medium | Confirmed |
+| F9 | Look-alike letters (e.g. Cyrillic і, с) get rude names past the filter | Medium | **Fixed** (29 Nov) |
 | F10 | No App Check, rate limits or email verification: free sock-puppet accounts and cost abuse | Medium | **Partly fixed** (1 Nov): verified accounts, rate limits and upload caps. App Check not switched on; budget alerts and turning off anonymous sign-in are console steps |
 | F11 | Location privacy: territories, presence and activities are readable by every account | Low–Medium | **Mostly fixed** (24 Oct); anonymous sign-in still to disable |
 | F12 | Players can write extra fields to their own player and session records | Low | From code |
@@ -355,6 +355,17 @@ Team names allow ASCII only, so they're not affected.
   small table covering Cyrillic and Greek look-alikes is enough).
 - Or refuse names that mix scripts within a word.
 - Add these examples to `tests/names.test.js`.
+
+**Fixed (29 Nov), both ways:**
+- The content rules read look-alike letters as the Latin ones they imitate before checking
+  (`LETTER_LOOKALIKES` in `content-rules.js`: Cyrillic, Greek, Armenian, and Latin's own dotless
+  letters, IPA letters and small capitals). A name spelled all in Cyrillic is caught too, which a
+  mixed-script rule alone wouldn't do. This applies to nicknames, team names and quest wording.
+- Nicknames use one alphabet (`scriptsOf` in `names.js`), so look-alikes can't make one player's
+  name pass as another's ("Jаson" with a Cyrillic а). Japanese and Korean count as one writing
+  system each. A nickname that breaks the rule is cleared at the player's next sign-in.
+- Tests in `tests/names.test.js`: mixed and single-alphabet look-alikes, capitals, small capitals,
+  the dotless ı, impersonation, and real names in one alphabet that must still work.
 
 ### F10. No App Check, rate limits or email verification (Medium)
 

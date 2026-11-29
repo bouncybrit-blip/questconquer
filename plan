@@ -945,11 +945,18 @@ Account deletion scrubs everything (decided 28 Nov)
 - Still to check: if database backups are turned on, deleted data stays in them until they
   expire, so the privacy policy must say how long
 
+Look-alike letters in names (decided 29 Nov; F9, built 29 Nov)
+- The name and wording rules read letters from other alphabets that look like Latin ones as the
+  Latin letters (Cyrillic "ԁісk", Greek "сοck", Latin's own dotless "ı", small capitals), so a
+  rude name is caught however it's spelled, even all in Cyrillic
+- Nicknames use one alphabet, so look-alikes can't make a name pass as another player's
+  ("Jаson" with a Cyrillic а). Names in any one alphabet are fine; Japanese and Korean count as
+  one writing system each. A name written in two alphabets ("Sergey Сергей") is refused
+
 
 To fix before a real launch
 - Private details can't be recovered if a player loses both their passphrase and recovery
   code. Teammates who haven't set up private details can't receive teammate shares
-- Look-alike letters in names (F9)
 
 ----------------------------------------------------------------
 Privacy
