@@ -61,7 +61,7 @@ import { createVault } from './vault.js';
 import { CHAIN_FIELDS, CORE_FIELDS, GENESIS, detailOf, hashDetail, hashEvent } from './audit-chain.js';
 
 // Personal data: never stored in the clear in the audit log
-const PII_FIELDS = ['userName', 'email', 'realName', 'ip', 'userAgent', 'device', 'route', 'gpxName', 'fileName', 'playerNote'];
+const PII_FIELDS = ['userName', 'email', 'realName', 'ip', 'userAgent', 'device', 'route', 'gpxName', 'fileName', 'playerNote', 'zipCode'];
 // Fields the server sets; a client report can't supply them
 const RESERVED = ['id', 'type', 'userId', 'userName', 'teamId', 'timestamp', 'recordedAt', 'source', 'actor', 'pii', 'piiFields',
   'seq', 'prevHash', 'hash', 'sealed', 'sealedAt', 'clientEventId', 'v', 'summary', 'detailHash', 'detailsRemovedAt'];
@@ -84,7 +84,8 @@ const SUMMARIES = {
   sign_in: 'Signed in', account_deleted: 'Account deleted', nickname_change: 'Nickname changed',
   quest_enter: 'Quest entered', quest_withdraw: 'Quest left', quest_activity: 'Quest progress', runoff_decided: 'Runoff decided',
   team_create: 'Team created', team_change: 'Team joined or left', team_dissolve: 'Team dissolved', team_invite: 'Player invited',
-  strava_import: 'Strava import', appeal_submitted: 'Suspension appeal', data_download: 'Data downloaded'
+  strava_import: 'Strava import', appeal_submitted: 'Suspension appeal', data_download: 'Data downloaded',
+  signup: 'Signed up', signup_refused: 'Sign-up not open in their area', zip_change: 'Zip code changed'
 };
 const summaryOf = type => SUMMARIES[type] || String(type || 'event').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
 const generateKeyPair = promisify(crypto.generateKeyPair);
@@ -94,7 +95,7 @@ const OAEP = { padding: crypto.constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha2
  * @param {Object} deps
  *   db: Firestore (admin), FieldValue
  *   vault: { seal(value, aad), open(envelope, aad) } (platform/vault.js)
- *   identity: { requireOrganiser(context), getPlayer(uid), checkGrant(grantId, uid, purpose), privateEnvelope(uid) }
+ *   identity: { requireOrganiser(context), getPlayer(uid), checkGrant(grantId, uid, purpose), privateEnvelopes(uid) }
  *             (set later with useIdentity, since identity also logs through this service)
  *   bucket: { file(name).save(text, options) } for the locked copy, or null
  *   logger
@@ -136,6 +137,16 @@ function createAuditService({ db, FieldValue, vault, bucket = null, logger = con
     const sealer = data.publicKey ? playerSealer(uid, data.publicKey) : null;
     sealers.set(uid, sealer);
     return sealer;
+  }
+
+  // A player's private account details (identityPrivate: sign-in details, and their zip code), or null
+  async function openAccount(uid) {
+    const { pii, zip } = await identity.privateEnvelopes(uid);
+    if (!pii && !zip) return null;
+    return {
+      ...(pii ? await vault.open(pii, `identityPrivate/${uid}`) : {}),
+      ...(zip ? await vault.open(zip, `identityPrivate/${uid}/zip`) : {})
+    };
   }
 
   // Open an event's sealed data: through the player's key when it's theirs (vault access needed)
@@ -503,8 +514,7 @@ function createAuditService({ db, FieldValue, vault, bucket = null, logger = con
           }
         } else if (playerId) {
           target = { playerId: String(playerId) };
-          const envelope = await identity.privateEnvelope(String(playerId));
-          if (envelope) fields = await vault.open(envelope, `identityPrivate/${playerId}`);
+          fields = (await openAccount(String(playerId))) || {};
         } else if (feedbackId && feedback) {
           target = { feedbackId: String(feedbackId) };
           const sealed = await feedback.envelopeOf(String(feedbackId));
@@ -523,8 +533,7 @@ function createAuditService({ db, FieldValue, vault, bucket = null, logger = con
           throw new ApiError('failed-precondition', 'For your safety, sign out and in again, then download your data within 10 minutes', { reason: 'recent-sign-in-required' });
         }
         const { trail, alerts: _alerts, ...record } = await identity.playerFile(uid);
-        const envelope = await identity.privateEnvelope(uid);
-        const account = envelope ? await vault.open(envelope, `identityPrivate/${uid}`) : null;
+        const account = await openAccount(uid);
         const snap = await events().where('userId', '==', uid).get();
         const auditEntries = [];
         for (const doc of snap.docs.sort((a, b) => a.data().recordedAt - b.data().recordedAt)) {

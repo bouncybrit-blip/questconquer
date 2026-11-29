@@ -7,8 +7,11 @@
  *   identity.signIn.google() / .apple() / .email(email, password) / .createAccount(email, password) / .resetPassword(email)
  *   identity.signIn.appleAvailable                    Sign in with Apple: in the iPhone app (nativeSignIn) only
  *   identity.signOut()
- *   identity.checkIn()                                → { nicknameNeeded, previousVisitAt }  call after every sign-in: the server keeps
+ *   identity.checkIn()                                → { nicknameNeeded, previousVisitAt, zipNeeded, signingUp }  call after every sign-in: the server keeps
  *                                                       the account's email and real name, encrypted, and never as the nickname
+ *   identity.setZip(zip)                              → { joined }   the player's zip code (kept encrypted); a new account
+ *                                                       (signingUp) can only play once it's given one where sign-ups are open
+ *   identity.areas.subscribe(cb) / .save({ areaId?, name, zips }) / .remove(areaId)   organisers: areas of zip codes
  *   identity.setNickname(name)                        → { name }   checked by the server against the name rules
  *   identity.setPublicProfile({ description, pronouns })   the public profile (checked by the server)
  *   identity.privateProfile.…                         private details, encrypted on this device with the
@@ -47,7 +50,7 @@
  *   identity.account.status()                         → { suspended, since, message, appeals, appealsLeft }
  *   identity.account.appeal(text)                     a suspended player appeals
  *   identity.organiser.status()                       → { admin, roles, hasPasskey, canEnrol, session: { expiresAt } | null }
- *   identity.organiser.list() / .set(playerId, roles, reason) / .remove(playerId, reason) / .openEnrolment(playerId, reason)   (super admins)
+ *   identity.organiser.list() / .set(playerId, roles, reason, areaIds?) / .remove(playerId, reason) / .openEnrolment(playerId, reason)   (super admins)
  *   identity.organiser.start()                        → { expiresAt }   asks for the passkey: organiser tools work for 30 minutes
  *
  * Each subscribe returns an unsubscribe function. Team changes go through the identity API
@@ -161,6 +164,19 @@ function createIdentityClient({ firebase, db, auth, api, nativeSignIn = null }) 
   return {
     signIn,
     checkIn: () => api('profile.checkIn'),
+    // A new account finishes signing up with it (error details.reason 'area-not-open' if sign-ups there
+    // aren't open); anyone else changes theirs
+    setZip: zip => api('profile.setZip', { zip }),
+    // Areas (organisers): named sets of zip codes, for who can sign up and where organisers set up quests
+    areas: {
+      subscribe: cb => db.collection('areas').onSnapshot((snapshot) => {
+        const list = [];
+        snapshot.forEach(doc => list.push({ id: doc.id, ...doc.data() }));
+        cb(list.sort((a, b) => String(a.name).localeCompare(String(b.name))));
+      }, error => console.error('Failed to load areas:', error)),
+      save: ({ areaId = null, name, zips }) => api('area.save', { areaId, name, zips }),
+      remove: areaId => api('area.remove', { areaId })
+    },
     setNickname: name => api('profile.setNickname', { name }),
     setPublicProfile: fields => api('profile.setPublic', fields),
     // This device's signing key (device-key.js): every activity is signed with it
@@ -209,7 +225,7 @@ function createIdentityClient({ firebase, db, auth, api, nativeSignIn = null }) 
     organiser: {
       status: () => api('organiser.status'),
       list: async () => (await api('organiser.list')).organisers,
-      set: (playerId, roles, reason) => withGrant('account', playerId, grantId => api('organiser.set', { playerId, roles, grantId, reason })),
+      set: (playerId, roles, reason, areaIds = []) => withGrant('account', playerId, grantId => api('organiser.set', { playerId, roles, areaIds, grantId, reason })),
       remove: (playerId, reason) => withGrant('account', playerId, grantId => api('organiser.remove', { playerId, grantId, reason })),
       openEnrolment: (playerId, reason) => withGrant('account', playerId, grantId => api('organiser.openEnrolment', { playerId, grantId, reason })),
       start: async () => ({ expiresAt: (await passkeyCheck('organiser')).expiresAt })

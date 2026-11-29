@@ -312,7 +312,7 @@ describe('identity: private data, passkeys and step-up', () => {
     expect((await errorOf(w.identityOp('pat', 'passkey.registerOptions'))).code).toBe('permission-denied');
     expect((await errorOf(w.identityOp('olive', 'passkey.registerOptions', {}, { origin: 'https://evil.example' }))).code).toBe('failed-precondition');
     // A stolen password alone: enrolment isn't open, so no passkey can be added
-    expect(await w.identityOp('olive', 'organiser.status')).toEqual({ admin: true, roles: ['superadmin'], hasPasskey: false, canEnrol: false, session: null });
+    expect(await w.identityOp('olive', 'organiser.status')).toEqual({ admin: true, roles: ['superadmin'], areas: null, hasPasskey: false, canEnrol: false, session: null });
     expect((await errorOf(w.identityOp('olive', 'passkey.registerOptions'))).details).toEqual({ reason: 'enrolment-closed' });
     w.write('admins/olive', { passkeyEnrolUntil: Date.now() - 1 });
     expect((await errorOf(w.identityOp('olive', 'passkey.registerOptions'))).details).toEqual({ reason: 'enrolment-closed' });

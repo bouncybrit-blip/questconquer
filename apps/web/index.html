@@ -78,6 +78,23 @@
         </div>
     </div>
 
+    <!-- A new account gives its zip code before it can play (app.js showSignup) -->
+    <div id="signupPanel" class="auth-overlay">
+        <form class="auth-card suspended-card" id="signupForm">
+            <h2>Welcome to Patch Quest</h2>
+            <p>What's your home zip code? We're opening the game a few places at a time. It's kept private, encrypted with your personal data, and once you're in you can play and claim land wherever you go.</p>
+            <label class="field" for="signupZip">Zip code</label>
+            <input type="text" id="signupZip" inputmode="numeric" autocomplete="postal-code" maxlength="10" placeholder="e.g. 10001" />
+            <button type="submit" class="finish">Continue</button>
+            <div id="signupMessage" class="message"></div>
+            <div id="signupClosed" hidden>
+                <p><b>Patch Quest isn't open in your area yet.</b> We're starting in a few places and opening more over time. You can try again later with this account, or delete it now.</p>
+                <button type="button" class="small cancel" id="signupDeleteBtn">Delete this account</button>
+            </div>
+            <a href="#" id="signupSignOut" class="auth-link">Sign out</a>
+        </form>
+    </div>
+
     <div id="authPanel" class="auth-overlay">
         <form class="auth-card" id="authForm">
             <h2>Sign in to play</h2>
@@ -199,6 +216,10 @@
             <p class="quest-meta">Download a readable copy of everything the game holds on you, including your security log records and the key file that unlocks them.</p>
             <button type="button" id="downloadDataBtn" class="small">Download my data</button>
             <div id="downloadDataMessage" class="message"></div>
+
+            <h3>Your zip code</h3>
+            <p class="quest-meta">Your home zip code is kept private, encrypted with your personal data. Changing it never stops you playing, wherever you go.</p>
+            <button type="button" id="zipChangeBtn" class="small">Change zip code</button>
 
             <h3>Delete your account</h3>
             <p class="quest-meta">Deleting your account removes everything of yours from the game's servers straight away, including all your location data. The security log keeps only a short description of each record, locked with a key only you can keep. It can't be undone. Captains hand their team over first.</p>
@@ -386,6 +407,19 @@
         <h3>Runoffs</h3>
         <div id="runoffDialogBody"></div>
         <button type="button" class="small finish" id="runoffDialogClose">OK</button>
+    </dialog>
+
+    <dialog id="zipDialog" class="info-dialog">
+        <form id="zipForm">
+            <h3>Your zip code</h3>
+            <p id="zipDialogText">What's your home zip code? It's kept private, encrypted with your personal data, and you keep playing wherever you go, whatever it is.</p>
+            <input type="text" id="zipInput" inputmode="numeric" autocomplete="postal-code" maxlength="10" placeholder="e.g. 10001" />
+            <div id="zipMessage" class="message"></div>
+            <div class="dialog-actions">
+                <button type="button" class="small" id="zipLaterBtn">Not now</button>
+                <button type="submit" class="small finish">Save</button>
+            </div>
+        </form>
     </dialog>
 
     <dialog id="deleteDialog" class="info-dialog">
