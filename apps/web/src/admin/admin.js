@@ -18,6 +18,7 @@ import { builderDataChanged, builderShown, builderNew, builderLoad } from './que
 import { startAudit } from './audit.js';
 import { hasRole, SECTION_ROLES } from '@questconquer/identity';
 import { startOrganisers } from './organisers.js';
+import { startAreas, areasShown, areasSettingsChanged } from './areas.js';
 
 const { identity, quests: questClient, territory: territoryClient } = services;
 const DEFAULT_MIN_PERIMETER_KM = RULES.MIN_PERIMETER_KM;
@@ -59,6 +60,7 @@ async function checkAccess() {
     const status = await identity.organiser.status();
     if (!status.admin) return gate('This page is for organisers only.');
     state.roles = status.roles || [];
+    state.myAreas = status.areas || null;
     if (status.session) return openAdmin(status.session.expiresAt);
     if (status.hasPasskey) return gate('Organiser tools need a quick passkey check every 30 minutes.', 'confirm');
     if (status.canEnrol) return gate('Add a passkey to use the organiser tools: your phone or computer\'s fingerprint, face or PIN, or a security key.', 'enrol');
@@ -147,6 +149,7 @@ function startAdmin() {
         renderLimitSettings();
         renderCategorySettings();
         renderRunoffEventSettings();
+        areasSettingsChanged();
         builderDataChanged();
     });
     questClient.subscribePatches((list) => { state.patches = list; patchesChanged(); });
@@ -162,6 +165,12 @@ function startAdmin() {
     // Only the tabs this organiser's levels open, and only what they're allowed to load
     document.querySelectorAll('.admin-tabs button').forEach((b) => { b.hidden = !canOpen(b.dataset.section); });
     if (can('feedbackadmin')) startFeedback();
+    startAreas({ canEdit: can('settingsadmin') });
+    // An organiser limited to areas: their quests must be on the map inside them (the server checks)
+    if (state.myAreas) {
+        $('builderAreasNote').hidden = false;
+        $('builderAreasNote').textContent = `You set up quests in ${state.myAreas.names.join(', ')}: put every flag, marker and quest area inside those zip codes. Players can still play from anywhere.`;
+    }
     if (can('superadmin')) startOrganisers();
     // Alerts link to the team or player they're about
     if (can('auditadmin')) startAlerts((kind, id) => {
@@ -203,6 +212,7 @@ function showSection(name) {
     document.querySelectorAll('.admin-section').forEach(s => s.classList.toggle('active', s.id === `section-${name}`));
     history.replaceState(null, '', `#${name}`);
     if (name === 'builder') builderShown();
+    if (name === 'settings') areasShown();
     if (name === 'audit' && !auditStarted) {
         auditStarted = true;
         startAudit();

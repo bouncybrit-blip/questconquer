@@ -388,6 +388,12 @@ async function enterGame(user) {
         return;
     }
     $('suspendedPanel').classList.remove('open');
+    // A new account gives its zip code first (sign-ups may be open only in some areas)
+    if (account && account.signingUp) {
+        showSignup(user);
+        return;
+    }
+    $('signupPanel').classList.remove('open');
     $('verifyBanner').hidden = !account || account.verified !== false;
     $('verifyMessage').textContent = '';
     // This device signs every activity it records, so disputes can check which device it was
@@ -403,12 +409,14 @@ async function enterGame(user) {
     userNameInput.value = '';
     summarySince = undefined;
     summaryShown = false;
-    identity.checkIn().then(async ({ nicknameNeeded, previousVisitAt }) => {
+    identity.checkIn().then(async ({ nicknameNeeded, previousVisitAt, zipNeeded }) => {
         summarySince = previousVisitAt || null;
         showChangesSince();
         const profile = await identity.profile.load(userId);
         if (profile && profile.name && !userNameInput.value) userNameInput.value = profile.name;
         if (nicknameNeeded) askForNickname();
+        // Players from before zip codes are asked once per sign-in (one question at a time)
+        else if (zipNeeded) askForZip(false);
     }).catch(error => console.error('Failed to check in:', error));
     loadStravaStatus().then(finishStravaConnect);
     audit.logKey().then(appLog.useLogKey).catch(error => console.warn('App logs stay in memory only (no key):', error));
@@ -418,6 +426,76 @@ async function enterGame(user) {
         checkUnfinishedSessions();
     }
 }
+
+// --- Zip codes: a new account gives one to sign up; anyone can change theirs (Profile) ---
+
+let signupUser = null;
+
+function showSignup(user) {
+    signupUser = user;
+    $('signupClosed').hidden = true;
+    setMessage($('signupMessage'), '', '');
+    $('signupPanel').classList.add('open');
+    // The first check-in starts the sign-up on the server
+    identity.checkIn().catch(error => console.error('Failed to check in:', error));
+}
+
+$('signupForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const button = e.target.querySelector('button[type="submit"]');
+    button.disabled = true;
+    setMessage($('signupMessage'), '', '');
+    try {
+        await identity.setZip($('signupZip').value);
+        $('signupPanel').classList.remove('open');
+        enterGame(signupUser);
+    } catch (error) {
+        const closed = error.details && error.details.reason === 'area-not-open';
+        $('signupClosed').hidden = !closed;
+        if (!closed) setMessage($('signupMessage'), error.message, 'error');
+    } finally {
+        button.disabled = false;
+    }
+});
+
+$('signupDeleteBtn').addEventListener('click', async () => {
+    if (!confirm('Delete this account? You can sign up again later.')) return;
+    try {
+        await identity.deleteAccount();
+        location.reload();
+    } catch (error) {
+        setMessage($('signupMessage'), error.message, 'error');
+    }
+});
+
+$('signupSignOut').addEventListener('click', async (e) => {
+    e.preventDefault();
+    await identity.signOut();
+    location.reload();
+});
+
+function askForZip(changing) {
+    $('zipInput').value = '';
+    setMessage($('zipMessage'), '', '');
+    $('zipDialogText').textContent = changing
+        ? 'Your new home zip code. You keep playing wherever you go, whatever it is.'
+        : 'What\'s your home zip code? It\'s kept private, encrypted with your personal data, and you keep playing wherever you go, whatever it is.';
+    $('zipLaterBtn').textContent = changing ? 'Cancel' : 'Not now';
+    $('zipDialog').showModal();
+}
+
+$('zipChangeBtn').addEventListener('click', () => askForZip(true));
+$('zipLaterBtn').addEventListener('click', () => $('zipDialog').close());
+$('zipForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+        await identity.setZip($('zipInput').value);
+        $('zipDialog').close();
+        showToast('Zip code saved', 'profile');
+    } catch (error) {
+        setMessage($('zipMessage'), error.message, 'error');
+    }
+});
 
 // --- An account that isn't verified yet: the emailed link, and noticing it was used ---
 $('verifySendBtn').addEventListener('click', async () => {

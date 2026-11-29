@@ -406,6 +406,19 @@ open passkey enrolment. Each needs a passkey check and a reason, is audited and 
 A new organiser must have their own verified email, and gets 30 minutes to add their first passkey.
 Nobody can change their own record, and the last super admin with a passkey can't be removed.
 Everyone already an organiser became a super admin when levels arrived.
+
+Areas (decided 29 Nov): a named set of zip codes, a general tool rather than one for the launch.
+- Used for who can sign up (Apps and platform → Limited public release) and for limiting where an
+  organiser works. Players still play and claim land anywhere
+- Zip codes only: picked on a map in Settings → Areas (click them, add every one within so many
+  miles of the map's centre, or type or paste them). Settings admins make and change areas
+- Zip code outlines come live from the US Census Bureau's map service (TIGERweb, 2020 ZIP Code
+  Tabulation Areas): nothing stored, and only map positions and zip codes are sent
+- Quest admins can be limited to areas (built 29 Nov): a super admin ticks them on the Organisers
+  tab (not for super admins). Every flag, marker, quest area and spy hunt marker of their quests
+  must be inside the areas' zip codes, and they can only save, end or delete such quests. The
+  builder now saves every quest through the server, which checks this
+- Later: other levels limited to areas too, e.g. players or teams in an area
 - Settings → Teams, patches and paid features (built on 30 Oct): most players in a team; most
   patches from one activity (rarest first); captains' team quests (off / free / paid teams
   only) and their price; quest entry fees charged on or off (the existing payments switch,
@@ -1034,6 +1047,10 @@ Limited public release (decided 28 Nov)
     sign-in, and keep playing whatever they answer
   - A player can change their zip code, and keeps playing whether or not the new one is open
   - Closing a zip code stops new sign-ups from it; players already signed up keep playing
+  - Built 29 Nov on areas (see Organiser tools): Settings → Who can sign up (anyone, or only
+    the zip codes in chosen areas). A new account is held until it gives its zip code; if
+    sign-ups aren't open there, it can try again later or delete itself. Profile → Change zip
+    code. The zip code is in the player's download and in what organisers can reveal
 - Still to do, the rest of the checklist: a production project, App Check, a map tile provider,
   a domain and support email, the App Store and Google Play listings (Google's 12-tester,
   14-day closed test first), the privacy policy's contact and legal review, and the security

@@ -26,6 +26,14 @@
  *                                         server only), for "what changed since you last played"; records the account's
  *                                         email and real name in the encrypted private profile; clears a
  *                                         nickname that is the real name or breaks the name rules
+ *   profile.setZip { zip }               → { joined }   the player's zip code, sealed in identityPrivate.zip. A new
+ *                                         account is held (signupHolds; checkIn returns signingUp) until it gives
+ *                                         one: refused (details.reason 'area-not-open') when sign-ups are limited
+ *                                         to areas (settings/game.signupLimit.areaIds) without it. Anyone else
+ *                                         changes theirs, and keeps playing whatever it is
+ *   area.save { areaId?, name, zips } → { areaId } / area.remove { areaId }   settings admins: areas, named
+ *                                         sets of zip codes (areas/{id}), for who can sign up and, through
+ *                                         admins/{uid}.areaIds (organiser.set), where a quest admin can set up quests
  *   profile.setNickname { name }         → { name }   checked against the name rules (names.js)
  *   profile.setPublic { description, pronouns } → { … }   the public profile, checked against the wording rules
  *   profile.share { field, value }       → { field, shared }   a private detail the player shares with all
@@ -102,12 +110,13 @@
  *                                          (unlocking is player.unsuspend); the player sees the reply
  *
  * A suspended player (these are the only operations open to them):
- *   account.status {}                    → { suspended, since?, message?, appeals?, appealsLeft? }
+ *   account.status {}                    → { suspended, since?, message?, appeals?, appealsLeft?, verified?, signingUp? }
+ *                                         signingUp: a new account that hasn't given its zip code (profile.setZip)
  *   account.appeal { text }              → { status: 'pending' }   up to MAX_APPEALS per suspension, one at a
  *                                          time; organisers get an alert
  *
  * Other engines use the service directly (same server): getPlayer, getPlayers, teamOf, membersOf,
- * isAdmin, requireOrganiser, organiserSession(context) → { expiresAt } | null, checkGrant, privateEnvelope, addTotals, privacyZones(uid), onAccountDelete(async uid => …),
+ * isAdmin, requireOrganiser, organiserSession(context) → { expiresAt } | null, checkGrant, privateEnvelopes, organiserAreas(uid), addTotals, privacyZones(uid), onAccountDelete(async uid => …),
  * onPlayerFile(name, async uid => section), isSuspended(uid), assertActive(context),
  * verifyActivitySignature({ deviceId, userId, text, signature }) → 'verified' | 'unsigned' | 'invalid' | 'unknown_device' (running totals such as quest points or a team's
  * land score, inside their transaction).
@@ -119,7 +128,7 @@
  */
 
 import * as webauthnLibrary from '@simplewebauthn/server';
-import { ApiError, defineApi, checkContent } from '@questconquer/platform';
+import { ApiError, defineApi, checkContent, cleanZip, parseZips } from '@questconquer/platform';
 import { PUBLIC_FIELDS, privateField } from './profile-fields.js';
 import { deviceIdOf, verifySignature } from './device-key.js';
 import { captainOf, validateTeamName, maxTeamSize } from './teams.js';
@@ -142,6 +151,10 @@ const MAX_APPEALS = 3;
 const APPEAL_MAX = 2000;
 // What a suspended player can still do: see why, and appeal
 const OPEN_WHEN_SUSPENDED = ['account.status', 'account.appeal'];
+// What a new account can do before it has finished signing up (given its zip code)
+const OPEN_WHILE_SIGNING_UP = ['profile.checkIn', 'profile.setZip', 'profile.delete', 'account.status'];
+const AREA_NAME_MAX = 60;
+const AREA_ZIPS_MAX = 5000;
 const VERIFIED_PROVIDERS = ['google.com', 'apple.com'];
 const ENROL_WINDOW_MS = 30 * 60 * 1000;   // How long an organiser has to add their first passkey
 
@@ -317,9 +330,52 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
     return file;
   }
 
-  async function privateEnvelope(userId) {
+  // The sealed private details: pii (sign-in details), zip ({ zipCode }, sealed for identityPrivate/<uid>/zip)
+  async function privateEnvelopes(userId) {
     const doc = await db.collection('identityPrivate').doc(userId).get();
-    return doc.exists ? doc.data().pii : null;
+    return doc.exists ? { pii: doc.data().pii || null, zip: doc.data().zip || null } : { pii: null, zip: null };
+  }
+
+  // --- Areas (sets of zip codes): who can sign up, and where an organiser can set up quests ---
+
+  const areas = () => db.collection('areas');
+  const signupHold = userId => db.collection('signupHolds').doc(userId);
+
+  // The zip codes that can sign up (settings/game.signupLimit.areaIds), or null when anyone can
+  async function signupZips() {
+    const settings = (await db.collection('settings').doc('game').get()).data() || {};
+    const ids = ((settings.signupLimit || {}).areaIds || []).filter(id => typeof id === 'string' && id);
+    if (!ids.length) return null;
+    const docs = await Promise.all(ids.map(id => areas().doc(id).get()));
+    return new Set(docs.filter(d => d.exists).flatMap(d => d.data().zips || []));
+  }
+
+  /**
+   * The areas an organiser is limited to (admins/{uid}.areaIds), or null when they can work anywhere.
+   * Only quest admins' work is limited for now: their quests must be inside these zip codes.
+   * @returns {Promise<Object|null>} { areaIds, names, zips: Set }
+   */
+  async function organiserAreas(userId) {
+    const admin = (await db.collection('admins').doc(userId).get()).data();
+    const ids = admin && Array.isArray(admin.areaIds) ? admin.areaIds : [];
+    if (!ids.length) return null;
+    const docs = (await Promise.all(ids.map(id => areas().doc(id).get()))).filter(d => d.exists);
+    return { areaIds: ids, names: docs.map(d => d.data().name), zips: new Set(docs.flatMap(d => d.data().zips || [])) };
+  }
+
+  // A new account that hasn't given its zip code yet (held), or hasn't checked in for the first time
+  async function isSigningUp(userId) {
+    if ((await signupHold(userId).get()).exists) return true;
+    const [privateDoc, playerDoc] = await Promise.all([db.collection('identityPrivate').doc(userId).get(), players().doc(userId).get()]);
+    return !privateDoc.exists && !playerDoc.exists;
+  }
+
+  async function checkAreaIds(areaIds) {
+    const ids = [...new Set((Array.isArray(areaIds) ? areaIds : []).map(String))];
+    for (const id of ids) {
+      if (!(await areas().doc(id).get()).exists) throw new ApiError('invalid-argument', 'One of those areas no longer exists');
+    }
+    return ids;
   }
 
   // --- Passkeys and step-up ---
@@ -444,10 +500,13 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
 
   // Every API's guard (functions/src/server.js): a suspended player can't do anything
   async function assertActive(context = {}, op = null) {
-    if (OPEN_WHEN_SUSPENDED.includes(op)) return;
-    if (context.uid && await isSuspended(context.uid)) {
-      throw new ApiError('permission-denied', 'This account is suspended. Contact the organisers.', { reason: 'suspended' });
-    }
+    if (!context.uid) return;
+    const [suspended, signingUp] = await Promise.all([
+      OPEN_WHEN_SUSPENDED.includes(op) ? false : isSuspended(context.uid),
+      OPEN_WHILE_SIGNING_UP.includes(op) ? false : signupHold(context.uid).get().then(doc => doc.exists)
+    ]);
+    if (suspended) throw new ApiError('permission-denied', 'This account is suspended. Contact the organisers.', { reason: 'suspended' });
+    if (signingUp) throw new ApiError('permission-denied', 'Finish signing up first: enter your zip code', { reason: 'signup-needed' });
   }
 
   // --- Verified accounts ---
@@ -639,6 +698,12 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         const token = context.token || {};
         const now = Date.now();
         const ref = db.collection('identityPrivate').doc(userId);
+        const before = await ref.get();
+        // A new account (signing in for the first time) gives its zip code before it can play
+        // (profile.setZip); until then it's held (signupHolds, which the database rules check too)
+        if (!before.exists && !(await players().doc(userId).get()).exists) await signupHold(userId).set({ createdAt: now });
+        const signingUp = (await signupHold(userId).get()).exists;
+        const zipNeeded = !(before.exists && before.data().zip);
         const pii = {
           email: token.email || null,
           emailVerified: Boolean(token.emailVerified),
@@ -647,7 +712,11 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
           lastSignInAt: now,
           lastSignInIp: context.ip || null
         };
-        await ref.set({ pii: await vault.seal(pii, `identityPrivate/${userId}`), updatedAt: now });
+        await ref.set({ pii: await vault.seal(pii, `identityPrivate/${userId}`), updatedAt: now }, { merge: true });
+        if (signingUp) {
+          await audit.log({ type: 'sign_in', userId, provider: context.signInProvider || null, email: token.email || null, signingUp: true }, context);
+          return { signingUp: true, zipNeeded: true, nicknameNeeded: true, previousVisitAt: null };
+        }
         // Every signed-in player has a public record (counted as a questor, can be invited)
         await players().doc(userId).set({ updatedAt: now }, { merge: true });
         // Real names are private, and nicknames must follow the name rules: otherwise it's cleared
@@ -671,7 +740,80 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         await visitRef.set({ lastVisitAt: now });
         await audit.log({ type: 'sign_in', userId, userName: nicknameNeeded ? null : player.name || null, teamId: player.teamId || null,
           provider: context.signInProvider || null, email: token.email || null }, context);
-        return { nicknameNeeded, previousVisitAt };
+        return { nicknameNeeded, previousVisitAt, zipNeeded, signingUp: false };
+      },
+
+      // A new account finishes signing up with its zip code (refused if sign-ups are limited to areas
+      // that don't include it); anyone else is changing theirs, and keeps playing whatever it is
+      'profile.setZip': async ({ zip }, context) => {
+        const userId = context.uid;
+        const zipCode = cleanZip(zip);
+        if (!zipCode) throw new ApiError('invalid-argument', 'Enter a 5-digit US zip code');
+        const signingUp = (await signupHold(userId).get()).exists;
+        if (signingUp) {
+          const open = await signupZips();
+          if (open && !open.has(zipCode)) {
+            await audit.log({ type: 'signup_refused', userId, zipCode }, context);
+            throw new ApiError('failed-precondition', 'Patch Quest isn\'t open in your area yet', { reason: 'area-not-open' });
+          }
+        }
+        const now = Date.now();
+        await db.collection('identityPrivate').doc(userId).set({
+          zip: await vault.seal({ zipCode }, `identityPrivate/${userId}/zip`), zipSetAt: now
+        }, { merge: true });
+        if (!signingUp) {
+          await audit.log({ type: 'zip_change', userId, zipCode }, context);
+          return { joined: false };
+        }
+        await players().doc(userId).set({ updatedAt: now, joinedAt: now }, { merge: true });
+        await signupHold(userId).delete();
+        await audit.log({ type: 'signup', userId, zipCode }, context);
+        return { joined: true };
+      },
+
+      // --- Areas (settings admins): named sets of zip codes ---
+
+      'area.save': async ({ areaId, name, zips }, context) => {
+        await requireOrganiser(context, 'settingsadmin');
+        const label = String(name || '').trim().replace(/\s+/g, ' ');
+        if (!label || label.length > AREA_NAME_MAX) throw new ApiError('invalid-argument', `Name the area (up to ${AREA_NAME_MAX} characters)`);
+        if (!checkContent(label).ok) throw new ApiError('invalid-argument', 'That name isn\'t allowed');
+        const parsed = parseZips(Array.isArray(zips) ? zips.join(' ') : zips);
+        if (parsed.bad.length) throw new ApiError('invalid-argument', `These aren't zip codes: ${parsed.bad.slice(0, 5).join(', ')}`);
+        if (!parsed.zips.length) throw new ApiError('invalid-argument', 'Choose at least one zip code');
+        if (parsed.zips.length > AREA_ZIPS_MAX) throw new ApiError('invalid-argument', `An area can have up to ${AREA_ZIPS_MAX} zip codes`);
+        const ref = areaId ? areas().doc(String(areaId)) : areas().doc();
+        const existing = areaId ? await ref.get() : null;
+        if (areaId && !existing.exists) throw new ApiError('not-found', 'That area no longer exists');
+        const was = new Set(existing ? existing.data().zips || [] : []);
+        const now = Date.now();
+        await ref.set({
+          name: label, zips: parsed.zips, updatedAt: now, updatedBy: context.uid,
+          ...(existing ? {} : { createdAt: now, createdBy: context.uid })
+        }, { merge: true });
+        await audit.log({ type: existing ? 'area_changed' : 'area_created', userId: context.uid, areaId: ref.id, name: label,
+          zips: parsed.zips.length, added: parsed.zips.filter(z => !was.has(z)).length,
+          removed: [...was].filter(z => !parsed.zips.includes(z)).length }, context);
+        return { areaId: ref.id, zips: parsed.zips.length };
+      },
+
+      'area.remove': async ({ areaId }, context) => {
+        await requireOrganiser(context, 'settingsadmin');
+        const ref = areas().doc(String(areaId || ''));
+        const doc = await ref.get();
+        if (!doc.exists) return { removed: false };
+        const settings = (await db.collection('settings').doc('game').get()).data() || {};
+        if (((settings.signupLimit || {}).areaIds || []).includes(doc.id)) {
+          throw new ApiError('failed-precondition', 'Sign-ups use this area: take it off "Who can sign up" first', { reason: 'area-in-use' });
+        }
+        const organisers = await db.collection('admins').where('areaIds', 'array-contains', doc.id).get();
+        if (!organisers.empty) {
+          throw new ApiError('failed-precondition', `${organisers.size} organiser${organisers.size === 1 ? ' is' : 's are'} limited to this area: change them on the Organisers tab first`, { reason: 'area-in-use' });
+        }
+        const { name } = doc.data();
+        await ref.delete();
+        await audit.log({ type: 'area_removed', userId: context.uid, areaId: doc.id, name: name || null }, context);
+        return { removed: true };
       },
 
       'profile.setNickname': async ({ name }, context) => {
@@ -752,6 +894,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         await changeIntents.expect('verifiedAccounts', userId);
         await db.collection('verifiedAccounts').doc(userId).delete();
         await db.collection('identityPrivate').doc(userId).delete();
+        await signupHold(userId).delete();
         await db.collection('privacyZones').doc(userId).delete();
         await db.collection('visits').doc(userId).delete();
         await updatePresence(userId, { active: false });
@@ -918,7 +1061,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
 
       'account.status': async (payload, context) => {
         const doc = await db.collection('suspensions').doc(context.uid).get();
-        if (!doc.exists) return { suspended: false, verified: await isVerified(context.uid) };
+        if (!doc.exists) return { suspended: false, verified: await isVerified(context.uid), signingUp: await isSigningUp(context.uid) };
         const { since, message, appeals = [] } = doc.data();
         return {
           suspended: true,
@@ -954,6 +1097,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         return {
           admin: true,
           roles: rolesOf(adminDoc.data()),
+          areas: await organiserAreas(context.uid).then(a => (a ? { areaIds: a.areaIds, names: a.names } : null)),
           hasPasskey: (await passkeysOf(context.uid)).length > 0,
           canEnrol: millis(adminDoc.data().passkeyEnrolUntil) > Date.now(),
           session: session ? { expiresAt: session.expiresAt } : null
@@ -971,6 +1115,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
             uid: doc.id,
             name: (await getPlayer(doc.id)).name || null,
             roles: rolesOf(doc.data()),
+            areaIds: doc.data().areaIds || [],
             hasPasskey: (await passkeysOf(doc.id)).length > 0,
             enrolUntil: millis(doc.data().passkeyEnrolUntil),
             emailVerified: Boolean(await emailVerifiedBy(doc.id))
@@ -986,6 +1131,11 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         assertNotSelf(userId, context);
         const roles = [...new Set(payload.roles || [])];
         if (!roles.length || roles.some(role => !ORGANISER_ROLES[role])) throw new ApiError('invalid-argument', 'Choose at least one level');
+        // Areas limit where a quest admin can set up quests (none: anywhere)
+        const areaIds = await checkAreaIds(payload.areaIds);
+        if (areaIds.length && roles.includes('superadmin')) {
+          throw new ApiError('invalid-argument', 'A super admin works everywhere: untick the areas or the super admin level');
+        }
         if (!(await players().doc(userId).get()).exists) throw new ApiError('not-found', 'No such player');
         if (!(await emailVerifiedBy(userId))) {
           throw new ApiError('failed-precondition', 'They need a verified email of their own first (the emailed link, or Google or Apple sign-in)', { reason: 'needs-verified-email' });
@@ -993,13 +1143,15 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         const ref = db.collection('admins').doc(userId);
         const existing = await ref.get();
         const before = existing.exists ? rolesOf(existing.data()) : null;
+        const previousAreaIds = existing.exists ? existing.data().areaIds || [] : null;
         if (before && before.includes('superadmin') && !roles.includes('superadmin')) await assertAnotherSuperAdmin(userId);
         const enrolUntil = Date.now() + ENROL_WINDOW_MS;
         await changeIntents.expect('admins', userId);
-        await ref.set({ roles, updatedBy: context.uid, updatedAt: Date.now(), ...(existing.exists ? {} : { passkeyEnrolUntil: enrolUntil }) }, { merge: true });
+        await ref.set({ roles, areaIds, updatedBy: context.uid, updatedAt: Date.now(), ...(existing.exists ? {} : { passkeyEnrolUntil: enrolUntil }) }, { merge: true });
         await audit.log({ type: existing.exists ? 'admin_changed' : 'admin_granted', userId: context.uid, targetUserId: userId,
-          roles, previousRoles: before, reason: why, severity: 'high' }, context);
-        return { roles };
+          roles, previousRoles: before, areaIds, previousAreaIds,
+          reason: why, severity: 'high' }, context);
+        return { roles, areaIds };
       },
 
       'organiser.remove': async (payload, context) => {
@@ -1421,7 +1573,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
   });
 
   return {
-    api, getPlayer, getPlayers, teamOf, membersOf, addTotals, isAdmin, requireOrganiser, organiserSession, checkGrant, privateEnvelope, playerFile,
+    api, getPlayer, getPlayers, teamOf, membersOf, addTotals, isAdmin, requireOrganiser, organiserSession, checkGrant, privateEnvelopes, organiserAreas, playerFile,
     onAccountDelete(hook) { deleteHooks.push(hook); },
     onTeamJoined(hook) { teamJoinHooks.push(hook); },
     onPlayerFile(name, load) { fileSources.push([name, load]); },

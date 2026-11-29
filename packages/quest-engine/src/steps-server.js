@@ -27,7 +27,7 @@ import { ApiError, clean } from '@questconquer/platform';
 import { QuestRules } from './quest-rules.js';
 import { StepRules, subQuestId } from './steps.js';
 
-function createStepsService({ db, identity, audit, loadQuest }) {
+function createStepsService({ db, identity, audit, loadQuest, places = { assertInside: async () => {} } }) {
   const secretsRef = questId => db.collection('questSecrets').doc(questId);
   const progressRef = (questId, key) => db.collection('questSteps').doc(`${questId}_${key}`);
 
@@ -81,22 +81,31 @@ function createStepsService({ db, identity, audit, loadQuest }) {
     if (status === 'ended') throw new ApiError('failed-precondition', 'This quest has ended');
   };
 
+  // Steps and their secrets for a steps quest that hasn't started (the caller has checked who and where)
+  async function defineSteps(quest, steps, secrets, context) {
+    if (Date.now() >= quest.startsAt) throw new ApiError('failed-precondition', 'The quest has started: its steps can\'t change now');
+    const problems = StepRules.validate(quest, steps, secrets || {});
+    if (problems.length) throw new ApiError('invalid-argument', problems[0], { problems });
+    await secretsRef(quest.id).set(clean({ questId: quest.id, steps: StepRules.secretsOf(steps, secrets), updatedAt: Date.now() }));
+    await db.collection('quests').doc(quest.id).update({ steps: StepRules.outline(steps) });
+    await audit.log({ type: 'quest_steps_define', userId: context.uid, questId: quest.id, title: quest.title || null, steps: steps.length }, context);
+    return { steps: steps.length };
+  }
+
   const operations = {
     'steps.define': async ({ questId, steps, secrets }, context) => {
       await identity.requireOrganiser(context, 'questadmin');
       const quest = await stepsQuest(questId);
-      if (Date.now() >= quest.startsAt) throw new ApiError('failed-precondition', 'The quest has started: its steps can\'t change now');
-      const problems = StepRules.validate(quest, steps, secrets || {});
-      if (problems.length) throw new ApiError('invalid-argument', problems[0], { problems });
-      await secretsRef(quest.id).set(clean({ questId: quest.id, steps: StepRules.secretsOf(steps, secrets), updatedAt: Date.now() }));
-      await db.collection('quests').doc(quest.id).update({ steps: StepRules.outline(steps) });
-      await audit.log({ type: 'quest_steps_define', userId: context.uid, questId: quest.id, title: quest.title || null, steps: steps.length }, context);
-      return { steps: steps.length };
+      // An organiser limited to areas: the quest is theirs, and its new places are inside them
+      await places.assertInside(context, quest, await secretsOf(quest.id));
+      await places.assertInside(context, quest, secrets || {});
+      return defineSteps(quest, steps, secrets, context);
     },
 
     'steps.secrets': async ({ questId }, context) => {
       await identity.requireOrganiser(context, 'questadmin');
       const quest = await stepsQuest(questId);
+      await places.assertInside(context, quest, await secretsOf(quest.id));
       await audit.log({ type: 'quest_steps_read', userId: context.uid, questId: quest.id }, context);
       return { steps: quest.steps || [], secrets: await secretsOf(quest.id) };
     },
@@ -284,7 +293,7 @@ function createStepsService({ db, identity, audit, loadQuest }) {
     return lists.flatMap(snap => snap.docs.map(doc => ({ id: doc.id, ...doc.data() })));
   }
 
-  return { operations, evaluate, claimQuests, stepEvents, ensureProgress };
+  return { operations, evaluate, claimQuests, stepEvents, ensureProgress, defineSteps, secretsOf };
 }
 
 export { createStepsService };

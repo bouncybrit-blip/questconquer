@@ -16,8 +16,8 @@
  *   quests.subscribePatches(cb)  cb([patch])          live: every player's and team's patches (patches.js)
  *   quests.patches.award({ ownerType, ownerId, label, icon, colour, reason }) / .remove({ ownerType, ownerId, patchId, reason })
  *                                                     organisers (patches API)
- *   quests.admin.publish(definition) → id / .update(id, fields) / .end(id) / .remove(id)
- *                                                     organisers only (database rules check)
+ *   quests.admin.publish(definition, steps?) → id / .save(id, definition, steps?) / .end(id) / .remove(id)
+ *                                                     organisers (quests API quest.save, quest.end, quest.remove)
  *   Steps quests (steps.js):
  *   quests.subscribeMySteps({ userId, teamId }, cb)   cb([progress]) live: the player's and their team's
  *                                                     progress in steps quests (what's open, revealed)
@@ -100,12 +100,11 @@ function createQuestClient({ db, api, patchApi = null }) {
     },
 
     admin: {
-      async publish(definition) {
-        return (await db.collection('quests').add(definition)).id;
-      },
-      update: (id, fields) => db.collection('quests').doc(id).update(fields),
-      end: id => db.collection('quests').doc(id).update({ endsAt: Date.now() }),
-      remove: id => db.collection('quests').doc(id).delete(),
+      // Through the server, which checks an organiser limited to areas; steps: a steps quest's { steps, secrets }
+      publish: async (definition, steps = null) => (await api('quest.save', { quest: definition, steps })).questId,
+      save: (id, definition, steps = null) => api('quest.save', { questId: id, quest: definition, steps }),
+      end: id => api('quest.end', { questId: id }),
+      remove: id => api('quest.remove', { questId: id }),
       defineSteps: (questId, { steps, secrets }) => api('steps.define', { questId, steps, secrets }),
       stepSecrets: questId => api('steps.secrets', { questId })
     }
