@@ -116,6 +116,8 @@ App Store review checks these. The ones marked done are built.
   - Its URL goes in App Store Connect.
 - [x] **Location purpose strings** and the background location mode (`Info.plist`), describing
   exactly when location is used.
+- [x] **Privacy manifest** (`App/PrivacyInfo.xcprivacy`): no tracking, and the file timestamp use
+  that the Filesystem plugin (Download my data) asks the app to declare (reason C617.1).
 - [x] **A map tile provider** that allows app use: OpenFreeMap (no key needed).
 - [ ] **Privacy "nutrition label"** in App Store Connect. Collected, linked to the player, not used
   for tracking:
