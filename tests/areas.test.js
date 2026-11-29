@@ -150,6 +150,53 @@ describe('signing up with a zip code', () => {
     const { fields } = await w.piiOp('sue', 'reveal', { playerId: 'nia', grantId, reason: 'Checking a sign-up' });
     expect(fields).toMatchObject({ zipCode: '10001' });
   });
+
+  test('skipping the check-in doesn\'t get round the limit: giving a zip code first, or calling anything else', async () => {
+    const { areaId } = await w.identityOp('sam', 'area.save', { name: 'New York launch', zips: '10001' });
+    w.write('settings/game', { signupLimit: { areaIds: [areaId] } });
+    // A zip code first, from outside the areas: still signing up, so refused
+    expect((await errorOf(w.identityOp('nia', 'profile.setZip', { zip: '12401' }))).details).toEqual({ reason: 'area-not-open' });
+    expect(w.get('identityPrivate/nia')).toBeUndefined();
+    expect(await w.identityOp('nia', 'profile.checkIn')).toMatchObject({ signingUp: true });
+    // Anything else first: refused, and no public record made
+    expect((await errorOf(w.identityOp('ned', 'profile.setNickname', { name: 'Sneaky Fox' }))).details).toEqual({ reason: 'signup-needed' });
+    expect((await errorOf(w.questOp('ned', 'entry.enter', { questId: 'q1' }))).details).toEqual({ reason: 'signup-needed' });
+    expect(w.get('players/ned')).toBeUndefined();
+    expect(await w.identityOp('ned', 'account.status')).toMatchObject({ signingUp: true });
+    // A zip code inside the areas, without ever checking in: that's signing up
+    expect(await w.identityOp('ned', 'profile.setZip', { zip: '10001' })).toEqual({ joined: true });
+    expect(w.get('players/ned').joinedAt).toBeGreaterThan(0);
+    expect(await w.identityOp('ned', 'profile.setNickname', { name: 'Sneaky Fox' })).toEqual({ name: 'Sneaky Fox' });
+  });
+
+  test('a player who has joined is never held again (a hold left over from before is lifted)', async () => {
+    await w.identityOp('nia', 'profile.checkIn');
+    await w.identityOp('nia', 'profile.setZip', { zip: '10001' });
+    w.write('signupHolds/nia', { createdAt: Date.now() });   // e.g. a check-in that raced the zip code
+    expect(await w.identityOp('nia', 'profile.checkIn')).toMatchObject({ signingUp: false });
+    expect(w.get('signupHolds/nia')).toBeUndefined();
+  });
+
+  test('a held account can download its data', async () => {
+    await w.identityOp('nia', 'profile.checkIn');
+    const { data } = await w.piiOp('nia', 'myData.download');
+    expect(data.account).toMatchObject({ email: 'nia@example.com' });
+    expect(data.player).toBeNull();
+  });
+
+  test('the server announces its writes to holds and areas; anything else is a direct database change', async () => {
+    const noted = id => w.get(`changeIntents/${id}`);
+    await w.identityOp('nia', 'profile.checkIn');
+    expect(noted('signupHolds_nia')).toBeTruthy();
+    const { areaId } = await w.identityOp('sam', 'area.save', { name: 'New York launch', zips: '10001' });
+    expect(noted(`areas_${areaId}`)).toBeTruthy();
+    const server = { authType: 'service_account', authId: 'game@example.iam' };
+    await w.changes.record('signupHolds', 'nia', null, { createdAt: 1 }, server);
+    expect(w.docs('events').find(e => e.collection === 'signupHolds')).toMatchObject({ type: 'server_record_change' });
+    // A hold deleted in the console: logged as a direct change, with a high severity
+    await w.changes.record('signupHolds', 'ned', { createdAt: 1 }, null, { authType: 'unknown' });
+    expect(w.docs('events').find(e => e.collection === 'signupHolds' && e.docId === 'ned')).toMatchObject({ type: 'direct_db_change', severity: 'high' });
+  });
 });
 
 describe('areas', () => {

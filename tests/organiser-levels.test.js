@@ -25,7 +25,7 @@ function world() {
     fake.write(`passkeys/key-${uid}`, { uid, publicKey: 'AQID', counter: 0, rpID: 'questconquer-dev.web.app' });
     fake.write(`organiserSessions/${uid}`, { expiresAt: Date.now() + 30 * 60e3, authTime: AUTH_TIME });
   };
-  for (const id of ['sue', 'una', 'quinn', 'pat', 'unverified']) fake.write(`players/${id}`, { name: id });
+  for (const id of ['sue', 'una', 'quinn', 'pat', 'unverified', 'bea']) fake.write(`players/${id}`, { name: id });
   organiser('sue');                    // from before levels: a super admin
   organiser('una', ['useradmin']);
   organiser('quinn', ['questadmin', 'teamadmin']);

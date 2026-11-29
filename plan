@@ -418,6 +418,10 @@ Areas (decided 29 Nov): a named set of zip codes, a general tool rather than one
   tab (not for super admins). Every flag, marker, quest area and spy hunt marker of their quests
   must be inside the areas' zip codes, and they can only save, end or delete such quests. The
   builder now saves every quest through the server, which checks this
+- Sign-up holds can't be skipped (fixed 29 Nov): an account counts as signing up until the server
+  has made its player record on joining, so a modified app that never checks in, or gives a zip
+  code first, is still held. Held accounts can download their data. Changes to holds and areas
+  made outside the game's own tools raise an alert
 - Later: other levels limited to areas too, e.g. players or teams in an area
 - Settings → Teams, patches and paid features (built on 30 Oct): most players in a team; most
   patches from one activity (rarest first); captains' team quests (off / free / paid teams

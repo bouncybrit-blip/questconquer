@@ -4,10 +4,10 @@
  * Firebase console. Firestore tells the trigger who made the change (authType / authId), so the
  * record doesn't depend on the editor's own browser reporting it.
  *
- * Organisers, passkeys, verifications, suspensions and nicknames are also written by the game's own
- * tools, using the same kind of credentials a script would. Those changes are told apart by the note
- * the server leaves first (change-intents.js): a change with no note is logged as a direct database
- * change, with a critical alert. Every change is in the log either way.
+ * Organisers, passkeys, verifications, suspensions, sign-up holds, areas and nicknames are also
+ * written by the game's own tools, using the same kind of credentials a script would. Those changes
+ * are told apart by the note the server leaves first (change-intents.js): a change with no note is
+ * logged as a direct database change, with a critical alert. Every change is in the log either way.
  */
 
 import { checkContent } from '@questconquer/platform';
@@ -21,7 +21,8 @@ const SERVER_FIELDS = {
 };
 
 // Who holds organiser power or decides who can play: any change is logged, however it was made
-const SENSITIVE = ['passkeys', 'verifiedAccounts', 'suspensions'];
+// (sign-up holds and areas: who can sign up, and where organisers limited to areas work)
+const SENSITIVE = ['passkeys', 'verifiedAccounts', 'suspensions', 'signupHolds', 'areas'];
 
 // A time from Firestore (a Timestamp, or milliseconds) as milliseconds
 const millisOf = value => (value && typeof value.toMillis === 'function' ? value.toMillis() : Number(value) || null);
