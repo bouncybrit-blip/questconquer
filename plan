@@ -1002,6 +1002,31 @@ Log archive and recovery
   keeping the hash chain checkable across the archive
 - Ties in with the open question on how long the audit log is kept (F6)
 
+Standards-based identity (future enhancement; raised 29 Nov, nothing decided)
+- Today the identity engine uses the standards as a client: Google and Apple sign-in are OIDC,
+  Firebase issues and checks the sign-in tokens (1-hour tokens and refresh tokens, on the OAuth
+  2.0 model), organisers' passkeys are WebAuthn, and Strava is an OAuth 2.0 authorisation-code
+  client. Step-up checks, organiser sessions and device keys are the engine's own design
+- Full OAuth 2.0 / OIDC compliance (running its own token server, or becoming an identity
+  provider) only pays off when a third party relies on it. Until then it adds moving parts and
+  risk (key rotation, refresh-token reuse, redirect checks, the pitfalls in RFC 9700) that
+  Firebase carries today, and Firebase limits what can be expressed: fixed 1-hour tokens, small
+  custom claims, no acr/amr claims, no token binding, revocation not checked by default
+- Standard properties that could make it more robust without full compliance:
+  - Tokens bound to the device (DPoP, RFC 9449): a stolen Firebase token works from anywhere
+    for up to an hour; the device keys are the same idea but sign activities, not sessions
+  - Standard claims for how and when a user authenticated (acr, amr, auth_time; step-up
+    challenges, RFC 9470): the passkey step-up already checks auth_time, like OIDC's max_age
+  - Revocable server-side grants (like token introspection, RFC 7662): organiser sessions and
+    step-up grants already work this way, so they can be withdrawn at once
+  - Pushed session events (OpenID Shared Signals / CAEP): account notices do this in the
+    engine's own way, for one app
+  - Scopes and audiences: every Firebase token is good for every function today; limits are
+    the server's role checks rather than part of the token
+- When the standards become necessary: third parties calling the game's API (the planned REST
+  API would use OAuth 2.0), organisations wanting their own sign-in (OIDC or SAML, through
+  Firebase's Identity Platform upgrade), or other apps signing in with Patch Quest
+
 To fix before a real launch (trust and cheating)
 - The server makes every claim, but it still has to believe the GPS readings themselves. A
   spoofed GPS or a fabricated track can fake a route, and a route's timestamps can be shifted if
