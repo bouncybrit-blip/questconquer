@@ -139,6 +139,8 @@ export const auditPlayerChanges = watch('players');
 export const auditPasskeyChanges = watch('passkeys');
 export const auditVerificationChanges = watch('verifiedAccounts');
 export const auditSuspensionChanges = watch('suspensions');
+export const auditSignupHoldChanges = watch('signupHolds');
+export const auditAreaChanges = watch('areas');
 // Organisers: audited, and an account without a verified email is refused
 export const auditAdminChanges = onDocumentWrittenWithAuthContext({ document: 'admins/{id}', retry: false }, async (event) => {
   const before = event.data.before.exists ? event.data.before.data() : null;

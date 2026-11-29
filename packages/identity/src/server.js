@@ -27,10 +27,13 @@
  *                                         email and real name in the encrypted private profile; clears a
  *                                         nickname that is the real name or breaks the name rules
  *   profile.setZip { zip }               → { joined }   the player's zip code, sealed in identityPrivate.zip. A new
- *                                         account is held (signupHolds; checkIn returns signingUp) until it gives
- *                                         one: refused (details.reason 'area-not-open') when sign-ups are limited
- *                                         to areas (settings/game.signupLimit.areaIds) without it. Anyone else
- *                                         changes theirs, and keeps playing whatever it is
+ *                                         account (held in signupHolds, or with no players record yet: checked in
+ *                                         or not) is signing up until it gives one: refused (details.reason
+ *                                         'area-not-open') when sign-ups are limited to areas
+ *                                         (settings/game.signupLimit.areaIds) without it. Until then every other
+ *                                         operation refuses it ('signup-needed') except checkIn, account.status,
+ *                                         profile.delete and pii myData.download. Anyone else changes theirs,
+ *                                         and keeps playing whatever it is
  *   area.save { areaId?, name, zips } → { areaId } / area.remove { areaId }   settings admins: areas, named
  *                                         sets of zip codes (areas/{id}), for who can sign up and, through
  *                                         admins/{uid}.areaIds (organiser.set), where a quest admin can set up quests
@@ -152,7 +155,8 @@ const APPEAL_MAX = 2000;
 // What a suspended player can still do: see why, and appeal
 const OPEN_WHEN_SUSPENDED = ['account.status', 'account.appeal'];
 // What a new account can do before it has finished signing up (given its zip code)
-const OPEN_WHILE_SIGNING_UP = ['profile.checkIn', 'profile.setZip', 'profile.delete', 'account.status'];
+// (and to see what the game holds on it: pii myData.download)
+const OPEN_WHILE_SIGNING_UP = ['profile.checkIn', 'profile.setZip', 'profile.delete', 'account.status', 'myData.download'];
 const AREA_NAME_MAX = 60;
 const AREA_ZIPS_MAX = 5000;
 const VERIFIED_PROVIDERS = ['google.com', 'apple.com'];
@@ -363,11 +367,48 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
     return { areaIds: ids, names: docs.map(d => d.data().name), zips: new Set(docs.flatMap(d => d.data().zips || [])) };
   }
 
-  // A new account that hasn't given its zip code yet (held), or hasn't checked in for the first time
+  /**
+   * A new account that hasn't finished signing up: held for its zip code, or with no public record
+   * yet (only joining makes one: profile.checkIn for an account that isn't held, profile.setZip for
+   * one that is). So skipping checkIn, or calling anything else first, doesn't get round the hold
+   */
   async function isSigningUp(userId) {
-    if ((await signupHold(userId).get()).exists) return true;
-    const [privateDoc, playerDoc] = await Promise.all([db.collection('identityPrivate').doc(userId).get(), players().doc(userId).get()]);
-    return !privateDoc.exists && !playerDoc.exists;
+    const [hold, playerDoc] = await Promise.all([signupHold(userId).get(), players().doc(userId).get()]);
+    return hold.exists || !playerDoc.exists;
+  }
+
+  // Holds are made and lifted in transactions, so a check-in on one device and the zip code on
+  // another can't leave a player who has joined held again. (Holds decide who can play: the change
+  // watcher alerts on any write the server didn't announce first)
+  async function holdIfNew(userId, now) {
+    const holdRef = signupHold(userId);
+    const playerRef = players().doc(userId);
+    const [hold, playerDoc] = await Promise.all([holdRef.get(), playerRef.get()]);
+    if (hold.exists === !playerDoc.exists) return hold.exists;   // held and new, or playing and not held
+    await changeIntents.expect('signupHolds', userId);
+    return db.runTransaction(async (tx) => {
+      const [h, p] = [await tx.get(holdRef), await tx.get(playerRef)];
+      if (p.exists) {
+        if (h.exists) tx.delete(holdRef);   // joined already (left over from before these transactions)
+        return false;
+      }
+      if (!h.exists) tx.set(holdRef, { createdAt: now });
+      return true;
+    });
+  }
+
+  // A held (or brand new) account joins: its public record is made and any hold lifted together
+  async function joinFromHold(userId, now) {
+    const holdRef = signupHold(userId);
+    const playerRef = players().doc(userId);
+    if ((await holdRef.get()).exists) await changeIntents.expect('signupHolds', userId);
+    return db.runTransaction(async (tx) => {
+      const [h, p] = [await tx.get(holdRef), await tx.get(playerRef)];
+      if (p.exists && !h.exists) return false;   // already playing
+      tx.set(playerRef, { updatedAt: now, joinedAt: now }, { merge: true });
+      if (h.exists) tx.delete(holdRef);
+      return true;
+    });
   }
 
   async function checkAreaIds(areaIds) {
@@ -503,7 +544,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
     if (!context.uid) return;
     const [suspended, signingUp] = await Promise.all([
       OPEN_WHEN_SUSPENDED.includes(op) ? false : isSuspended(context.uid),
-      OPEN_WHILE_SIGNING_UP.includes(op) ? false : signupHold(context.uid).get().then(doc => doc.exists)
+      OPEN_WHILE_SIGNING_UP.includes(op) ? false : isSigningUp(context.uid)
     ]);
     if (suspended) throw new ApiError('permission-denied', 'This account is suspended. Contact the organisers.', { reason: 'suspended' });
     if (signingUp) throw new ApiError('permission-denied', 'Finish signing up first: enter your zip code', { reason: 'signup-needed' });
@@ -699,10 +740,9 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         const now = Date.now();
         const ref = db.collection('identityPrivate').doc(userId);
         const before = await ref.get();
-        // A new account (signing in for the first time) gives its zip code before it can play
-        // (profile.setZip); until then it's held (signupHolds, which the database rules check too)
-        if (!before.exists && !(await players().doc(userId).get()).exists) await signupHold(userId).set({ createdAt: now });
-        const signingUp = (await signupHold(userId).get()).exists;
+        // A new account (no public record yet) gives its zip code before it can play (profile.setZip);
+        // until then it's held (signupHolds, which the database rules check too)
+        const signingUp = await holdIfNew(userId, now);
         const zipNeeded = !(before.exists && before.data().zip);
         const pii = {
           email: token.email || null,
@@ -749,7 +789,8 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         const userId = context.uid;
         const zipCode = cleanZip(zip);
         if (!zipCode) throw new ApiError('invalid-argument', 'Enter a 5-digit US zip code');
-        const signingUp = (await signupHold(userId).get()).exists;
+        // Held, or new and hasn't checked in yet: either way it's signing up, and the limit applies
+        const signingUp = await isSigningUp(userId);
         if (signingUp) {
           const open = await signupZips();
           if (open && !open.has(zipCode)) {
@@ -761,12 +802,10 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         await db.collection('identityPrivate').doc(userId).set({
           zip: await vault.seal({ zipCode }, `identityPrivate/${userId}/zip`), zipSetAt: now
         }, { merge: true });
-        if (!signingUp) {
+        if (!signingUp || !(await joinFromHold(userId, now))) {
           await audit.log({ type: 'zip_change', userId, zipCode }, context);
           return { joined: false };
         }
-        await players().doc(userId).set({ updatedAt: now, joinedAt: now }, { merge: true });
-        await signupHold(userId).delete();
         await audit.log({ type: 'signup', userId, zipCode }, context);
         return { joined: true };
       },
@@ -787,6 +826,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         if (areaId && !existing.exists) throw new ApiError('not-found', 'That area no longer exists');
         const was = new Set(existing ? existing.data().zips || [] : []);
         const now = Date.now();
+        await changeIntents.expect('areas', ref.id);
         await ref.set({
           name: label, zips: parsed.zips, updatedAt: now, updatedBy: context.uid,
           ...(existing ? {} : { createdAt: now, createdBy: context.uid })
@@ -811,6 +851,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
           throw new ApiError('failed-precondition', `${organisers.size} organiser${organisers.size === 1 ? ' is' : 's are'} limited to this area: change them on the Organisers tab first`, { reason: 'area-in-use' });
         }
         const { name } = doc.data();
+        await changeIntents.expect('areas', doc.id);
         await ref.delete();
         await audit.log({ type: 'area_removed', userId: context.uid, areaId: doc.id, name: name || null }, context);
         return { removed: true };
@@ -894,7 +935,10 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         await changeIntents.expect('verifiedAccounts', userId);
         await db.collection('verifiedAccounts').doc(userId).delete();
         await db.collection('identityPrivate').doc(userId).delete();
-        await signupHold(userId).delete();
+        if ((await signupHold(userId).get()).exists) {
+          await changeIntents.expect('signupHolds', userId);
+          await signupHold(userId).delete();
+        }
         await db.collection('privacyZones').doc(userId).delete();
         await db.collection('visits').doc(userId).delete();
         await updatePresence(userId, { active: false });
