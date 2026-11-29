@@ -104,7 +104,8 @@
  *     organiser.openEnrolment { playerId, grantId, reason }   super admins manage organisers ('account' passkey check for that player)
  *   player.emailStatus {}                 → { unverified, verifiedByOrganiser }   player IDs, for the organisers' list
  *                                          organisers' own (audit log); message is what the player is told.
- *                                          A suspended player is signed out everywhere (sessions revoked) and,
+ *                                          A suspended player is signed out everywhere (sessions revoked), every
+ *                                          open copy of the game stops at once (accountNotices/{uid}) and,
  *                                          signing in again, sees only the suspension: every other API refuses
  *                                          them (assertActive, used as each API's guard), the database rules
  *                                          refuse their writes, and their activities don't claim land.
@@ -127,7 +128,7 @@
  * Storage: players/{userId} (public: nickname, presence, teamId, totals), identityPrivate/{userId}
  * (encrypted: email, real name, sign-in details), teams, invites, admins (set in the console),
  * passkeys, webauthnChallenges, stepUpGrants, organiserSessions, suspensions, devices. The last six and
- * identityPrivate are server-only.
+ * identityPrivate are server-only; accountNotices is written by the server and read only by its player.
  */
 
 import * as webauthnLibrary from '@simplewebauthn/server';
@@ -341,6 +342,14 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
   }
 
   // --- Areas (sets of zip codes): who can sign up, and where an organiser can set up quests ---
+
+  /**
+   * Each player's account notice (accountNotices/{uid}): only the player reads it, and every open copy
+   * of the game watches it, so a suspension reaches all their devices at once (as soon as each is
+   * online) instead of when their sign-in runs out. It holds only that they're suspended and when:
+   * the message and appeals come from account.status
+   */
+  const notice = userId => db.collection('accountNotices').doc(userId);
 
   const areas = () => db.collection('areas');
   const signupHold = userId => db.collection('signupHolds').doc(userId);
@@ -941,6 +950,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         }
         await db.collection('privacyZones').doc(userId).delete();
         await db.collection('visits').doc(userId).delete();
+        await notice(userId).delete();
         await updatePresence(userId, { active: false });
         // Their private details (encrypted on their device) and what they shared with teammates
         await db.collection('privateProfiles').doc(userId).delete();
@@ -983,7 +993,10 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         if ((await ref.get()).exists) return { suspended: true };
         const player = await getPlayer(userId);
         await changeIntents.expect('suspensions', userId);
-        await ref.set({ since: Date.now(), by: context.uid, reason: why, message: message.slice(0, 500), appeals: [] });
+        const since = Date.now();
+        await ref.set({ since, by: context.uid, reason: why, message: message.slice(0, 500), appeals: [] });
+        // Every open copy of the game stops at once (the database rules and APIs already refuse them)
+        await notice(userId).set({ suspended: true, since, changedAt: since });
         // Signed out everywhere; signing in again, they see the suspension and can appeal
         if (authAdmin && authAdmin.revokeRefreshTokens) await authAdmin.revokeRefreshTokens(userId);
         await audit.log({ type: 'player_suspended', userId: context.uid, targetUserId: userId, reason: why,
@@ -1002,6 +1015,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         const player = await getPlayer(userId);
         await changeIntents.expect('suspensions', userId);
         await ref.delete();
+        await notice(userId).delete();   // an open suspended screen goes back into the game
         if (authAdmin && authAdmin.updateUser) await authAdmin.updateUser(userId, { disabled: false });
         await audit.log({ type: 'player_unsuspended', userId: context.uid, targetUserId: userId, reason: why,
           suspendedSince, appealAccepted: pendingAppeal, severity: 'high' }, context);
