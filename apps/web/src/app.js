@@ -15,6 +15,7 @@ import { RULES, TerritoryLib, ConflictResolver, MIN_LEFTOVER_KM2, GPX, flagHolde
     DEFAULT_CATEGORIES, activityCategories, categoryOf, minLoopKmOf, categoryFromStrava, categoryFromGpxType, RUNOFF_KINDS } from '@questconquer/territory';
 import { captainOf, validateTeamName, displayName, maxTeamSize, DEFAULT_MAX_TEAM_SIZE, PRESENCE_TIMEOUT_MS, ZONE_RADIUS_M } from '@questconquer/identity';
 import { createServices } from './services.js';
+import { addBaseMap } from './base-map.js';
 import { isNative, watchLocation, openExternal, recorderStatus, recordedReadings, clearRecorder, devicePlatform, batteryStatus, openBatterySettings, saveFile } from './native.js';
 import { SITE_URL } from './firebase-config.js';
 import { startProfile } from './profile-page.js';
@@ -39,12 +40,8 @@ const profile = startProfile({
 
 // Initialize map
 const map = L.map('map').setView([41.0926, -73.9182], 13); // Default to Nyack, NY
-// Map tiles: OpenStreetMap's own server by default. Its usage policy doesn't allow apps to rely on
-// it, so app builds should set a tile provider (VITE_TILE_URL, VITE_TILE_ATTRIBUTION at build time).
-L.tileLayer(import.meta.env.VITE_TILE_URL || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    attribution: import.meta.env.VITE_TILE_ATTRIBUTION || '© OpenStreetMap contributors',
-    maxZoom: 19
-}).addTo(map);
+// The background map: OpenFreeMap's vector map (base-map.js)
+addBaseMap(map);
 const territoryLayer = L.layerGroup().addTo(map);
 const flagLayer = L.layerGroup().addTo(map);
 const routeLayer = L.layerGroup().addTo(map);

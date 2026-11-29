@@ -634,7 +634,10 @@ Social connectors
 ----------------------------------------------------------------
 Apps and platform
 ----------------------------------------------------------------
-- Map tile provider for the app (OpenStreetMap's own server doesn't allow app use)
+- Map tiles (decided 29 Nov): OpenFreeMap's vector map (Liberty style), drawn by MapLibre inside
+  Leaflet, on the game map and the admin page's maps. No key or usage limits, and app use is
+  allowed. Our land, flags and routes are still Leaflet's, on top. Devices without WebGL, or
+  when OpenFreeMap can't be reached, get OpenStreetMap's image tiles instead
 
 
 ================================================================
@@ -1062,8 +1065,8 @@ Limited public release (decided 28 Nov)
     the zip codes in chosen areas). A new account is held until it gives its zip code; if
     sign-ups aren't open there, it can try again later or delete itself. Profile → Change zip
     code. The zip code is in the player's download and in what organisers can reveal
-- Still to do, the rest of the checklist: a production project, App Check, a map tile provider,
-  a domain and support email, the App Store and Google Play listings (Google's 12-tester,
+- Still to do, the rest of the checklist: a production project, App Check (the map tile
+  provider is done: OpenFreeMap, 29 Nov), a domain and support email, the App Store and Google Play listings (Google's 12-tester,
   14-day closed test first), the privacy policy's contact and legal review, and the security
   fixes before a launch
 
