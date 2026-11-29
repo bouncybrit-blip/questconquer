@@ -26,6 +26,17 @@
  *                                         server only), for "what changed since you last played"; records the account's
  *                                         email and real name in the encrypted private profile; clears a
  *                                         nickname that is the real name or breaks the name rules
+ *   profile.setZip { zip }               → { joined }   the player's zip code, sealed in identityPrivate.zip. A new
+ *                                         account (held in signupHolds, or with no players record yet: checked in
+ *                                         or not) is signing up until it gives one: refused (details.reason
+ *                                         'area-not-open') when sign-ups are limited to areas
+ *                                         (settings/game.signupLimit.areaIds) without it. Until then every other
+ *                                         operation refuses it ('signup-needed') except checkIn, account.status,
+ *                                         profile.delete and pii myData.download. Anyone else changes theirs,
+ *                                         and keeps playing whatever it is
+ *   area.save { areaId?, name, zips } → { areaId } / area.remove { areaId }   settings admins: areas, named
+ *                                         sets of zip codes (areas/{id}), for who can sign up and, through
+ *                                         admins/{uid}.areaIds (organiser.set), where a quest admin can set up quests
  *   profile.setNickname { name }         → { name }   checked against the name rules (names.js)
  *   profile.setPublic { description, pronouns } → { … }   the public profile, checked against the wording rules
  *   profile.share { field, value }       → { field, shared }   a private detail the player shares with all
@@ -45,9 +56,11 @@
  *   presence.setVisibility { visibility } → { visibility }   'nobody' (default) | 'team' | 'everyone'
  *   profile.delete { confirm: 'DELETE' } → { deleted }   the player deletes their account (App Store rule
  *                                         5.1.1(v)): needs a sign-in in the last 10 minutes; captains hand
- *                                         over first; organisers have their rights removed first. Other
- *                                         engines remove their part through onAccountDelete hooks; the
- *                                         sign-in account itself goes last
+ *                                         over first; organisers have their rights removed first. Everything
+ *                                         of theirs goes: other engines remove their part through
+ *                                         onAccountDelete hooks; their audit events keep only a
+ *                                         summary and the server's copy of their key is destroyed
+ *                                         (audit.forgetPlayer); the sign-in account itself goes last
  *
  * Passkeys and step-up (organisers): a passkey is a second proof, on the organiser's device, that
  * it's really them, so a stolen password or session alone can't use organiser tools.
@@ -91,7 +104,8 @@
  *     organiser.openEnrolment { playerId, grantId, reason }   super admins manage organisers ('account' passkey check for that player)
  *   player.emailStatus {}                 → { unverified, verifiedByOrganiser }   player IDs, for the organisers' list
  *                                          organisers' own (audit log); message is what the player is told.
- *                                          A suspended player is signed out everywhere (sessions revoked) and,
+ *                                          A suspended player is signed out everywhere (sessions revoked), every
+ *                                          open copy of the game stops at once (accountNotices/{uid}) and,
  *                                          signing in again, sees only the suspension: every other API refuses
  *                                          them (assertActive, used as each API's guard), the database rules
  *                                          refuse their writes, and their activities don't claim land.
@@ -100,12 +114,13 @@
  *                                          (unlocking is player.unsuspend); the player sees the reply
  *
  * A suspended player (these are the only operations open to them):
- *   account.status {}                    → { suspended, since?, message?, appeals?, appealsLeft? }
+ *   account.status {}                    → { suspended, since?, message?, appeals?, appealsLeft?, verified?, signingUp? }
+ *                                         signingUp: a new account that hasn't given its zip code (profile.setZip)
  *   account.appeal { text }              → { status: 'pending' }   up to MAX_APPEALS per suspension, one at a
  *                                          time; organisers get an alert
  *
  * Other engines use the service directly (same server): getPlayer, getPlayers, teamOf, membersOf,
- * isAdmin, requireOrganiser, organiserSession(context) → { expiresAt } | null, checkGrant, privateEnvelope, addTotals, privacyZones(uid), onAccountDelete(async uid => …),
+ * isAdmin, requireOrganiser, organiserSession(context) → { expiresAt } | null, checkGrant, privateEnvelopes, organiserAreas(uid), addTotals, privacyZones(uid), onAccountDelete(async uid => …),
  * onPlayerFile(name, async uid => section), isSuspended(uid), assertActive(context),
  * verifyActivitySignature({ deviceId, userId, text, signature }) → 'verified' | 'unsigned' | 'invalid' | 'unknown_device' (running totals such as quest points or a team's
  * land score, inside their transaction).
@@ -113,11 +128,11 @@
  * Storage: players/{userId} (public: nickname, presence, teamId, totals), identityPrivate/{userId}
  * (encrypted: email, real name, sign-in details), teams, invites, admins (set in the console),
  * passkeys, webauthnChallenges, stepUpGrants, organiserSessions, suspensions, devices. The last six and
- * identityPrivate are server-only.
+ * identityPrivate are server-only; accountNotices is written by the server and read only by its player.
  */
 
 import * as webauthnLibrary from '@simplewebauthn/server';
-import { ApiError, defineApi, checkContent } from '@questconquer/platform';
+import { ApiError, defineApi, checkContent, cleanZip, parseZips } from '@questconquer/platform';
 import { PUBLIC_FIELDS, privateField } from './profile-fields.js';
 import { deviceIdOf, verifySignature } from './device-key.js';
 import { captainOf, validateTeamName, maxTeamSize } from './teams.js';
@@ -140,6 +155,11 @@ const MAX_APPEALS = 3;
 const APPEAL_MAX = 2000;
 // What a suspended player can still do: see why, and appeal
 const OPEN_WHEN_SUSPENDED = ['account.status', 'account.appeal'];
+// What a new account can do before it has finished signing up (given its zip code)
+// (and to see what the game holds on it: pii myData.download)
+const OPEN_WHILE_SIGNING_UP = ['profile.checkIn', 'profile.setZip', 'profile.delete', 'account.status', 'myData.download'];
+const AREA_NAME_MAX = 60;
+const AREA_ZIPS_MAX = 5000;
 const VERIFIED_PROVIDERS = ['google.com', 'apple.com'];
 const ENROL_WINDOW_MS = 30 * 60 * 1000;   // How long an organiser has to add their first passkey
 
@@ -273,9 +293,139 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
     }
   }
 
-  async function privateEnvelope(userId) {
+  // Everything the game holds on a player, as organisers see it in a review and the player in Download my data
+  async function playerFile(userId) {
+    const playerDoc = await players().doc(userId).get();
+    const player = playerDoc.exists ? { id: userId, ...playerDoc.data() } : null;
+    const teamDoc = player && player.teamId ? await teams().doc(player.teamId).get() : null;
+    const suspension = await db.collection('suspensions').doc(userId).get();
+    const [invitesTo, invitesFrom] = await Promise.all([
+      invites().where('toUserId', '==', userId).get(),
+      invites().where('fromUserId', '==', userId).get()
+    ]);
+    const file = {
+      playerId: userId,
+      player,
+      team: teamDoc && teamDoc.exists ? { id: teamDoc.id, name: teamDoc.data().name || null, captain: captainOf(teamDoc.data()) === userId } : null,
+      account: await accountOf(userId),
+      organiser: await isAdmin(userId),
+      suspension: suspension.exists ? suspension.data() : null,
+      invites: [...invitesTo.docs, ...invitesFrom.docs].map(doc => ({ id: doc.id, ...doc.data() }))
+        .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+    };
+    file.devices = await devicesOf(userId);
+    const verifiedDoc = await db.collection('verifiedAccounts').doc(userId).get();
+    file.verification = { by: await verifiedBy(userId), override: verifiedDoc.exists ? verifiedDoc.data() : null };
+    // The profile: public parts as players see them; private details only as which ones exist
+    const [privateDoc, shareDoc] = await Promise.all([
+      db.collection('privateProfiles').doc(userId).get(),
+      db.collection('teamShares').doc(userId).get()
+    ]);
+    file.profile = {
+      description: (player && player.description) || null,
+      pronouns: (player && player.pronouns) || null,
+      sharedWithPlayers: (player && player.shared) || {},
+      privateDetails: privateDoc.exists
+        ? { present: privateDoc.data().present || [], shares: privateDoc.data().shares || {}, updatedAt: privateDoc.data().updatedAt || null }
+        : null,
+      teammatesSharedWith: shareDoc.exists ? (shareDoc.data().recipientIds || []).length : 0
+    };
+    // Each engine's part of the record
+    for (const [name, load] of fileSources) file[name] = await load(userId);
+    return file;
+  }
+
+  // The sealed private details: pii (sign-in details), zip ({ zipCode }, sealed for identityPrivate/<uid>/zip)
+  async function privateEnvelopes(userId) {
     const doc = await db.collection('identityPrivate').doc(userId).get();
-    return doc.exists ? doc.data().pii : null;
+    return doc.exists ? { pii: doc.data().pii || null, zip: doc.data().zip || null } : { pii: null, zip: null };
+  }
+
+  // --- Areas (sets of zip codes): who can sign up, and where an organiser can set up quests ---
+
+  /**
+   * Each player's account notice (accountNotices/{uid}): only the player reads it, and every open copy
+   * of the game watches it, so a suspension reaches all their devices at once (as soon as each is
+   * online) instead of when their sign-in runs out. It holds only that they're suspended and when:
+   * the message and appeals come from account.status
+   */
+  const notice = userId => db.collection('accountNotices').doc(userId);
+
+  const areas = () => db.collection('areas');
+  const signupHold = userId => db.collection('signupHolds').doc(userId);
+
+  // The zip codes that can sign up (settings/game.signupLimit.areaIds), or null when anyone can
+  async function signupZips() {
+    const settings = (await db.collection('settings').doc('game').get()).data() || {};
+    const ids = ((settings.signupLimit || {}).areaIds || []).filter(id => typeof id === 'string' && id);
+    if (!ids.length) return null;
+    const docs = await Promise.all(ids.map(id => areas().doc(id).get()));
+    return new Set(docs.filter(d => d.exists).flatMap(d => d.data().zips || []));
+  }
+
+  /**
+   * The areas an organiser is limited to (admins/{uid}.areaIds), or null when they can work anywhere.
+   * Only quest admins' work is limited for now: their quests must be inside these zip codes.
+   * @returns {Promise<Object|null>} { areaIds, names, zips: Set }
+   */
+  async function organiserAreas(userId) {
+    const admin = (await db.collection('admins').doc(userId).get()).data();
+    const ids = admin && Array.isArray(admin.areaIds) ? admin.areaIds : [];
+    if (!ids.length) return null;
+    const docs = (await Promise.all(ids.map(id => areas().doc(id).get()))).filter(d => d.exists);
+    return { areaIds: ids, names: docs.map(d => d.data().name), zips: new Set(docs.flatMap(d => d.data().zips || [])) };
+  }
+
+  /**
+   * A new account that hasn't finished signing up: held for its zip code, or with no public record
+   * yet (only joining makes one: profile.checkIn for an account that isn't held, profile.setZip for
+   * one that is). So skipping checkIn, or calling anything else first, doesn't get round the hold
+   */
+  async function isSigningUp(userId) {
+    const [hold, playerDoc] = await Promise.all([signupHold(userId).get(), players().doc(userId).get()]);
+    return hold.exists || !playerDoc.exists;
+  }
+
+  // Holds are made and lifted in transactions, so a check-in on one device and the zip code on
+  // another can't leave a player who has joined held again. (Holds decide who can play: the change
+  // watcher alerts on any write the server didn't announce first)
+  async function holdIfNew(userId, now) {
+    const holdRef = signupHold(userId);
+    const playerRef = players().doc(userId);
+    const [hold, playerDoc] = await Promise.all([holdRef.get(), playerRef.get()]);
+    if (hold.exists === !playerDoc.exists) return hold.exists;   // held and new, or playing and not held
+    await changeIntents.expect('signupHolds', userId);
+    return db.runTransaction(async (tx) => {
+      const [h, p] = [await tx.get(holdRef), await tx.get(playerRef)];
+      if (p.exists) {
+        if (h.exists) tx.delete(holdRef);   // joined already (left over from before these transactions)
+        return false;
+      }
+      if (!h.exists) tx.set(holdRef, { createdAt: now });
+      return true;
+    });
+  }
+
+  // A held (or brand new) account joins: its public record is made and any hold lifted together
+  async function joinFromHold(userId, now) {
+    const holdRef = signupHold(userId);
+    const playerRef = players().doc(userId);
+    if ((await holdRef.get()).exists) await changeIntents.expect('signupHolds', userId);
+    return db.runTransaction(async (tx) => {
+      const [h, p] = [await tx.get(holdRef), await tx.get(playerRef)];
+      if (p.exists && !h.exists) return false;   // already playing
+      tx.set(playerRef, { updatedAt: now, joinedAt: now }, { merge: true });
+      if (h.exists) tx.delete(holdRef);
+      return true;
+    });
+  }
+
+  async function checkAreaIds(areaIds) {
+    const ids = [...new Set((Array.isArray(areaIds) ? areaIds : []).map(String))];
+    for (const id of ids) {
+      if (!(await areas().doc(id).get()).exists) throw new ApiError('invalid-argument', 'One of those areas no longer exists');
+    }
+    return ids;
   }
 
   // --- Passkeys and step-up ---
@@ -400,10 +550,13 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
 
   // Every API's guard (functions/src/server.js): a suspended player can't do anything
   async function assertActive(context = {}, op = null) {
-    if (OPEN_WHEN_SUSPENDED.includes(op)) return;
-    if (context.uid && await isSuspended(context.uid)) {
-      throw new ApiError('permission-denied', 'This account is suspended. Contact the organisers.', { reason: 'suspended' });
-    }
+    if (!context.uid) return;
+    const [suspended, signingUp] = await Promise.all([
+      OPEN_WHEN_SUSPENDED.includes(op) ? false : isSuspended(context.uid),
+      OPEN_WHILE_SIGNING_UP.includes(op) ? false : isSigningUp(context.uid)
+    ]);
+    if (suspended) throw new ApiError('permission-denied', 'This account is suspended. Contact the organisers.', { reason: 'suspended' });
+    if (signingUp) throw new ApiError('permission-denied', 'Finish signing up first: enter your zip code', { reason: 'signup-needed' });
   }
 
   // --- Verified accounts ---
@@ -595,6 +748,11 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         const token = context.token || {};
         const now = Date.now();
         const ref = db.collection('identityPrivate').doc(userId);
+        const before = await ref.get();
+        // A new account (no public record yet) gives its zip code before it can play (profile.setZip);
+        // until then it's held (signupHolds, which the database rules check too)
+        const signingUp = await holdIfNew(userId, now);
+        const zipNeeded = !(before.exists && before.data().zip);
         const pii = {
           email: token.email || null,
           emailVerified: Boolean(token.emailVerified),
@@ -603,7 +761,11 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
           lastSignInAt: now,
           lastSignInIp: context.ip || null
         };
-        await ref.set({ pii: await vault.seal(pii, `identityPrivate/${userId}`), updatedAt: now });
+        await ref.set({ pii: await vault.seal(pii, `identityPrivate/${userId}`), updatedAt: now }, { merge: true });
+        if (signingUp) {
+          await audit.log({ type: 'sign_in', userId, provider: context.signInProvider || null, email: token.email || null, signingUp: true }, context);
+          return { signingUp: true, zipNeeded: true, nicknameNeeded: true, previousVisitAt: null };
+        }
         // Every signed-in player has a public record (counted as a questor, can be invited)
         await players().doc(userId).set({ updatedAt: now }, { merge: true });
         // Real names are private, and nicknames must follow the name rules: otherwise it's cleared
@@ -627,7 +789,81 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         await visitRef.set({ lastVisitAt: now });
         await audit.log({ type: 'sign_in', userId, userName: nicknameNeeded ? null : player.name || null, teamId: player.teamId || null,
           provider: context.signInProvider || null, email: token.email || null }, context);
-        return { nicknameNeeded, previousVisitAt };
+        return { nicknameNeeded, previousVisitAt, zipNeeded, signingUp: false };
+      },
+
+      // A new account finishes signing up with its zip code (refused if sign-ups are limited to areas
+      // that don't include it); anyone else is changing theirs, and keeps playing whatever it is
+      'profile.setZip': async ({ zip }, context) => {
+        const userId = context.uid;
+        const zipCode = cleanZip(zip);
+        if (!zipCode) throw new ApiError('invalid-argument', 'Enter a 5-digit US zip code');
+        // Held, or new and hasn't checked in yet: either way it's signing up, and the limit applies
+        const signingUp = await isSigningUp(userId);
+        if (signingUp) {
+          const open = await signupZips();
+          if (open && !open.has(zipCode)) {
+            await audit.log({ type: 'signup_refused', userId, zipCode }, context);
+            throw new ApiError('failed-precondition', 'Patch Quest isn\'t open in your area yet', { reason: 'area-not-open' });
+          }
+        }
+        const now = Date.now();
+        await db.collection('identityPrivate').doc(userId).set({
+          zip: await vault.seal({ zipCode }, `identityPrivate/${userId}/zip`), zipSetAt: now
+        }, { merge: true });
+        if (!signingUp || !(await joinFromHold(userId, now))) {
+          await audit.log({ type: 'zip_change', userId, zipCode }, context);
+          return { joined: false };
+        }
+        await audit.log({ type: 'signup', userId, zipCode }, context);
+        return { joined: true };
+      },
+
+      // --- Areas (settings admins): named sets of zip codes ---
+
+      'area.save': async ({ areaId, name, zips }, context) => {
+        await requireOrganiser(context, 'settingsadmin');
+        const label = String(name || '').trim().replace(/\s+/g, ' ');
+        if (!label || label.length > AREA_NAME_MAX) throw new ApiError('invalid-argument', `Name the area (up to ${AREA_NAME_MAX} characters)`);
+        if (!checkContent(label).ok) throw new ApiError('invalid-argument', 'That name isn\'t allowed');
+        const parsed = parseZips(Array.isArray(zips) ? zips.join(' ') : zips);
+        if (parsed.bad.length) throw new ApiError('invalid-argument', `These aren't zip codes: ${parsed.bad.slice(0, 5).join(', ')}`);
+        if (!parsed.zips.length) throw new ApiError('invalid-argument', 'Choose at least one zip code');
+        if (parsed.zips.length > AREA_ZIPS_MAX) throw new ApiError('invalid-argument', `An area can have up to ${AREA_ZIPS_MAX} zip codes`);
+        const ref = areaId ? areas().doc(String(areaId)) : areas().doc();
+        const existing = areaId ? await ref.get() : null;
+        if (areaId && !existing.exists) throw new ApiError('not-found', 'That area no longer exists');
+        const was = new Set(existing ? existing.data().zips || [] : []);
+        const now = Date.now();
+        await changeIntents.expect('areas', ref.id);
+        await ref.set({
+          name: label, zips: parsed.zips, updatedAt: now, updatedBy: context.uid,
+          ...(existing ? {} : { createdAt: now, createdBy: context.uid })
+        }, { merge: true });
+        await audit.log({ type: existing ? 'area_changed' : 'area_created', userId: context.uid, areaId: ref.id, name: label,
+          zips: parsed.zips.length, added: parsed.zips.filter(z => !was.has(z)).length,
+          removed: [...was].filter(z => !parsed.zips.includes(z)).length }, context);
+        return { areaId: ref.id, zips: parsed.zips.length };
+      },
+
+      'area.remove': async ({ areaId }, context) => {
+        await requireOrganiser(context, 'settingsadmin');
+        const ref = areas().doc(String(areaId || ''));
+        const doc = await ref.get();
+        if (!doc.exists) return { removed: false };
+        const settings = (await db.collection('settings').doc('game').get()).data() || {};
+        if (((settings.signupLimit || {}).areaIds || []).includes(doc.id)) {
+          throw new ApiError('failed-precondition', 'Sign-ups use this area: take it off "Who can sign up" first', { reason: 'area-in-use' });
+        }
+        const organisers = await db.collection('admins').where('areaIds', 'array-contains', doc.id).get();
+        if (!organisers.empty) {
+          throw new ApiError('failed-precondition', `${organisers.size} organiser${organisers.size === 1 ? ' is' : 's are'} limited to this area: change them on the Organisers tab first`, { reason: 'area-in-use' });
+        }
+        const { name } = doc.data();
+        await changeIntents.expect('areas', doc.id);
+        await ref.delete();
+        await audit.log({ type: 'area_removed', userId: context.uid, areaId: doc.id, name: name || null }, context);
+        return { removed: true };
       },
 
       'profile.setNickname': async ({ name }, context) => {
@@ -688,9 +924,18 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         await leaveCurrentTeam(userId, player);   // a captain with teammates must hand over first
         // Each engine removes its part (routes, land, quest results, Strava link)
         for (const hook of deleteHooks) await hook(userId);
-        const pending = await invites().where('toUserId', '==', userId).where('status', '==', 'pending').get();
-        const sent = await invites().where('fromUserId', '==', userId).where('status', '==', 'pending').get();
-        for (const doc of [...pending.docs, ...sent.docs]) await doc.ref.update({ status: 'cancelled', respondedAt: Date.now() });
+        // Invitations to and from them, whatever their state
+        for (const field of ['toUserId', 'fromUserId']) {
+          for (const doc of (await invites().where(field, '==', userId).get()).docs) await doc.ref.delete();
+        }
+        // Teams they founded, led or dissolved keep going (or stay dissolved) without their ID
+        for (const field of ['captainId', 'founder', 'dissolvedBy', 'createdBy']) {
+          for (const doc of (await teams().where(field, '==', userId).get()).docs) await doc.ref.update({ [field]: null });
+        }
+        // Alerts about them (e.g. a questionable nickname) and their sign-in challenges
+        for (const doc of (await db.collection('alerts').where('subject.id', '==', userId).get()).docs) await doc.ref.delete();
+        for (const doc of (await db.collection('webauthnChallenges').where('uid', '==', userId).get()).docs) await doc.ref.delete();
+        await db.collection('presenceKeys').doc(userId).delete();
         for (const doc of (await db.collection('passkeys').where('uid', '==', userId).get()).docs) {
           await changeIntents.expect('passkeys', doc.id);
           await doc.ref.delete();
@@ -699,8 +944,13 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         await changeIntents.expect('verifiedAccounts', userId);
         await db.collection('verifiedAccounts').doc(userId).delete();
         await db.collection('identityPrivate').doc(userId).delete();
+        if ((await signupHold(userId).get()).exists) {
+          await changeIntents.expect('signupHolds', userId);
+          await signupHold(userId).delete();
+        }
         await db.collection('privacyZones').doc(userId).delete();
         await db.collection('visits').doc(userId).delete();
+        await notice(userId).delete();
         await updatePresence(userId, { active: false });
         // Their private details (encrypted on their device) and what they shared with teammates
         await db.collection('privateProfiles').doc(userId).delete();
@@ -717,7 +967,9 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         }
         await changeIntents.expect('players', userId);
         await players().doc(userId).delete();
-        await audit.log({ type: 'account_deleted', userId, userName: player.name || null, teamId: player.teamId || null }, context);
+        // Their audit events keep only a summary; only their key file can unlock the rest
+        await audit.forgetPlayer(userId);
+        await audit.log({ type: 'account_deleted', userId, teamId: player.teamId || null }, context);
         if (authAdmin) await authAdmin.deleteUser(userId);
         return { deleted: true };
       },
@@ -725,44 +977,8 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
       'player.review': async (payload, context) => {
         const why = await requirePlayerAction(context, 'review', payload);
         const userId = payload.playerId;
-        const playerDoc = await players().doc(userId).get();
-        const player = playerDoc.exists ? { id: userId, ...playerDoc.data() } : null;
-        const teamDoc = player && player.teamId ? await teams().doc(player.teamId).get() : null;
-        const suspension = await db.collection('suspensions').doc(userId).get();
-        const [invitesTo, invitesFrom] = await Promise.all([
-          invites().where('toUserId', '==', userId).get(),
-          invites().where('fromUserId', '==', userId).get()
-        ]);
-        const file = {
-          playerId: userId,
-          player,
-          team: teamDoc && teamDoc.exists ? { id: teamDoc.id, name: teamDoc.data().name || null, captain: captainOf(teamDoc.data()) === userId } : null,
-          account: await accountOf(userId),
-          organiser: await isAdmin(userId),
-          suspension: suspension.exists ? suspension.data() : null,
-          invites: [...invitesTo.docs, ...invitesFrom.docs].map(doc => ({ id: doc.id, ...doc.data() }))
-            .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
-        };
-        file.devices = await devicesOf(userId);
-        const verifiedDoc = await db.collection('verifiedAccounts').doc(userId).get();
-        file.verification = { by: await verifiedBy(userId), override: verifiedDoc.exists ? verifiedDoc.data() : null };
-        // The profile: public parts as players see them; private details only as which ones exist
-        const [privateDoc, shareDoc] = await Promise.all([
-          db.collection('privateProfiles').doc(userId).get(),
-          db.collection('teamShares').doc(userId).get()
-        ]);
-        file.profile = {
-          description: (player && player.description) || null,
-          pronouns: (player && player.pronouns) || null,
-          sharedWithPlayers: (player && player.shared) || {},
-          privateDetails: privateDoc.exists
-            ? { present: privateDoc.data().present || [], shares: privateDoc.data().shares || {}, updatedAt: privateDoc.data().updatedAt || null }
-            : null,
-          teammatesSharedWith: shareDoc.exists ? (shareDoc.data().recipientIds || []).length : 0
-        };
-        // Each engine's part of the record
-        for (const [name, load] of fileSources) file[name] = await load(userId);
-        await audit.log({ type: 'player_review', userId: context.uid, targetUserId: userId, targetName: (player && player.name) || null, reason: why, grantId: payload.grantId }, context);
+        const file = await playerFile(userId);
+        await audit.log({ type: 'player_review', userId: context.uid, targetUserId: userId, reason: why, grantId: payload.grantId }, context);
         return { file };
       },
 
@@ -777,10 +993,13 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         if ((await ref.get()).exists) return { suspended: true };
         const player = await getPlayer(userId);
         await changeIntents.expect('suspensions', userId);
-        await ref.set({ since: Date.now(), by: context.uid, reason: why, message: message.slice(0, 500), appeals: [] });
+        const since = Date.now();
+        await ref.set({ since, by: context.uid, reason: why, message: message.slice(0, 500), appeals: [] });
+        // Every open copy of the game stops at once (the database rules and APIs already refuse them)
+        await notice(userId).set({ suspended: true, since, changedAt: since });
         // Signed out everywhere; signing in again, they see the suspension and can appeal
         if (authAdmin && authAdmin.revokeRefreshTokens) await authAdmin.revokeRefreshTokens(userId);
-        await audit.log({ type: 'player_suspended', userId: context.uid, targetUserId: userId, targetName: player.name || null, reason: why,
+        await audit.log({ type: 'player_suspended', userId: context.uid, targetUserId: userId, reason: why,
           message: message.slice(0, 500), severity: 'high' }, context);
         return { suspended: true };
       },
@@ -796,8 +1015,9 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         const player = await getPlayer(userId);
         await changeIntents.expect('suspensions', userId);
         await ref.delete();
+        await notice(userId).delete();   // an open suspended screen goes back into the game
         if (authAdmin && authAdmin.updateUser) await authAdmin.updateUser(userId, { disabled: false });
-        await audit.log({ type: 'player_unsuspended', userId: context.uid, targetUserId: userId, targetName: player.name || null, reason: why,
+        await audit.log({ type: 'player_unsuspended', userId: context.uid, targetUserId: userId, reason: why,
           suspendedSince, appealAccepted: pendingAppeal, severity: 'high' }, context);
         return { suspended: false };
       },
@@ -829,7 +1049,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         if (verified) await ref.set({ by: context.uid, at: Date.now(), reason: why });
         else await ref.delete();
         await audit.log({ type: verified ? 'account_verified' : 'account_unverified', userId: context.uid, targetUserId: userId,
-          targetName: player.name || null, reason: why, severity: 'high' }, context);
+          reason: why, severity: 'high' }, context);
         return { verified };
       },
 
@@ -899,7 +1119,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
 
       'account.status': async (payload, context) => {
         const doc = await db.collection('suspensions').doc(context.uid).get();
-        if (!doc.exists) return { suspended: false, verified: await isVerified(context.uid) };
+        if (!doc.exists) return { suspended: false, verified: await isVerified(context.uid), signingUp: await isSigningUp(context.uid) };
         const { since, message, appeals = [] } = doc.data();
         return {
           suspended: true,
@@ -935,6 +1155,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         return {
           admin: true,
           roles: rolesOf(adminDoc.data()),
+          areas: await organiserAreas(context.uid).then(a => (a ? { areaIds: a.areaIds, names: a.names } : null)),
           hasPasskey: (await passkeysOf(context.uid)).length > 0,
           canEnrol: millis(adminDoc.data().passkeyEnrolUntil) > Date.now(),
           session: session ? { expiresAt: session.expiresAt } : null
@@ -952,6 +1173,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
             uid: doc.id,
             name: (await getPlayer(doc.id)).name || null,
             roles: rolesOf(doc.data()),
+            areaIds: doc.data().areaIds || [],
             hasPasskey: (await passkeysOf(doc.id)).length > 0,
             enrolUntil: millis(doc.data().passkeyEnrolUntil),
             emailVerified: Boolean(await emailVerifiedBy(doc.id))
@@ -967,6 +1189,11 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         assertNotSelf(userId, context);
         const roles = [...new Set(payload.roles || [])];
         if (!roles.length || roles.some(role => !ORGANISER_ROLES[role])) throw new ApiError('invalid-argument', 'Choose at least one level');
+        // Areas limit where a quest admin can set up quests (none: anywhere)
+        const areaIds = await checkAreaIds(payload.areaIds);
+        if (areaIds.length && roles.includes('superadmin')) {
+          throw new ApiError('invalid-argument', 'A super admin works everywhere: untick the areas or the super admin level');
+        }
         if (!(await players().doc(userId).get()).exists) throw new ApiError('not-found', 'No such player');
         if (!(await emailVerifiedBy(userId))) {
           throw new ApiError('failed-precondition', 'They need a verified email of their own first (the emailed link, or Google or Apple sign-in)', { reason: 'needs-verified-email' });
@@ -974,13 +1201,15 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         const ref = db.collection('admins').doc(userId);
         const existing = await ref.get();
         const before = existing.exists ? rolesOf(existing.data()) : null;
+        const previousAreaIds = existing.exists ? existing.data().areaIds || [] : null;
         if (before && before.includes('superadmin') && !roles.includes('superadmin')) await assertAnotherSuperAdmin(userId);
         const enrolUntil = Date.now() + ENROL_WINDOW_MS;
         await changeIntents.expect('admins', userId);
-        await ref.set({ roles, updatedBy: context.uid, updatedAt: Date.now(), ...(existing.exists ? {} : { passkeyEnrolUntil: enrolUntil }) }, { merge: true });
+        await ref.set({ roles, areaIds, updatedBy: context.uid, updatedAt: Date.now(), ...(existing.exists ? {} : { passkeyEnrolUntil: enrolUntil }) }, { merge: true });
         await audit.log({ type: existing.exists ? 'admin_changed' : 'admin_granted', userId: context.uid, targetUserId: userId,
-          roles, previousRoles: before, reason: why, severity: 'high' }, context);
-        return { roles };
+          roles, previousRoles: before, areaIds, previousAreaIds,
+          reason: why, severity: 'high' }, context);
+        return { roles, areaIds };
       },
 
       'organiser.remove': async (payload, context) => {
@@ -1402,7 +1631,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
   });
 
   return {
-    api, getPlayer, getPlayers, teamOf, membersOf, addTotals, isAdmin, requireOrganiser, organiserSession, checkGrant, privateEnvelope,
+    api, getPlayer, getPlayers, teamOf, membersOf, addTotals, isAdmin, requireOrganiser, organiserSession, checkGrant, privateEnvelopes, organiserAreas, playerFile,
     onAccountDelete(hook) { deleteHooks.push(hook); },
     onTeamJoined(hook) { teamJoinHooks.push(hook); },
     onPlayerFile(name, load) { fileSources.push([name, load]); },

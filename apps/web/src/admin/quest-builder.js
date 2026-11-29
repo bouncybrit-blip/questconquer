@@ -15,6 +15,7 @@
  */
 
 import L from 'leaflet';
+import { addBaseMap } from '../base-map.js';
 import { QUEST_METRICS, QUEST_GOALS, QUEST_UNITS, QUEST_SETTLE_GRACE_MS, QuestRules, spyHuntSteps, spyHuntMarkers } from '@questconquer/quest-engine';
 import { RULES, flagHolder, activityCategories } from '@questconquer/territory';
 import { services, state, $, escapeHtml, colourFor, showFormMessage } from './context.js';
@@ -87,7 +88,7 @@ const metricLabel = (key, m) => (isSpyHunt(key) ? 'Spy hunt (hidden markers, one
 // --- Map ---
 
 const bmap = L.map('adminMap').setView([41.0926, -73.9182], 13);
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap contributors' }).addTo(bmap);
+addBaseMap(bmap);
 const backgroundLayer = L.layerGroup().addTo(bmap);
 const draftLayer = L.layerGroup().addTo(bmap);
 
@@ -547,10 +548,7 @@ $('builderForm').addEventListener('submit', async (e) => {
   const message = $('bMessage');
   // A spy hunt's markers go to the server, never into the quest (they're defined while it hasn't started)
   const spyStarted = isSpyHunt(draft.metric) && editingQuest && QuestRules.status(editingQuest) !== 'upcoming';
-  const defineSpy = async (questId) => {
-    if (!isSpyHunt(draft.metric) || spyStarted) return;
-    await questClient.admin.defineSteps(questId, spyHuntSteps(draftMarkers, { modes: draft.rules.modes }));
-  };
+  const spySteps = isSpyHunt(draft.metric) && !spyStarted ? spyHuntSteps(draftMarkers, { modes: draft.rules.modes }) : null;
 
   const { id, ...definition } = draft;
   // Who holds each flag when the quest is published (kept for flags that haven't moved)
@@ -565,12 +563,10 @@ $('builderForm').addEventListener('submit', async (e) => {
     if (editingId) {
       const started = QuestRules.status(editingQuest) !== 'upcoming';
       if (started && !confirm('This quest has already started. Changes apply to its standings straight away. Save anyway?')) return;
-      await questClient.admin.update(editingId, { ...clean, updatedBy: state.adminUser.uid, updatedAt: Date.now() });
-      await defineSpy(editingId);
+      await questClient.admin.save(editingId, clean, spySteps);
       showFormMessage(message, `Saved "${clean.title}".${spyStarted ? ' The hunt has started, so its markers stay as they were.' : ''}`, 'success');
     } else {
-      const ref = { id: await questClient.admin.publish({ ...clean, createdBy: state.adminUser.uid, createdAt: Date.now() }) };
-      await defineSpy(ref.id);
+      const ref = { id: await questClient.admin.publish(clean, spySteps) };
       showFormMessage(message, `Published "${clean.title}". Players will see it on their Quests tab.`, 'success');
       editingId = ref.id;
       editingQuest = { id: ref.id, ...clean };

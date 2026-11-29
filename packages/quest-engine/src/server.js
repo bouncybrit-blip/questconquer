@@ -13,6 +13,12 @@
  *                              a captain's quest for their own team (team-quests.js), when the admin
  *                              page allows it for the team; up to MAX_TEAM_QUESTS not yet ended
  *   teamQuest.cancel { questId } → { cancelled }   the team's captain (or whoever built it, while captain)
+ *   quest.save { questId?, quest, steps? } → { questId, steps }   organisers (questadmin), from the quest
+ *                              builder: publishes or saves a quest (and a steps quest's steps and secrets,
+ *                              as steps.define). An organiser limited to areas (identity organiserAreas)
+ *                              can only save, end or delete quests whose places (flags, markers, quest
+ *                              area, steps' places) are all inside their zip codes (quest-places.js)
+ *   quest.end { questId } / quest.remove { questId }   organisers (questadmin)
  *
  * Steps quests (steps.js, steps-server.js): steps.define, steps.take, steps.assign, steps.release,
  * steps.answer, for quests made of steps (spy hunts, story quests, relays).
@@ -41,11 +47,12 @@
  * questSteps/{questId_key}.
  */
 
-import { ApiError, defineApi, clean } from '@questconquer/platform';
+import { ApiError, defineApi, clean, createZipLookup } from '@questconquer/platform';
 import { QuestRules, QUEST_METRICS, QUEST_SETTLE_GRACE_MS } from './quest-rules.js';
 import { questPatch } from './patches.js';
 import { captainQuestsAllowed, buildTeamQuest, MAX_TEAM_QUESTS } from './team-quests.js';
 import { createStepsService } from './steps-server.js';
+import { createPlaceCheck } from './quest-places.js';
 
 /**
  * @param {Object} deps
@@ -57,7 +64,8 @@ import { createStepsService } from './steps-server.js';
  *   patches: the patch service (patches.js), for "Took part in <quest>" patches, or null
  *   logger: { info, error } (optional)
  */
-function createQuestService({ db, identity, audit, settings = async () => ({}), sources = {}, patches = null, logger = console }) {
+function createQuestService({ db, identity, audit, settings = async () => ({}), sources = {}, patches = null, logger = console,
+  zipLookup = createZipLookup() }) {
   const quests = () => db.collection('quests');
 
   async function loadQuest(questId) {
@@ -72,7 +80,20 @@ function createQuestService({ db, identity, audit, settings = async () => ({}), 
   }
 
   // Steps quests (steps-server.js): their operations join this API, and they're evaluated with the rest
-  const steps = createStepsService({ db, identity, audit, loadQuest });
+  const places = createPlaceCheck({ identity, zipLookup });
+  const steps = createStepsService({ db, identity, audit, loadQuest, places });
+
+  // Fields the server sets on organisers' quests, never taken from the builder
+  const SERVER_SET = ['id', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt', 'steps', 'teamId', 'live', 'final', 'finalized', 'resultsWrittenAt'];
+
+  // An organiser's quest (not a captain's), checked for an organiser limited to areas
+  // (a captain's team quest can be ended or deleted, e.g. one breaking the rules, but not edited here)
+  async function organisersQuest(questId, context, { editing = false } = {}) {
+    const quest = await loadQuest(questId);
+    if (editing && quest.teamId) throw new ApiError('failed-precondition', 'That\'s a captain\'s team quest: their captain changes it');
+    await places.assertInside(context, quest, quest.metric === 'steps' ? await steps.secretsOf(quest.id) : {});
+    return quest;
+  }
 
   // Every quest, plus the activity steps of steps quests, for the game to check claims against
   async function questsForClaims() {
@@ -143,6 +164,54 @@ function createQuestService({ db, identity, audit, settings = async () => ({}), 
           questId: quest.id, title: quest.title || null
         }, context);
         return { entered: false };
+      },
+
+      // --- Organisers' quests (questadmin), from the quest builder. Organisers limited to areas can
+      // only save, end or delete quests whose flags, markers, quest area and steps are inside them ---
+
+      'quest.save': async ({ questId, quest, steps: stepDefinition }, context) => {
+        await identity.requireOrganiser(context, 'questadmin');
+        if (!quest || typeof quest !== 'object') throw new ApiError('invalid-argument', 'Which quest?');
+        const definition = Object.fromEntries(Object.entries(quest).filter(([key]) => !SERVER_SET.includes(key)));
+        const problems = QuestRules.validate(definition);
+        if (problems.length) throw new ApiError('invalid-argument', problems[0], { problems });
+        const existing = questId ? await organisersQuest(questId, context, { editing: true }) : null;
+        const isSteps = definition.metric === 'steps';
+        const secrets = stepDefinition ? stepDefinition.secrets || {} : existing && isSteps ? await steps.secretsOf(existing.id) : {};
+        await places.assertInside(context, definition, secrets);
+        const now = Date.now();
+        let id;
+        if (existing) {
+          id = existing.id;
+          await quests().doc(id).update(clean({ ...definition, updatedBy: context.uid, updatedAt: now }));
+        } else {
+          id = (await quests().add(clean({ ...definition, createdBy: context.uid, createdAt: now }))).id;
+        }
+        await audit.log({ type: existing ? 'quest_saved' : 'quest_published', userId: context.uid, questId: id, title: definition.title || null,
+          window: { startsAt: definition.startsAt, endsAt: definition.endsAt } }, context);
+        let stepsResult = null;
+        if (stepDefinition && isSteps) {
+          stepsResult = await steps.defineSteps(await loadQuest(id), stepDefinition.steps || [], secrets, context);
+        }
+        return { questId: id, steps: stepsResult ? stepsResult.steps : null };
+      },
+
+      'quest.end': async ({ questId }, context) => {
+        await identity.requireOrganiser(context, 'questadmin');
+        const quest = await organisersQuest(questId, context);
+        const now = Date.now();
+        if (quest.endsAt <= now) return { ended: true };
+        await quests().doc(quest.id).update({ endsAt: now, updatedBy: context.uid, updatedAt: now });
+        await audit.log({ type: 'quest_ended', userId: context.uid, questId: quest.id, title: quest.title || null }, context);
+        return { ended: true };
+      },
+
+      'quest.remove': async ({ questId }, context) => {
+        await identity.requireOrganiser(context, 'questadmin');
+        const quest = await organisersQuest(questId, context);
+        await quests().doc(quest.id).delete();
+        await audit.log({ type: 'quest_removed', userId: context.uid, questId: quest.id, title: quest.title || null }, context);
+        return { removed: true };
       },
 
       'teamQuest.create': async (payload, context) => {
@@ -299,18 +368,88 @@ function createQuestService({ db, identity, audit, settings = async () => ({}), 
     };
   }
 
-  // A deleted account: active entries are withdrawn and their lasting results removed;
-  // points and outcomes stay (by ID only), so other players' standings don't change
+  /**
+   * A deleted account: everything of theirs goes. Live quests drop what they did (their entries,
+   * events, standings and points, which also come off their team's total). Finished quests keep
+   * their final results, with the player shown as a former player and their name off other
+   * players' results. In a team's step quest, the team keeps its progress without their ID.
+   */
   async function forgetPlayer(userId) {
-    const entries = await db.collection('entries').where('userId', '==', userId).get();
-    for (const doc of entries.docs) {
-      const update = { userName: null };
-      if (doc.data().status === 'active') Object.assign(update, { status: 'withdrawn', withdrawnAt: Date.now(), withdrawnReason: 'account deleted' });
-      await doc.ref.update(update);
+    const key = `player:${userId}`;
+    const name = ((await identity.getPlayer(userId)) || {}).name || null;
+    const ofPlayer = async (collection, field = 'userId') => (await db.collection(collection).where(field, '==', userId).get()).docs;
+    const questCache = new Map();
+    const questOf = async (id) => {
+      if (!questCache.has(id)) {
+        const doc = await quests().doc(id).get();
+        questCache.set(id, doc.exists ? { id, ...doc.data() } : null);
+      }
+      return questCache.get(id);
+    };
+    const live = quest => quest && !quest.finalized;
+
+    // Finished quests they won: other players' results no longer carry their name
+    const results = await ofPlayer('questResults');
+    if (name) {
+      for (const doc of results) {
+        const { questId, rank } = doc.data();
+        if (rank !== 1) continue;
+        for (const other of (await db.collection('questResults').where('questId', '==', questId).get()).docs) {
+          if (other.id !== doc.id && other.data().winner === name) await other.ref.update({ winner: 'A former player' });
+        }
+      }
     }
-    const results = await db.collection('questResults').where('userId', '==', userId).get();
-    for (const doc of results.docs) await doc.ref.delete();
-    return { entries: entries.size, results: results.size };
+    for (const doc of results) await doc.ref.delete();
+
+    const entries = await ofPlayer('entries');
+    for (const doc of entries) await doc.ref.delete();
+    for (const doc of await ofPlayer('questEvents')) await doc.ref.delete();
+
+    // Points: a live quest's come off their team's total too
+    for (const doc of await ofPlayer('points', 'playerId')) {
+      const { questId, teamId, points = 0 } = doc.data();
+      await db.runTransaction(async (tx) => {
+        tx.delete(doc.ref);
+        if (teamId && points && live(await questOf(questId))) identity.addTotals(tx, { teams: { [teamId]: { questPoints: -points } } });
+      });
+    }
+    for (const doc of (await db.collection('questOutcomes').where('key', '==', key).get()).docs) await doc.ref.delete();
+    for (const doc of (await db.collection('questOutcomes').where('players', 'array-contains', userId).get()).docs) {
+      await doc.ref.update({ players: (doc.data().players || []).filter(id => id !== userId) });
+    }
+
+    // Step quests: their own progress goes; a team's keeps going without their ID
+    for (const doc of await ofPlayer('questSteps', 'playerId')) await doc.ref.delete();
+    const teamProgress = (await db.collection('questSteps').get()).docs.filter(doc => doc.data().teamId && JSON.stringify(doc.data().steps || {}).includes(userId));
+    for (const doc of teamProgress) {
+      const steps = {};
+      for (const [id, step] of Object.entries(doc.data().steps || {})) {
+        const next = { ...step };
+        for (const field of ['assignee', 'assignedBy', 'checkedInBy', 'completedBy']) if (next[field] === userId) next[field] = null;
+        if (next.released) next.released = { ...next.released, from: next.released.from === userId ? null : next.released.from, by: next.released.by === userId ? null : next.released.by };
+        steps[id] = next;
+      }
+      await doc.ref.update({ steps });
+    }
+
+    // Standings: off live quests; a former player in finished ones. Their captain's quests stay, without their ID
+    for (const doc of (await quests().get()).docs) {
+      const quest = doc.data();
+      const update = {};
+      const rename = rows => rows.map(r => (r.key === key ? { ...r, key: 'former' } : r));
+      if (quest.live && (quest.live.standings || []).some(r => r.key === key)) {
+        update.live = { ...quest.live, standings: quest.finalized ? rename(quest.live.standings) : quest.live.standings.filter(r => r.key !== key) };
+      }
+      if (quest.final && (quest.final.standings || []).some(r => r.key === key)) update.final = { ...quest.final, standings: rename(quest.final.standings) };
+      if (quest.completions && key in quest.completions) {
+        const completions = { ...quest.completions };
+        delete completions[key];
+        update.completions = completions;
+      }
+      if (quest.createdBy === userId) update.createdBy = null;
+      if (Object.keys(update).length) await doc.ref.update(update);
+    }
+    return { entries: entries.length, results: results.length };
   }
 
   async function onQuestDeleted(questId, before, now = Date.now()) {

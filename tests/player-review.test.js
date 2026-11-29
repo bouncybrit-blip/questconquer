@@ -106,7 +106,7 @@ describe('reviewing a player', () => {
     expect(file.trail.events.find(e => e.type === 'sign_in').piiFields).toContain('ip');
 
     // Opening it is audited, with the reason, and raises an alert
-    expect(w.events().find(e => e.type === 'player_review')).toMatchObject({ userId: 'olive', targetUserId: 'pat', targetName: 'Pat', reason: REASON });
+    expect(w.events().find(e => e.type === 'player_review')).toMatchObject({ userId: 'olive', targetUserId: 'pat', reason: REASON });
     expect(w.docs('alerts').find(a => a.type === 'player_review')).toMatchObject({ title: 'Player record opened', subject: { kind: 'player', id: 'olive' } });
   });
 });
@@ -166,7 +166,7 @@ describe('suspending and unlocking a player', () => {
     const status = await w.identityOp('pat', 'account.status');
     expect(status).toMatchObject({ suspended: true, message: 'Your runs show GPS jumps that look like a spoofing app.', appeals: [], appealsLeft: 3 });
     expect(JSON.stringify(status)).not.toMatch(/Repeated GPS spoofing|olive/);
-    expect(await w.identityOp('kim', 'account.status')).toEqual({ suspended: false, verified: true });
+    expect(await w.identityOp('kim', 'account.status')).toMatchObject({ suspended: false, verified: true });
 
     expect((await errorOf(w.identityOp('pat', 'account.appeal', { text: 'no' }))).code).toBe('invalid-argument');
     expect(await w.identityOp('pat', 'account.appeal', { text: 'My phone lost signal in the tunnel, it was not a spoofing app.' })).toEqual({ status: 'pending' });

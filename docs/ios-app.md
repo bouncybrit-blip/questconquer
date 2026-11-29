@@ -34,9 +34,10 @@ Everything that differs lives in `apps/web/src/native.js`. The rest of the app a
   - The privacy policy: opens on the website.
 - **Layout:** the page fills the screen; the banner, menu and map controls stay clear of the notch
   and home bar (`env(safe-area-inset-*)` in `styles.css`).
-- **Map tiles:** `VITE_TILE_URL` and `VITE_TILE_ATTRIBUTION` choose the tile server at build time.
-  The default is OpenStreetMap's own server, whose usage policy doesn't allow apps to rely on it.
-  So set a tile provider before the App Store release (see "Before the App Store").
+- **Map tiles:** OpenFreeMap's vector map, drawn by MapLibre (`apps/web/src/base-map.js`). It
+  needs no key and allows app use. `VITE_MAP_STYLE` picks another OpenFreeMap style (`bright`,
+  `positron`) at build time. `VITE_TILE_URL` and `VITE_TILE_ATTRIBUTION` switch to an image-tile
+  provider instead. Devices without WebGL fall back to OpenStreetMap's image tiles.
 
 ## Working on it
 
@@ -115,9 +116,7 @@ App Store review checks these. The ones marked done are built.
   - Its URL goes in App Store Connect.
 - [x] **Location purpose strings** and the background location mode (`Info.plist`), describing
   exactly when location is used.
-- [ ] **A map tile provider** that allows app use, for example MapTiler, Stadia Maps or
-  Thunderforest (free tiers exist). Set `VITE_TILE_URL` and `VITE_TILE_ATTRIBUTION` as Codemagic
-  environment variables.
+- [x] **A map tile provider** that allows app use: OpenFreeMap (no key needed).
 - [ ] **Privacy "nutrition label"** in App Store Connect. Collected, linked to the player, not used
   for tracking:
   - contact info (email, name);

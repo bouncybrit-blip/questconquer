@@ -132,6 +132,7 @@
                 <form id="builderForm" class="admin-card" novalidate>
                     <div class="builder-head">
                         <h3 id="builderTitle">New quest</h3>
+                        <p id="builderAreasNote" class="message" hidden></p>
                         <label class="field">Start from a template <select id="bTemplate"></select></label>
                     </div>
 
@@ -349,6 +350,41 @@
                     <div id="runoffEventsMessage" class="message"></div>
                 </form>
             </div>
+            <div class="admin-card admin-narrow">
+                <h3>Who can sign up</h3>
+                <p class="quest-meta">New players give their zip code when they sign up. Limit sign-ups to the zip codes in some areas, e.g. for a local launch. Players already signed up keep playing, and everyone plays and claims land wherever they go.</p>
+                <form id="signupLimitForm">
+                    <label class="check"><input type="radio" name="signupLimit" id="signupAnyone" /> Anyone, whatever their zip code</label>
+                    <label class="check"><input type="radio" name="signupLimit" id="signupAreas" /> Only zip codes in these areas</label>
+                    <div id="signupAreaBoxes" class="role-boxes"></div>
+                    <p id="signupSummary" class="quest-meta"></p>
+                    <button type="submit" class="small finish">Save</button>
+                    <div id="signupLimitMessage" class="message"></div>
+                </form>
+            </div>
+            <div class="admin-card">
+                <h3>Areas</h3>
+                <p class="quest-meta">An area is a set of zip codes. Areas decide who can sign up (above) and, on the Organisers tab, where an organiser can set up quests.</p>
+                <ul id="areaList" class="area-list"></ul>
+                <button type="button" class="small secondary" id="areaNew">New area</button>
+                <form id="areaForm">
+                    <h4 id="areaEditorTitle">New area</h4>
+                    <label class="field">Name <input type="text" id="areaName" maxlength="60" placeholder="e.g. New York launch" /></label>
+                    <div id="areaMap" class="admin-map area-map"></div>
+                    <p id="areaMapNote" class="quest-meta"></p>
+                    <div class="inline-fields">
+                        <label class="field">Miles <input type="number" id="areaRadius" min="1" max="150" step="1" value="10" /></label>
+                        <button type="button" class="small secondary" id="areaRadiusAdd">Add every zip code within this distance of the map's centre</button>
+                    </div>
+                    <label class="field">Zip codes (<span id="areaZipCount">0 zip codes</span>): type or paste them, or click them on the map
+                        <textarea id="areaZips" rows="3" spellcheck="false"></textarea>
+                    </label>
+                    <button type="submit" class="small finish">Save area</button>
+                    <button type="button" class="small secondary" id="areaClear">Remove all zip codes</button>
+                    <button type="button" class="small cancel" id="areaDelete" hidden>Delete area</button>
+                    <div id="areaMessage" class="message"></div>
+                </form>
+            </div>
         </section>
 
         <section id="section-organisers" class="admin-section">
@@ -357,6 +393,7 @@
                 <p class="quest-meta">They must already play, with a verified email of their own. They then have 30 minutes to sign out and in again, open this page and add a passkey. Needs your passkey and a reason; it's in the audit log and raises an alert.</p>
                 <label class="field">Nickname or player ID <input type="text" id="organiserAddPlayer" maxlength="128" /></label>
                 <div id="organiserAddRoles" class="role-boxes"></div>
+                <div id="organiserAddAreas"></div>
                 <label class="field">Reason <input type="text" id="organiserAddReason" maxlength="300" placeholder="e.g. Running the spring quests" /></label>
                 <button type="submit" class="small finish">Add organiser (passkey)</button>
                 <div id="organiserAddMessage" class="message"></div>
@@ -418,6 +455,16 @@
                     <div class="empty">Select an event to see everything that was recorded about it.</div>
                 </aside>
             </div>
+
+            <h3>Former player's records</h3>
+            <p class="quest-meta">A player who deleted their account can send the key file from their data download. It's the only way to unlock their records. Needs your passkey; every opening is logged with your reason.</p>
+            <div class="audit-filters">
+                <label class="field">Key file <input type="file" id="formerKeyFile" accept=".json,application/json" /></label>
+                <label class="field">Reason <input type="text" id="formerReason" placeholder="Why you need to open them" /></label>
+                <button id="formerOpenBtn" class="small secondary">Open records</button>
+            </div>
+            <div id="formerMessage" class="message"></div>
+            <div id="formerEntries"></div>
         </section>
     </main>
 

@@ -69,7 +69,9 @@ describe('phone logs', () => {
     expect(JSON.stringify(writer.segment)).not.toContain('signed in');
     await w.auditOp('pat', 'client.report', { id: 'applog000001', type: 'app_log', details: { note: 'slow map', recorder: 'native', segments: [writer.segment] } });
     const event = w.events().find(e => e.type === 'app_log');
-    expect(event).toMatchObject({ source: 'client', userId: 'pat', note: 'slow map', lines: 2, segments: 1 });
+    expect(event).toMatchObject({ source: 'client', userId: 'pat', lines: 2, segments: 1 });
+    expect(event.note).toBeUndefined();   // the player's note is sealed with their personal data
+    expect(event.piiFields).toContain('playerNote');
     expect(event.logsHash).toMatch(/^[0-9a-f]{64}$/);
     expect(w.docs('appLogs')).toHaveLength(1);
     expect(JSON.stringify(w.docs('appLogs'))).not.toContain('stop pressed');
@@ -121,7 +123,11 @@ describe('the audit log', () => {
     expect(doc.distanceKm).toBe(3.2);
     expect(doc.piiFields).toEqual(['device', 'ip', 'route', 'userAgent']);
     expect(JSON.stringify(doc)).not.toMatch(/198\.51\.100\.23|iPhone|Mozilla/);
-    expect(await w.vault.open(doc.pii, `events/${id}`)).toMatchObject({ route: '[[1,2]]', device: 'iPhone', ip: '198.51.100.23' });
+    expect(await w.audit.openPii(doc.pii, `events/${id}`)).toMatchObject({ route: '[[1,2]]', device: 'iPhone', ip: '198.51.100.23' });
+    // Sealed with Pat's own key, which the vault holds sealed; the vault's key alone can't open it
+    expect(doc.pii.kid).toBe('player:pat');
+    await expect(w.vault.open(doc.pii, `events/${id}`)).rejects.toThrow();
+    expect(w.get('auditKeys/pat').privateKey.kid).toBe('local');
     expect(doc.actor).toEqual({ uid: 'pat', provider: 'google.com' });
   });
 
@@ -130,7 +136,9 @@ describe('the audit log', () => {
     await w.auditOp('pat', 'client.report', { id: 'abcdef123456', type: 'gpx_check', details: { verdict: 'ok' } });
     const reports = w.events().filter(e => e.type === 'gpx_check');
     expect(reports).toHaveLength(1);
-    expect(reports[0]).toMatchObject({ userId: 'pat', userName: 'Pat', source: 'client', verdict: 'ok' });
+    expect(reports[0]).toMatchObject({ userId: 'pat', source: 'client', verdict: 'ok' });
+    expect(reports[0].userName).toBeUndefined();
+    expect(reports[0].piiFields).toContain('userName');
     expect(reports[0].fileName).toBeUndefined();
     expect(reports[0].piiFields).toContain('fileName');
     expect((await errorOf(w.auditOp('pat', 'client.report', { type: 'Bad Type!' }))).code).toBe('invalid-argument');
@@ -182,8 +190,9 @@ describe('the audit log', () => {
     await w.territory.processSession('forged');
     const events = w.events().filter(e => e.sessionId === 'forged');
     expect(events).toHaveLength(1);
-    expect(events[0]).toMatchObject({ type: 'activity_finish', userId: 'pat', userName: 'Pat', source: 'server',
+    expect(events[0]).toMatchObject({ type: 'activity_finish', userId: 'pat', source: 'server',
       actor: { uid: null, provider: 'server' }, gpsFixes: 42, wakeLock: 'active' });
+    expect(await w.audit.openPii(events[0].pii, `events/${events[0].id}`)).toMatchObject({ userName: 'Pat' });
     expect(events[0].targetUserId).toBeUndefined();
     expect(events[0].gpsErrors).toBeUndefined();
     expect(events[0].timestamp).toBeGreaterThan(1);
@@ -205,13 +214,22 @@ describe('the audit log', () => {
     await w.audit.log({ type: 'sign_in', userId: 'pat' });
     await w.audit.sealPending();
     expect(Object.keys(w.files)).toHaveLength(2);   // only the new event is copied
+    // The locked copy has each event's core only: never its readable details
+    const copied = Object.values(w.files).join('\n').trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
+    expect(copied.every(e => e.v === 2 && e.summary && e.detailHash)).toBe(true);
+    expect(JSON.stringify(copied)).not.toMatch(/"verdict"|"distanceKm"/);
     expect((await verifyChain(w.events())).ok).toBe(true);
   });
 
   test('changing, removing or reordering a sealed event is detected', async () => {
     const all = w.events();
     const changed = all.map(e => (e.seq === 2 ? { ...e, verdict: 'fails_rules' } : e));
-    expect((await verifyChain(changed)).problems[0]).toMatchObject({ seq: 2, problem: 'content was changed after sealing' });
+    expect((await verifyChain(changed)).problems[0]).toMatchObject({ seq: 2, problem: 'details were changed after sealing' });
+    const resummed = all.map(e => (e.seq === 2 ? { ...e, summary: 'Something else' } : e));
+    expect((await verifyChain(resummed)).problems[0]).toMatchObject({ seq: 2, problem: 'content was changed after sealing' });
+    // Details can't be hidden by marking them removed while the core says otherwise
+    const hidden = all.map(e => (e.seq === 2 ? { ...e, detailsRemovedAt: 1, pii: null } : e));
+    expect((await verifyChain(hidden)).ok).toBe(false);
     const removed = all.filter(e => e.seq !== 2);
     expect((await verifyChain(removed)).problems.map(p => p.problem)).toContain('events 2–2 are missing');
     const swapped = all.map(e => (e.seq === 1 ? { ...e, pii: all.find(x => x.seq === 2).pii } : e));
@@ -237,8 +255,9 @@ describe('the audit log', () => {
     const [one, two] = [legacy.get('events/old1'), legacy.get('events/old2')];
     expect(one.route).toBeUndefined();
     expect(one.device).toBeUndefined();
-    expect(two.userName).toBe(null);
-    expect(await legacy.vault.open(one.pii, 'events/old1')).toEqual({ route: '[[5,6]]', device: 'Pixel' });
+    expect(one.userName).toBeUndefined();
+    expect(two.userName).toBeUndefined();
+    expect(await legacy.vault.open(one.pii, 'events/old1')).toEqual({ userName: 'Pat', route: '[[5,6]]', device: 'Pixel' });
     expect(await legacy.vault.open(two.pii, 'events/old2')).toEqual({ email: 'olive@example.com' });
     expect((await verifyChain(legacy.docs('events'))).ok).toBe(true);
   });
@@ -293,7 +312,7 @@ describe('identity: private data, passkeys and step-up', () => {
     expect((await errorOf(w.identityOp('pat', 'passkey.registerOptions'))).code).toBe('permission-denied');
     expect((await errorOf(w.identityOp('olive', 'passkey.registerOptions', {}, { origin: 'https://evil.example' }))).code).toBe('failed-precondition');
     // A stolen password alone: enrolment isn't open, so no passkey can be added
-    expect(await w.identityOp('olive', 'organiser.status')).toEqual({ admin: true, roles: ['superadmin'], hasPasskey: false, canEnrol: false, session: null });
+    expect(await w.identityOp('olive', 'organiser.status')).toEqual({ admin: true, roles: ['superadmin'], areas: null, hasPasskey: false, canEnrol: false, session: null });
     expect((await errorOf(w.identityOp('olive', 'passkey.registerOptions'))).details).toEqual({ reason: 'enrolment-closed' });
     w.write('admins/olive', { passkeyEnrolUntil: Date.now() - 1 });
     expect((await errorOf(w.identityOp('olive', 'passkey.registerOptions'))).details).toEqual({ reason: 'enrolment-closed' });

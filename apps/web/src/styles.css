@@ -1484,6 +1484,31 @@ body.audit-page {
     margin: 6px 0 4px;
 }
 
+.area-list {
+    list-style: none;
+    padding: 0;
+    margin: 8px 0;
+}
+
+.area-list li {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    align-items: baseline;
+    padding: 4px 0;
+}
+
+.area-list .link-button {
+    width: auto;
+    padding: 0;
+    border: none;
+    background: none;
+    color: #2563eb;
+    text-decoration: underline;
+    font-size: 14px;
+    cursor: pointer;
+}
+
 @media (max-width: 900px) {
     .admin-columns {
         grid-template-columns: 1fr;
@@ -2327,6 +2352,14 @@ dialog.info-dialog ul {
     padding-left: 1.2em;
 }
 
+dialog.info-dialog .dialog-actions {
+    display: flex;
+    gap: 10px;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    margin-top: 14px;
+}
+
 .recovery-code {
     font-family: ui-monospace, Menlo, monospace;
     font-size: 18px;
@@ -2342,7 +2375,8 @@ dialog.info-dialog ul {
 
 /* --- A suspended account (app.js showSuspended) --- */
 
-#suspendedPanel {
+#suspendedPanel,
+#signupPanel {
     z-index: 2100;   /* above the sign-in screen */
 }
 

@@ -5,7 +5,12 @@ service cloud.firestore {
     // Signed in with a real account, and not suspended (identity player.suspend; suspensions is server-only)
     function member() {
       return signedIn() && request.auth.token.firebase.sign_in_provider != 'anonymous'
-        && !exists(/databases/$(database)/documents/suspensions/$(request.auth.uid));
+        && !exists(/databases/$(database)/documents/suspensions/$(request.auth.uid))
+        // Finished signing up: not held for a zip code, and has a public record, which only the
+        // server makes on joining (identity profile.checkIn / profile.setZip), so a new account
+        // can't skip the hold by writing before it checks in
+        && !exists(/databases/$(database)/documents/signupHolds/$(request.auth.uid))
+        && exists(/databases/$(database)/documents/players/$(request.auth.uid));
     }
     // Organisers need a verified email of their own (Google and Apple sign-ins count)
     function isAdmin() {
@@ -28,11 +33,12 @@ service cloud.firestore {
       return organiserNow() && (roles.hasAny(['superadmin']) || roles.hasAny([role]));
     }
 
-    // Players edit their own presence; nicknames (checked against the name rules), team membership and
-    // quest totals are kept by the server.
+    // The server makes each player's record when they join (member() needs it). Players edit their
+    // own presence; nicknames (checked against the name rules), team membership and quest totals are
+    // kept by the server.
     // Personal data (email, real name, sign-in details) is never here: it's encrypted in identityPrivate,
     // which, like passkeys, webauthnChallenges, stepUpGrants, organiserSessions, suspensions, auditChain,
-    // stravaLinks (encrypted Strava tokens), stravaStates, verifiedAccounts, routeKeys, rateLimits and changeIntents, only the server
+    // stravaLinks (encrypted Strava tokens), stravaStates, verifiedAccounts, routeKeys, rateLimits, changeIntents and signupHolds, only the server
     // can reach (no rule = no access).
     // So are a player's privacy zones (privacyZones), steps quests' answers and hidden places (questSecrets), how each piece of land was won (claimRecords: times,
     // devices, sessions), presenceKeys, visits (each player's last visit) and migrations.
@@ -42,8 +48,6 @@ service cloud.firestore {
       'description', 'pronouns', 'shared', 'privateLandKm2', 'questingVisibility', 'activeSince', 'activeMode', 'lastActiveAt']; }
     match /players/{uid} {
       allow read: if signedIn();
-      allow create: if member() && request.auth.uid == uid
-        && !request.resource.data.keys().hasAny(serverTotals());
       allow update: if member() && request.auth.uid == uid
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny(serverTotals());
     }
@@ -180,9 +184,13 @@ service cloud.firestore {
           && request.resource.data.t.size() == request.resource.data.lat.size();
       }
     }
+    // Organisers limited to areas (admins/{uid}.areaIds) save quests through the server, which checks where they are
+    function anywhere() {
+      return get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.get('areaIds', []).size() == 0;
+    }
     match /quests/{id} {
       allow read: if signedIn();
-      allow write: if organiserWith('questadmin');
+      allow write: if organiserWith('questadmin') && anywhere();
     }
     // A steps quest's progress (quest-engine steps-server.js): what's open, who has it and what's been
     // revealed, for that player or team only. Written by the server; the secrets themselves
@@ -214,6 +222,16 @@ service cloud.firestore {
     match /settings/{id} {
       allow read: if signedIn();
       allow write: if organiserWith('settingsadmin');
+    }
+    // Areas (named sets of zip codes, identity area.save): organisers read them; the server writes them
+    match /areas/{id} {
+      allow read: if organiserNow();
+    }
+    // Each player's account notice (identity player.suspend): every open copy of the game watches its
+    // own, so a suspension stops it at once. Only that player reads it, suspended or not; the server
+    // writes it
+    match /accountNotices/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
     }
     match /admins/{uid} {
       allow read: if signedIn() && request.auth.uid == uid;

@@ -19,6 +19,8 @@ function libraryChunk(id) {
       ? 'firebase-data' : 'firebase-core';
   }
   if (/^re2js\//.test(path)) return 'firebase-data';     // used by the database library
+  // The vector map (base-map.js) loads when the first map is shown, not with the page
+  if (/^(maplibre-gl|@maplibre)\//.test(path)) return 'maplibre';
   return 'libs';                                         // Turf, Leaflet and the rest
 }
 
@@ -34,7 +36,12 @@ export default defineConfig({
         feedback: fileURLToPath(new URL('./feedback.html', import.meta.url)),
         testerSignup: fileURLToPath(new URL('./tester-signup.html', import.meta.url))
       },
-      output: { manualChunks: libraryChunk }
+      output: {
+        manualChunks: libraryChunk,
+        // MapLibre's worker ships as a file of its own: named .js, which every server and the phone
+        // apps serve as JavaScript (a worker won't start otherwise)
+        assetFileNames: asset => (/\.mjs$/.test(asset.names?.[0] || asset.name || '') ? 'assets/[name]-[hash].js' : 'assets/[name]-[hash][extname]')
+      }
     }
   },
   server: { port: 8000 }

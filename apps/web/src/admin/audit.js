@@ -9,6 +9,7 @@
  */
 
 import L from 'leaflet';
+import { addBaseMap } from '../base-map.js';
 import { verifyChain } from '@questconquer/platform';
 import { TerritoryLib } from '@questconquer/territory';
 import { services, state, $, escapeHtml } from './context.js';
@@ -142,6 +143,9 @@ function playerName(id) {
     return (state.players[id] && state.players[id].name) || id;
 }
 
+// Who an event row is about: a former player once they've deleted their account
+const eventPlayer = e => (e.detailsRemovedAt ? 'Former player' : playerName(e.userId));
+
 function teamName(id) {
     return id ? ((state.teams[id] && state.teams[id].name) || id) : 'no team';
 }
@@ -258,10 +262,10 @@ function render() {
         : rows.map(e => `
             <tr data-id="${e.id}" class="${e.id === selectedId ? 'selected' : ''} ${isFailure(e) || isSensitive(e) ? 'failure' : ''}">
                 <td>${escapeHtml(formatTime(e.timestamp))}</td>
-                <td>${escapeHtml(playerName(e.userId))}</td>
+                <td>${escapeHtml(eventPlayer(e))}</td>
                 <td>${escapeHtml(EVENT_LABELS[e.type] || e.type)}</td>
-                <td>${outcomeBadge(e)}</td>
-                <td>${summaryText(e)}</td>
+                <td>${e.detailsRemovedAt ? '' : outcomeBadge(e)}</td>
+                <td>${e.detailsRemovedAt ? escapeHtml(e.summary || '') : summaryText(e)}</td>
             </tr>`).join('');
 }
 
@@ -359,7 +363,7 @@ function summaryText(e) {
         case 'recording_trace':
             return `${escapeHtml(e.outcome || '')} · ${(e.lines || []).length} steps · ${escapeHtml(e.recorder || '')}`;
         case 'app_log':
-            return `${e.lines || 0} lines · ${escapeHtml(e.recorder || '')}${e.note ? `<div class="reason">${escapeHtml(e.note)}</div>` : ''}`;
+            return `${e.lines || 0} lines · ${escapeHtml(e.recorder || '')}${e.note ? `<div class="reason">${escapeHtml(e.note)}</div>` : (e.piiFields || []).includes('playerNote') ? '<div class="reason">Note sealed</div>' : ''}`;
         case 'app_logs_unlocked':
             return `<div class="reason">${escapeHtml(e.reason || '')}</div>`;
         case 'strava_import':
@@ -431,6 +435,17 @@ function renderDetail(e) {
     const account = revealed[`player:${e.userId}`] || null;
     const route = shown && shown.route;
 
+    if (e.detailsRemovedAt) {
+        $('detail').innerHTML = `
+            <h3>Former player · ${escapeHtml(e.summary || e.type)}</h3>
+            <dl class="detail-fields">
+                ${field('When', escapeHtml(formatTime(e.timestamp)))}
+                ${field('Player ID', `<code>${escapeHtml(e.userId)}</code>`)}
+            </dl>
+            <div class="quest-meta">The player deleted their account. The rest of this record is locked with their key: open it under Former player's records, with the key file they sent.</div>`;
+        return;
+    }
+
     $('detail').innerHTML = `
         <h3>${escapeHtml(EVENT_LABELS[e.type] || e.type)} ${outcomeBadge(e)}</h3>
         ${isFailure(e) ? `<div class="detail-reason">${escapeHtml(e.reason || 'No reason recorded')}</div>` : ''}
@@ -470,7 +485,8 @@ function renderDetail(e) {
             ${field('App reopened', e.appRestarts ? 'yes: resumed after the app was closed or reloaded' : null)}
             ${field('Memory warnings', e.memoryWarnings || null)}
             ${field('Steps', e.type === 'recording_trace' && e.lines ? `<pre class="trace">${escapeHtml(e.lines.join('\n'))}</pre>` : null)}
-            ${field('Player\'s note', e.type === 'app_log' && e.note ? escapeHtml(e.note) : null)}
+            ${field('Player\'s note', e.type === 'app_log' && e.note ? escapeHtml(e.note)
+                : (e.piiFields || []).includes('playerNote') ? 'Sealed with their personal data (reveal to read it)' : null)}
             ${field('Claim', e.result === 'claimed' ? `${escapeHtml(e.kind)} · ${escapeHtml(e.claimType)} · ${e.claimArea.toFixed(2)} km² (territory now ${e.territoryArea.toFixed(2)} km²)` : null)}
             ${field('Credited to', e.ownerId && e.ownerId !== e.userId ? escapeHtml(playerName(e.ownerId)) : null)}
             ${field('Won for team', e.result === 'claimed' ? escapeHtml(teamName(e.creditTeamId)) : null)}
@@ -616,6 +632,37 @@ async function stepUpGrant() {
     return grantId;
 }
 
+// A former player's records, unlocked with the key file they sent (passkey and a reason, logged)
+$('formerOpenBtn').addEventListener('click', async () => {
+    const message = $('formerMessage');
+    const file = $('formerKeyFile').files[0];
+    const reason = $('formerReason').value.trim();
+    message.className = 'message error';
+    if (!file) { message.textContent = 'Choose the key file (or the whole data download) the player sent.'; return; }
+    if (reason.length < 8) { message.textContent = 'Say why you need to open these records (at least a few words).'; return; }
+    try {
+        const parsed = JSON.parse(await file.text());
+        const keyFile = parsed.keyFile || parsed;
+        let result;
+        try {
+            result = await services.audit.openFormerPlayer({ keyFile, grantId: await stepUpGrant(), reason });
+        } catch (error) {
+            if (!(error.details && error.details.reason === 'step-up-required')) throw error;
+            grant = null;
+            result = await services.audit.openFormerPlayer({ keyFile, grantId: await stepUpGrant(), reason });
+        }
+        message.className = 'message success';
+        message.textContent = `${result.entries.length} records unlocked for player ${result.userId}.`;
+        $('formerEntries').innerHTML = result.entries.map(x => `
+            <details>
+                <summary>${escapeHtml(formatTime(x.recordedAt))} · ${escapeHtml(x.summary || x.type)} ${x.matchesChain ? '<span class="badge-outcome ok">Matches the chain</span>' : '<span class="badge-outcome fail">Doesn\'t match the chain</span>'}</summary>
+                <pre>${escapeHtml(JSON.stringify({ ...x.detail, ...x.fields }, null, 2))}</pre>
+            </details>`).join('');
+    } catch (error) {
+        message.textContent = error instanceof SyntaxError ? 'That file isn\'t a key file.' : error.message;
+    }
+});
+
 $('detail').addEventListener('click', async (ev) => {
     const button = ev.target.closest('[data-reveal]');
     if (!button) return;
@@ -653,7 +700,7 @@ async function drawRoute(e, coords) {
     // The detail panel is rebuilt for each event, so the map is too
     if (detailMap) detailMap.remove();
     detailMap = L.map('detailMap');
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap contributors' }).addTo(detailMap);
+    addBaseMap(detailMap);
     detailLayer = L.layerGroup().addTo(detailMap);
 
     const latlngs = coords.map(([lng, lat]) => [lat, lng]);

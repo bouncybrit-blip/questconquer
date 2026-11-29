@@ -27,7 +27,7 @@ import { createMigrations } from './migrations.js';
  *   sleep, random: for tests (the territory service waits for simultaneous finishes, and picks runoff events)
  * @returns {Object} { identity, quests, territory, audit, alerts, changes, strava, feedback, migrations }
  */
-export function createGameServer({ db, FieldValue, logger = console, vault, bucket = null, webauthn = {}, strava = null, authAdmin = null, mailer = null, siteUrl = '', sleep, random }) {
+export function createGameServer({ db, FieldValue, logger = console, vault, bucket = null, webauthn = {}, strava = null, authAdmin = null, mailer = null, siteUrl = '', sleep, random, zipLookup = null }) {
   // The game's quest metrics (land, flags) are a plugin to the generic quest engine
   installTerritoryQuests();
 
@@ -42,7 +42,7 @@ export function createGameServer({ db, FieldValue, logger = console, vault, buck
   const patches = createPatchService({ db, audit, requireOrganiser: context => identity.requireOrganiser(context, 'useradmin', 'teamadmin', 'questadmin') });
   const questSources = {};   // filled in by the game below (quests read its activities, ledger and territories)
   const quests = createQuestService({
-    db, identity, audit, logger, sources: questSources, patches,
+    db, identity, audit, logger, sources: questSources, patches, ...(zipLookup ? { zipLookup } : {}),
     settings: async () => {
       const doc = await db.collection('settings').doc('game').get();
       return doc.exists ? doc.data() : {};

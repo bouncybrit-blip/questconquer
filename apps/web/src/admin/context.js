@@ -20,6 +20,8 @@ export const state = {
     entries: [],       // quest entries [{ questId, userId, teamId, enteredAt, status }]
     invites: [],       // team invitations
     settings: {},      // settings/game
+    areas: [],         // areas: [{ id, name, zips }] (who can sign up; where organisers set up quests)
+    myAreas: null,     // this organiser's areas ({ areaIds, names }), or null: they work anywhere
     presence: {},      // userId -> { activeSince, lastActiveAt } for players out now who chose to be shown
     patches: []        // every player's and team's patches (public)
 };

@@ -15,13 +15,14 @@ import { RULES, TerritoryLib, ConflictResolver, MIN_LEFTOVER_KM2, GPX, flagHolde
     DEFAULT_CATEGORIES, activityCategories, categoryOf, minLoopKmOf, categoryFromStrava, categoryFromGpxType, RUNOFF_KINDS } from '@questconquer/territory';
 import { captainOf, validateTeamName, displayName, maxTeamSize, DEFAULT_MAX_TEAM_SIZE, PRESENCE_TIMEOUT_MS, ZONE_RADIUS_M } from '@questconquer/identity';
 import { createServices } from './services.js';
-import { isNative, watchLocation, openExternal, recorderStatus, recordedReadings, clearRecorder, devicePlatform, batteryStatus, openBatterySettings } from './native.js';
+import { addBaseMap } from './base-map.js';
+import { isNative, watchLocation, openExternal, recorderStatus, recordedReadings, clearRecorder, devicePlatform, batteryStatus, openBatterySettings, saveFile } from './native.js';
 import { SITE_URL } from './firebase-config.js';
 import { startProfile } from './profile-page.js';
 import { tapestryHtml } from './patches-view.js';
 import { hatchPattern, assignHatches, hatchSwatch } from './hatching.js';
 
-const { identity, quests: questClient, territory: territoryClient, audit, strava } = createServices({ offline: true });
+const { db, identity, quests: questClient, territory: territoryClient, audit, strava } = createServices({ offline: true });
 
 // The Profile tab and players' profile cards (profile-page.js)
 const profile = startProfile({
@@ -39,12 +40,8 @@ const profile = startProfile({
 
 // Initialize map
 const map = L.map('map').setView([41.0926, -73.9182], 13); // Default to Nyack, NY
-// Map tiles: OpenStreetMap's own server by default. Its usage policy doesn't allow apps to rely on
-// it, so app builds should set a tile provider (VITE_TILE_URL, VITE_TILE_ATTRIBUTION at build time).
-L.tileLayer(import.meta.env.VITE_TILE_URL || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    attribution: import.meta.env.VITE_TILE_ATTRIBUTION || '© OpenStreetMap contributors',
-    maxZoom: 19
-}).addTo(map);
+// The background map: OpenFreeMap's vector map (base-map.js)
+addBaseMap(map);
 const territoryLayer = L.layerGroup().addTo(map);
 const flagLayer = L.layerGroup().addTo(map);
 const routeLayer = L.layerGroup().addTo(map);
@@ -282,6 +279,7 @@ function teamName(id) {
 
 // Quest competitor keys are 'team:<id>' or 'player:<id>'
 function competitorName(key) {
+    if (key === 'former') return 'Former player';   // someone who deleted their account
     const [kind, id] = key.split(':');
     return kind === 'team' ? teamName(id) : playerName(id);
 }
@@ -383,10 +381,19 @@ async function enterGame(user) {
     const account = await identity.account.status().catch(() => null);
     startupLog('account checked');
     if (account && account.suspended) {
+        await stopGame();
         showSuspended(account);
+        watchWhileSuspended();
         return;
     }
     $('suspendedPanel').classList.remove('open');
+    watchAccount(user.uid);
+    // A new account gives its zip code first (sign-ups may be open only in some areas)
+    if (account && account.signingUp) {
+        showSignup(user);
+        return;
+    }
+    $('signupPanel').classList.remove('open');
     $('verifyBanner').hidden = !account || account.verified !== false;
     $('verifyMessage').textContent = '';
     // This device signs every activity it records, so disputes can check which device it was
@@ -402,12 +409,14 @@ async function enterGame(user) {
     userNameInput.value = '';
     summarySince = undefined;
     summaryShown = false;
-    identity.checkIn().then(async ({ nicknameNeeded, previousVisitAt }) => {
+    identity.checkIn().then(async ({ nicknameNeeded, previousVisitAt, zipNeeded }) => {
         summarySince = previousVisitAt || null;
         showChangesSince();
         const profile = await identity.profile.load(userId);
         if (profile && profile.name && !userNameInput.value) userNameInput.value = profile.name;
         if (nicknameNeeded) askForNickname();
+        // Players from before zip codes are asked once per sign-in (one question at a time)
+        else if (zipNeeded) askForZip(false);
     }).catch(error => console.error('Failed to check in:', error));
     loadStravaStatus().then(finishStravaConnect);
     audit.logKey().then(appLog.useLogKey).catch(error => console.warn('App logs stay in memory only (no key):', error));
@@ -417,6 +426,76 @@ async function enterGame(user) {
         checkUnfinishedSessions();
     }
 }
+
+// --- Zip codes: a new account gives one to sign up; anyone can change theirs (Profile) ---
+
+let signupUser = null;
+
+function showSignup(user) {
+    signupUser = user;
+    $('signupClosed').hidden = true;
+    setMessage($('signupMessage'), '', '');
+    $('signupPanel').classList.add('open');
+    // The first check-in starts the sign-up on the server
+    identity.checkIn().catch(error => console.error('Failed to check in:', error));
+}
+
+$('signupForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const button = e.target.querySelector('button[type="submit"]');
+    button.disabled = true;
+    setMessage($('signupMessage'), '', '');
+    try {
+        await identity.setZip($('signupZip').value);
+        $('signupPanel').classList.remove('open');
+        enterGame(signupUser);
+    } catch (error) {
+        const closed = error.details && error.details.reason === 'area-not-open';
+        $('signupClosed').hidden = !closed;
+        if (!closed) setMessage($('signupMessage'), error.message, 'error');
+    } finally {
+        button.disabled = false;
+    }
+});
+
+$('signupDeleteBtn').addEventListener('click', async () => {
+    if (!confirm('Delete this account? You can sign up again later.')) return;
+    try {
+        await identity.deleteAccount();
+        location.reload();
+    } catch (error) {
+        setMessage($('signupMessage'), error.message, 'error');
+    }
+});
+
+$('signupSignOut').addEventListener('click', async (e) => {
+    e.preventDefault();
+    await identity.signOut();
+    location.reload();
+});
+
+function askForZip(changing) {
+    $('zipInput').value = '';
+    setMessage($('zipMessage'), '', '');
+    $('zipDialogText').textContent = changing
+        ? 'Your new home zip code. You keep playing wherever you go, whatever it is.'
+        : 'What\'s your home zip code? It\'s kept private, encrypted with your personal data, and you keep playing wherever you go, whatever it is.';
+    $('zipLaterBtn').textContent = changing ? 'Cancel' : 'Not now';
+    $('zipDialog').showModal();
+}
+
+$('zipChangeBtn').addEventListener('click', () => askForZip(true));
+$('zipLaterBtn').addEventListener('click', () => $('zipDialog').close());
+$('zipForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+        await identity.setZip($('zipInput').value);
+        $('zipDialog').close();
+        showToast('Zip code saved', 'profile');
+    } catch (error) {
+        setMessage($('zipMessage'), error.message, 'error');
+    }
+});
 
 // --- An account that isn't verified yet: the emailed link, and noticing it was used ---
 $('verifySendBtn').addEventListener('click', async () => {
@@ -438,6 +517,72 @@ $('verifyCheckBtn').addEventListener('click', async () => {
     }
 });
 
+// --- Suspended or deleted while the game is open, on this device or another ---
+// The server and the database rules refuse the account from that moment; this makes every open copy
+// of the game stop at once too (as soon as it's online), instead of failing until its sign-in runs out
+
+let accountWatch = null;
+let gameStopped = false;
+
+function watchAccount(uid) {
+    if (accountWatch) return;
+    accountWatch = identity.watchAccount(uid, {
+        onSuspended: async () => {
+            await stopGame();
+            const account = await identity.account.status().catch(() => null);
+            if (account && !account.suspended) return location.reload();
+            // The details couldn't be fetched just now: the screen fills them in shortly
+            showSuspended(account || { since: null, message: 'Your account has been suspended by the organisers.', appeals: [], appealsLeft: null });
+            watchWhileSuspended(!account);
+        },
+        // Deleted on another device: nothing left to show
+        onDeleted: async () => {
+            await stopGame();
+            await identity.signOut().catch(() => {});
+            alert('This account has been deleted.');
+            location.reload();
+        }
+    });
+}
+
+// Stop recording (the readings would be refused), close every live connection to the database and
+// clear this device's copy of the game's data. Server calls (seeing why, appealing) still work
+async function stopGame() {
+    if (gameStopped) return;
+    gameStopped = true;
+    if (accountWatch) accountWatch();
+    if (active || session) {
+        await stopActivity();
+        session = null;
+        await clearRecorder();
+        resetActivity();
+    }
+    try {
+        await db.terminate();
+        await db.clearPersistence();
+    } catch (error) {
+        // Another tab still has the copy open; it clears it when it stops too
+        console.warn('The device copy stays until the other tabs close:', error.message);
+    }
+}
+
+// The suspended screen checks again when it's back on screen and every couple of minutes: an
+// organiser's reply shows, and when the suspension is lifted the game starts again
+let suspendedWatch = null;
+function watchWhileSuspended(soon = false) {
+    if (suspendedWatch) return;
+    const check = async () => {
+        if (document.hidden) return;
+        const account = await identity.account.status().catch(() => null);
+        if (!account) return;
+        if (!account.suspended) location.reload();
+        else if (!$('appealForm').contains(document.activeElement)) showSuspended(account);
+    };
+    suspendedWatch = setInterval(check, 2 * 60e3);
+    document.addEventListener('visibilitychange', check);
+    if (soon) setTimeout(check, 5000);
+}
+
 // --- A suspended account: the organisers' message, the appeals so far, and an appeal box ---
 
 const APPEAL_STATUS = { pending: 'Waiting for a reply', rejected: 'Not upheld', accepted: 'Upheld' };
@@ -452,9 +597,10 @@ function showSuspended(account) {
             ${a.response ? `<div class="appeal-reply"><b>The organisers replied:</b> ${escapeHtml(a.response)}</div>` : ''}
         </div>`).join('');
     const pending = account.appeals.some(a => a.status === 'pending');
-    $('appealForm').hidden = pending || account.appealsLeft === 0;
+    $('appealForm').hidden = pending || !account.appealsLeft;
     setMessage($('appealMessage'), pending
-        ? 'Your appeal has been sent. You\'ll see the reply here when you next sign in.'
+        ? 'Your appeal has been sent. You\'ll see the reply here.'
+        : account.appealsLeft == null ? ''
         : account.appealsLeft === 0 ? 'You\'ve used all your appeals for this suspension.'
             : `You can appeal ${account.appealsLeft} more time${account.appealsLeft === 1 ? '' : 's'}.`, '');
     $('suspendedPanel').classList.add('open');
@@ -589,15 +735,45 @@ $('clearLogsBtn').addEventListener('click', async () => {
     }
 });
 
-// Deleting the account (also required in the iPhone app by the App Store)
-$('deleteAccountBtn').addEventListener('click', async () => {
-    const message = $('deleteAccountMessage');
-    const typed = prompt('This deletes your account, your routes, your land and your quest results. It can\'t be undone.\n\nType DELETE to confirm.');
-    if (typed === null) return;
-    if (typed.trim() !== 'DELETE') {
-        setMessage(message, 'Not deleted: type DELETE (in capitals) to confirm.', 'error');
-        return;
+// Download my data: a readable copy of everything, with the key file that unlocks the player's
+// audit records (the only copy once the account is deleted)
+async function downloadMyData(message) {
+    setMessage(message, 'Gathering your data…', '');
+    try {
+        const { data } = await audit.downloadMyData();
+        await saveFile(`patch-quest-my-data-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(data, null, 2));
+        setMessage(message, 'Your data has been saved. Keep it safe: it includes your key file.', 'success');
+    } catch (error) {
+        const reason = error.details && error.details.reason;
+        setMessage(message, reason === 'recent-sign-in-required'
+            ? 'For your safety, sign out, sign in again, then download your data within 10 minutes.'
+            : error.message, 'error');
     }
+}
+
+$('downloadDataBtn').addEventListener('click', () => downloadMyData($('downloadDataMessage')));
+$('deleteDownloadBtn').addEventListener('click', () => downloadMyData($('deleteDownloadMessage')));
+
+// Deleting the account (also required in the iPhone app by the App Store): a warning of what
+// goes, then "Are you sure?", then it's gone
+function showDeleteStep(confirming) {
+    $('deleteWarning').hidden = confirming;
+    $('deleteConfirm').hidden = !confirming;
+}
+
+$('deleteAccountBtn').addEventListener('click', () => {
+    setMessage($('deleteAccountMessage'), '', '');
+    setMessage($('deleteDownloadMessage'), '', '');
+    showDeleteStep(false);
+    $('deleteDialog').showModal();
+});
+$('deleteCancelBtn').addEventListener('click', () => $('deleteDialog').close());
+$('deleteBackBtn').addEventListener('click', () => $('deleteDialog').close());
+$('deleteContinueBtn').addEventListener('click', () => showDeleteStep(true));
+
+$('deleteYesBtn').addEventListener('click', async () => {
+    const message = $('deleteAccountMessage');
+    $('deleteDialog').close();
     if (active) stopActivity();
     $('deleteAccountBtn').disabled = true;
     setMessage(message, 'Deleting your account…', '');

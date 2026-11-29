@@ -14,10 +14,14 @@
  *                                  geolocation. Readings look like the browser's
  *   recorderStatus(), recordedReadings(sessionId, after), clearRecorder()
  *                                  the native recorder's route, e.g. after the app was closed
+ *   saveFile(name, text, type)     in the app: written to the app's files, then the share sheet (to
+ *                                  Files, email…); in a browser: downloaded
  */
 
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { Browser } from '@capacitor/browser';
+import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
+import { Share } from '@capacitor/share';
 import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
 
 // The app's own native route recorder (ios/App/App/RouteRecorderPlugin.swift)
@@ -32,6 +36,21 @@ export const devicePlatform = () => (platform() === 'android' ? 'android-app' : 
 export async function openExternal(url) {
   if (isNative()) return Browser.open({ url });
   window.open(url, '_blank', 'noopener');
+}
+
+export async function saveFile(name, text, type = 'application/json') {
+  if (isNative()) {
+    const { uri } = await Filesystem.writeFile({ path: name, data: text, directory: Directory.Cache, encoding: Encoding.UTF8 });
+    await Share.share({ title: name, files: [uri] });
+    return;
+  }
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([text], { type }));
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
 }
 
 /**
