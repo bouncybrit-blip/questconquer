@@ -9,6 +9,7 @@
  */
 
 import L from 'leaflet';
+import { addBaseMap } from '../base-map.js';
 import { verifyChain } from '@questconquer/platform';
 import { TerritoryLib } from '@questconquer/territory';
 import { services, state, $, escapeHtml } from './context.js';
@@ -699,7 +700,7 @@ async function drawRoute(e, coords) {
     // The detail panel is rebuilt for each event, so the map is too
     if (detailMap) detailMap.remove();
     detailMap = L.map('detailMap');
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap contributors' }).addTo(detailMap);
+    addBaseMap(detailMap);
     detailLayer = L.layerGroup().addTo(detailMap);
 
     const latlngs = coords.map(([lng, lat]) => [lat, lng]);

@@ -23,6 +23,7 @@
     "@capacitor/filesystem": "8.1.5",
     "@capacitor/ios": "8.5.2",
     "@capacitor/share": "8.0.3",
+    "@maplibre/maplibre-gl-leaflet": "0.1.4",
     "@questconquer/identity": "*",
     "@questconquer/platform": "*",
     "@questconquer/quest-engine": "*",
@@ -30,7 +31,8 @@
     "@simplewebauthn/browser": "^13.3.0",
     "@turf/turf": "6.5.0",
     "firebase": "12.19.0",
-    "leaflet": "1.9.4"
+    "leaflet": "1.9.4",
+    "maplibre-gl": "6.20.0"
   },
   "devDependencies": {
     "@capacitor/assets": "3.0.5",

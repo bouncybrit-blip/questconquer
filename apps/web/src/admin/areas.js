@@ -7,6 +7,7 @@
  */
 
 import L from 'leaflet';
+import { addBaseMap } from '../base-map.js';
 import { createZipLookup, parseZips } from '@questconquer/platform';
 import { services, state, $, escapeHtml, showFormMessage } from './context.js';
 
@@ -71,7 +72,7 @@ async function loadOutlines() {
 function startMap() {
   if (map) return;
   map = L.map('areaMap').setView([40.7484, -73.9857], OUTLINE_MIN_ZOOM);
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap contributors' }).addTo(map);
+  addBaseMap(map);
   map.on('moveend', () => {
     clearTimeout(outlineTimer);
     outlineTimer = setTimeout(loadOutlines, 300);

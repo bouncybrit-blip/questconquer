@@ -15,6 +15,7 @@
  */
 
 import L from 'leaflet';
+import { addBaseMap } from '../base-map.js';
 import { QUEST_METRICS, QUEST_GOALS, QUEST_UNITS, QUEST_SETTLE_GRACE_MS, QuestRules, spyHuntSteps, spyHuntMarkers } from '@questconquer/quest-engine';
 import { RULES, flagHolder, activityCategories } from '@questconquer/territory';
 import { services, state, $, escapeHtml, colourFor, showFormMessage } from './context.js';
@@ -87,7 +88,7 @@ const metricLabel = (key, m) => (isSpyHunt(key) ? 'Spy hunt (hidden markers, one
 // --- Map ---
 
 const bmap = L.map('adminMap').setView([41.0926, -73.9182], 13);
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap contributors' }).addTo(bmap);
+addBaseMap(bmap);
 const backgroundLayer = L.layerGroup().addTo(bmap);
 const draftLayer = L.layerGroup().addTo(bmap);
 
