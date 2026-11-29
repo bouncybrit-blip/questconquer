@@ -17,7 +17,7 @@ import { captainOf, validateTeamName, displayName, maxTeamSize, DEFAULT_MAX_TEAM
 import { createServices } from './services.js';
 import { addBaseMap } from './base-map.js';
 import { isNative, watchLocation, openExternal, recorderStatus, recordedReadings, clearRecorder, devicePlatform, batteryStatus, openBatterySettings, saveFile } from './native.js';
-import { SITE_URL } from './firebase-config.js';
+import { SITE_URL, STRAVA_ENABLED } from './firebase-config.js';
 import { startProfile } from './profile-page.js';
 import { tapestryHtml } from './patches-view.js';
 import { hatchPattern, assignHatches, hatchSwatch } from './hatching.js';
@@ -1968,8 +1968,9 @@ function renderStrava() {
 }
 
 async function loadStravaStatus() {
-    // Strava import is website-only for now (its sign-in returns to the website)
-    if (isNative()) {
+    // Strava import is website-only for now (its sign-in returns to the website), and only on
+    // projects whose server has it (dev for now)
+    if (isNative() || !STRAVA_ENABLED) {
         document.querySelector('.strava-import').style.display = 'none';
         stravaStatus = null;
         renderStrava();
