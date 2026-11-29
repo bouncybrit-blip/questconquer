@@ -106,7 +106,7 @@ describe('reviewing a player', () => {
     expect(file.trail.events.find(e => e.type === 'sign_in').piiFields).toContain('ip');
 
     // Opening it is audited, with the reason, and raises an alert
-    expect(w.events().find(e => e.type === 'player_review')).toMatchObject({ userId: 'olive', targetUserId: 'pat', targetName: 'Pat', reason: REASON });
+    expect(w.events().find(e => e.type === 'player_review')).toMatchObject({ userId: 'olive', targetUserId: 'pat', reason: REASON });
     expect(w.docs('alerts').find(a => a.type === 'player_review')).toMatchObject({ title: 'Player record opened', subject: { kind: 'player', id: 'olive' } });
   });
 });

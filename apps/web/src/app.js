@@ -15,7 +15,7 @@ import { RULES, TerritoryLib, ConflictResolver, MIN_LEFTOVER_KM2, GPX, flagHolde
     DEFAULT_CATEGORIES, activityCategories, categoryOf, minLoopKmOf, categoryFromStrava, categoryFromGpxType, RUNOFF_KINDS } from '@questconquer/territory';
 import { captainOf, validateTeamName, displayName, maxTeamSize, DEFAULT_MAX_TEAM_SIZE, PRESENCE_TIMEOUT_MS, ZONE_RADIUS_M } from '@questconquer/identity';
 import { createServices } from './services.js';
-import { isNative, watchLocation, openExternal, recorderStatus, recordedReadings, clearRecorder, devicePlatform, batteryStatus, openBatterySettings } from './native.js';
+import { isNative, watchLocation, openExternal, recorderStatus, recordedReadings, clearRecorder, devicePlatform, batteryStatus, openBatterySettings, saveFile } from './native.js';
 import { SITE_URL } from './firebase-config.js';
 import { startProfile } from './profile-page.js';
 import { tapestryHtml } from './patches-view.js';
@@ -282,6 +282,7 @@ function teamName(id) {
 
 // Quest competitor keys are 'team:<id>' or 'player:<id>'
 function competitorName(key) {
+    if (key === 'former') return 'Former player';   // someone who deleted their account
     const [kind, id] = key.split(':');
     return kind === 'team' ? teamName(id) : playerName(id);
 }
@@ -589,15 +590,45 @@ $('clearLogsBtn').addEventListener('click', async () => {
     }
 });
 
-// Deleting the account (also required in the iPhone app by the App Store)
-$('deleteAccountBtn').addEventListener('click', async () => {
-    const message = $('deleteAccountMessage');
-    const typed = prompt('This deletes your account, your routes, your land and your quest results. It can\'t be undone.\n\nType DELETE to confirm.');
-    if (typed === null) return;
-    if (typed.trim() !== 'DELETE') {
-        setMessage(message, 'Not deleted: type DELETE (in capitals) to confirm.', 'error');
-        return;
+// Download my data: a readable copy of everything, with the key file that unlocks the player's
+// audit records (the only copy once the account is deleted)
+async function downloadMyData(message) {
+    setMessage(message, 'Gathering your data…', '');
+    try {
+        const { data } = await audit.downloadMyData();
+        await saveFile(`patch-quest-my-data-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(data, null, 2));
+        setMessage(message, 'Your data has been saved. Keep it safe: it includes your key file.', 'success');
+    } catch (error) {
+        const reason = error.details && error.details.reason;
+        setMessage(message, reason === 'recent-sign-in-required'
+            ? 'For your safety, sign out, sign in again, then download your data within 10 minutes.'
+            : error.message, 'error');
     }
+}
+
+$('downloadDataBtn').addEventListener('click', () => downloadMyData($('downloadDataMessage')));
+$('deleteDownloadBtn').addEventListener('click', () => downloadMyData($('deleteDownloadMessage')));
+
+// Deleting the account (also required in the iPhone app by the App Store): a warning of what
+// goes, then "Are you sure?", then it's gone
+function showDeleteStep(confirming) {
+    $('deleteWarning').hidden = confirming;
+    $('deleteConfirm').hidden = !confirming;
+}
+
+$('deleteAccountBtn').addEventListener('click', () => {
+    setMessage($('deleteAccountMessage'), '', '');
+    setMessage($('deleteDownloadMessage'), '', '');
+    showDeleteStep(false);
+    $('deleteDialog').showModal();
+});
+$('deleteCancelBtn').addEventListener('click', () => $('deleteDialog').close());
+$('deleteBackBtn').addEventListener('click', () => $('deleteDialog').close());
+$('deleteContinueBtn').addEventListener('click', () => showDeleteStep(true));
+
+$('deleteYesBtn').addEventListener('click', async () => {
+    const message = $('deleteAccountMessage');
+    $('deleteDialog').close();
     if (active) stopActivity();
     $('deleteAccountBtn').disabled = true;
     setMessage(message, 'Deleting your account…', '');

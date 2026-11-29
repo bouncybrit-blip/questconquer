@@ -45,9 +45,11 @@
  *   presence.setVisibility { visibility } → { visibility }   'nobody' (default) | 'team' | 'everyone'
  *   profile.delete { confirm: 'DELETE' } → { deleted }   the player deletes their account (App Store rule
  *                                         5.1.1(v)): needs a sign-in in the last 10 minutes; captains hand
- *                                         over first; organisers have their rights removed first. Other
- *                                         engines remove their part through onAccountDelete hooks; the
- *                                         sign-in account itself goes last
+ *                                         over first; organisers have their rights removed first. Everything
+ *                                         of theirs goes: other engines remove their part through
+ *                                         onAccountDelete hooks; their audit events keep only a
+ *                                         summary and the server's copy of their key is destroyed
+ *                                         (audit.forgetPlayer); the sign-in account itself goes last
  *
  * Passkeys and step-up (organisers): a passkey is a second proof, on the organiser's device, that
  * it's really them, so a stolen password or session alone can't use organiser tools.
@@ -271,6 +273,48 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         visibility, teamId: player.teamId || null, activeSince: startedAt || now, activeMode: mode === 'click' ? 'click' : 'gps', lastActiveAt: now
       });
     }
+  }
+
+  // Everything the game holds on a player, as organisers see it in a review and the player in Download my data
+  async function playerFile(userId) {
+    const playerDoc = await players().doc(userId).get();
+    const player = playerDoc.exists ? { id: userId, ...playerDoc.data() } : null;
+    const teamDoc = player && player.teamId ? await teams().doc(player.teamId).get() : null;
+    const suspension = await db.collection('suspensions').doc(userId).get();
+    const [invitesTo, invitesFrom] = await Promise.all([
+      invites().where('toUserId', '==', userId).get(),
+      invites().where('fromUserId', '==', userId).get()
+    ]);
+    const file = {
+      playerId: userId,
+      player,
+      team: teamDoc && teamDoc.exists ? { id: teamDoc.id, name: teamDoc.data().name || null, captain: captainOf(teamDoc.data()) === userId } : null,
+      account: await accountOf(userId),
+      organiser: await isAdmin(userId),
+      suspension: suspension.exists ? suspension.data() : null,
+      invites: [...invitesTo.docs, ...invitesFrom.docs].map(doc => ({ id: doc.id, ...doc.data() }))
+        .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+    };
+    file.devices = await devicesOf(userId);
+    const verifiedDoc = await db.collection('verifiedAccounts').doc(userId).get();
+    file.verification = { by: await verifiedBy(userId), override: verifiedDoc.exists ? verifiedDoc.data() : null };
+    // The profile: public parts as players see them; private details only as which ones exist
+    const [privateDoc, shareDoc] = await Promise.all([
+      db.collection('privateProfiles').doc(userId).get(),
+      db.collection('teamShares').doc(userId).get()
+    ]);
+    file.profile = {
+      description: (player && player.description) || null,
+      pronouns: (player && player.pronouns) || null,
+      sharedWithPlayers: (player && player.shared) || {},
+      privateDetails: privateDoc.exists
+        ? { present: privateDoc.data().present || [], shares: privateDoc.data().shares || {}, updatedAt: privateDoc.data().updatedAt || null }
+        : null,
+      teammatesSharedWith: shareDoc.exists ? (shareDoc.data().recipientIds || []).length : 0
+    };
+    // Each engine's part of the record
+    for (const [name, load] of fileSources) file[name] = await load(userId);
+    return file;
   }
 
   async function privateEnvelope(userId) {
@@ -688,9 +732,18 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         await leaveCurrentTeam(userId, player);   // a captain with teammates must hand over first
         // Each engine removes its part (routes, land, quest results, Strava link)
         for (const hook of deleteHooks) await hook(userId);
-        const pending = await invites().where('toUserId', '==', userId).where('status', '==', 'pending').get();
-        const sent = await invites().where('fromUserId', '==', userId).where('status', '==', 'pending').get();
-        for (const doc of [...pending.docs, ...sent.docs]) await doc.ref.update({ status: 'cancelled', respondedAt: Date.now() });
+        // Invitations to and from them, whatever their state
+        for (const field of ['toUserId', 'fromUserId']) {
+          for (const doc of (await invites().where(field, '==', userId).get()).docs) await doc.ref.delete();
+        }
+        // Teams they founded, led or dissolved keep going (or stay dissolved) without their ID
+        for (const field of ['captainId', 'founder', 'dissolvedBy', 'createdBy']) {
+          for (const doc of (await teams().where(field, '==', userId).get()).docs) await doc.ref.update({ [field]: null });
+        }
+        // Alerts about them (e.g. a questionable nickname) and their sign-in challenges
+        for (const doc of (await db.collection('alerts').where('subject.id', '==', userId).get()).docs) await doc.ref.delete();
+        for (const doc of (await db.collection('webauthnChallenges').where('uid', '==', userId).get()).docs) await doc.ref.delete();
+        await db.collection('presenceKeys').doc(userId).delete();
         for (const doc of (await db.collection('passkeys').where('uid', '==', userId).get()).docs) {
           await changeIntents.expect('passkeys', doc.id);
           await doc.ref.delete();
@@ -717,7 +770,9 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         }
         await changeIntents.expect('players', userId);
         await players().doc(userId).delete();
-        await audit.log({ type: 'account_deleted', userId, userName: player.name || null, teamId: player.teamId || null }, context);
+        // Their audit events keep only a summary; only their key file can unlock the rest
+        await audit.forgetPlayer(userId);
+        await audit.log({ type: 'account_deleted', userId, teamId: player.teamId || null }, context);
         if (authAdmin) await authAdmin.deleteUser(userId);
         return { deleted: true };
       },
@@ -725,44 +780,8 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
       'player.review': async (payload, context) => {
         const why = await requirePlayerAction(context, 'review', payload);
         const userId = payload.playerId;
-        const playerDoc = await players().doc(userId).get();
-        const player = playerDoc.exists ? { id: userId, ...playerDoc.data() } : null;
-        const teamDoc = player && player.teamId ? await teams().doc(player.teamId).get() : null;
-        const suspension = await db.collection('suspensions').doc(userId).get();
-        const [invitesTo, invitesFrom] = await Promise.all([
-          invites().where('toUserId', '==', userId).get(),
-          invites().where('fromUserId', '==', userId).get()
-        ]);
-        const file = {
-          playerId: userId,
-          player,
-          team: teamDoc && teamDoc.exists ? { id: teamDoc.id, name: teamDoc.data().name || null, captain: captainOf(teamDoc.data()) === userId } : null,
-          account: await accountOf(userId),
-          organiser: await isAdmin(userId),
-          suspension: suspension.exists ? suspension.data() : null,
-          invites: [...invitesTo.docs, ...invitesFrom.docs].map(doc => ({ id: doc.id, ...doc.data() }))
-            .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
-        };
-        file.devices = await devicesOf(userId);
-        const verifiedDoc = await db.collection('verifiedAccounts').doc(userId).get();
-        file.verification = { by: await verifiedBy(userId), override: verifiedDoc.exists ? verifiedDoc.data() : null };
-        // The profile: public parts as players see them; private details only as which ones exist
-        const [privateDoc, shareDoc] = await Promise.all([
-          db.collection('privateProfiles').doc(userId).get(),
-          db.collection('teamShares').doc(userId).get()
-        ]);
-        file.profile = {
-          description: (player && player.description) || null,
-          pronouns: (player && player.pronouns) || null,
-          sharedWithPlayers: (player && player.shared) || {},
-          privateDetails: privateDoc.exists
-            ? { present: privateDoc.data().present || [], shares: privateDoc.data().shares || {}, updatedAt: privateDoc.data().updatedAt || null }
-            : null,
-          teammatesSharedWith: shareDoc.exists ? (shareDoc.data().recipientIds || []).length : 0
-        };
-        // Each engine's part of the record
-        for (const [name, load] of fileSources) file[name] = await load(userId);
-        await audit.log({ type: 'player_review', userId: context.uid, targetUserId: userId, targetName: (player && player.name) || null, reason: why, grantId: payload.grantId }, context);
+        const file = await playerFile(userId);
+        await audit.log({ type: 'player_review', userId: context.uid, targetUserId: userId, reason: why, grantId: payload.grantId }, context);
         return { file };
       },
 
@@ -780,7 +799,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         await ref.set({ since: Date.now(), by: context.uid, reason: why, message: message.slice(0, 500), appeals: [] });
         // Signed out everywhere; signing in again, they see the suspension and can appeal
         if (authAdmin && authAdmin.revokeRefreshTokens) await authAdmin.revokeRefreshTokens(userId);
-        await audit.log({ type: 'player_suspended', userId: context.uid, targetUserId: userId, targetName: player.name || null, reason: why,
+        await audit.log({ type: 'player_suspended', userId: context.uid, targetUserId: userId, reason: why,
           message: message.slice(0, 500), severity: 'high' }, context);
         return { suspended: true };
       },
@@ -797,7 +816,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         await changeIntents.expect('suspensions', userId);
         await ref.delete();
         if (authAdmin && authAdmin.updateUser) await authAdmin.updateUser(userId, { disabled: false });
-        await audit.log({ type: 'player_unsuspended', userId: context.uid, targetUserId: userId, targetName: player.name || null, reason: why,
+        await audit.log({ type: 'player_unsuspended', userId: context.uid, targetUserId: userId, reason: why,
           suspendedSince, appealAccepted: pendingAppeal, severity: 'high' }, context);
         return { suspended: false };
       },
@@ -829,7 +848,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         if (verified) await ref.set({ by: context.uid, at: Date.now(), reason: why });
         else await ref.delete();
         await audit.log({ type: verified ? 'account_verified' : 'account_unverified', userId: context.uid, targetUserId: userId,
-          targetName: player.name || null, reason: why, severity: 'high' }, context);
+          reason: why, severity: 'high' }, context);
         return { verified };
       },
 
@@ -1402,7 +1421,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
   });
 
   return {
-    api, getPlayer, getPlayers, teamOf, membersOf, addTotals, isAdmin, requireOrganiser, organiserSession, checkGrant, privateEnvelope,
+    api, getPlayer, getPlayers, teamOf, membersOf, addTotals, isAdmin, requireOrganiser, organiserSession, checkGrant, privateEnvelope, playerFile,
     onAccountDelete(hook) { deleteHooks.push(hook); },
     onTeamJoined(hook) { teamJoinHooks.push(hook); },
     onPlayerFile(name, load) { fileSources.push([name, load]); },

@@ -418,6 +418,16 @@
                     <div class="empty">Select an event to see everything that was recorded about it.</div>
                 </aside>
             </div>
+
+            <h3>Former player's records</h3>
+            <p class="quest-meta">A player who deleted their account can send the key file from their data download. It's the only way to unlock their records. Needs your passkey; every opening is logged with your reason.</p>
+            <div class="audit-filters">
+                <label class="field">Key file <input type="file" id="formerKeyFile" accept=".json,application/json" /></label>
+                <label class="field">Reason <input type="text" id="formerReason" placeholder="Why you need to open them" /></label>
+                <button id="formerOpenBtn" class="small secondary">Open records</button>
+            </div>
+            <div id="formerMessage" class="message"></div>
+            <div id="formerEntries"></div>
         </section>
     </main>
 

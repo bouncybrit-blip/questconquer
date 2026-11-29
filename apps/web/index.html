@@ -195,8 +195,13 @@
             <div id="profileFromTeam"></div>
             <div id="profileMessage" class="message"></div>
 
+            <h3>Your data</h3>
+            <p class="quest-meta">Download a readable copy of everything the game holds on you, including your security log records and the key file that unlocks them.</p>
+            <button type="button" id="downloadDataBtn" class="small">Download my data</button>
+            <div id="downloadDataMessage" class="message"></div>
+
             <h3>Delete your account</h3>
-            <p class="quest-meta">This removes your nickname, your email and real name, your routes, your land (it goes back on the map), your private land and privacy zones, your quest results and any Strava connection. Scores other players' results depend on stay, without your name. Security records are kept, encrypted, as the privacy policy explains. It can't be undone. Captains hand their team over first.</p>
+            <p class="quest-meta">Deleting your account removes everything of yours from the game's servers straight away, including all your location data. The security log keeps only a short description of each record, locked with a key only you can keep. It can't be undone. Captains hand their team over first.</p>
             <button type="button" id="deleteAccountBtn" class="cancel">Delete my account</button>
             <div id="deleteAccountMessage" class="message"></div>
         </section>
@@ -381,6 +386,38 @@
         <h3>Runoffs</h3>
         <div id="runoffDialogBody"></div>
         <button type="button" class="small finish" id="runoffDialogClose">OK</button>
+    </dialog>
+
+    <dialog id="deleteDialog" class="info-dialog">
+        <div id="deleteWarning">
+            <h3>Delete your account?</h3>
+            <p>Everything of yours is removed from the game's servers, straight away:</p>
+            <ul>
+                <li>your nickname, email, real name and sign-in</li>
+                <li>every route you've recorded and <b>all your location data</b>, including your privacy zones</li>
+                <li>your land (it goes back on the map) and your private land</li>
+                <li>your quest entries, check-ins, results, points and patches</li>
+                <li>your devices, private details and anything teammates shared with you</li>
+                <li>the details of your records in the security log: each record keeps only a short description (for example "Territory claim"), and the game's copy of the key that locks the rest is destroyed</li>
+            </ul>
+            <p><b>Download your data first</b> if you want a copy. It includes your key file: after deletion, it's the only way to unlock your security log records, if you ever send it to the organisers.</p>
+            <button type="button" class="small" id="deleteDownloadBtn">Download my data</button>
+            <div id="deleteDownloadMessage" class="message"></div>
+            <p>Quests that have finished keep their results, with you shown as a former player. Quests still running drop your points.</p>
+            <p><b>Nothing can be recovered</b>, by you or by the organisers.</p>
+            <div class="dialog-actions">
+                <button type="button" class="small" id="deleteCancelBtn">Keep my account</button>
+                <button type="button" class="small cancel" id="deleteContinueBtn">Continue</button>
+            </div>
+        </div>
+        <div id="deleteConfirm" hidden>
+            <h3>Are you sure?</h3>
+            <p>Your account will be deleted now, and it can't be undone.</p>
+            <div class="dialog-actions">
+                <button type="button" class="small" id="deleteBackBtn">No, keep it</button>
+                <button type="button" class="small cancel" id="deleteYesBtn">Yes, delete my account</button>
+            </div>
+        </div>
     </dialog>
 
     <dialog id="recoveryDialog" class="info-dialog">

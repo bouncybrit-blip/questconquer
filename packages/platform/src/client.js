@@ -40,7 +40,8 @@ function firebaseCallable(firebaseApp, region = 'us-central1') {
  *   piiApi: (op, payload) => Promise for pii v1 (organiser pages only)
  *   storage: localStorage-like, or null
  * @returns {Object} { log(event), send(event), logKey(), flush(userId), page({ before, limit }),
- *   reveal({ grantId, reason, eventId | playerId }), openAppLog({ eventId, grantId?, reason? }) }
+ *   reveal({ grantId, reason, eventId | playerId }), openAppLog({ eventId, grantId?, reason? }),
+ *   downloadMyData(), openFormerPlayer({ keyFile, grantId, reason }) }
  */
 function createAuditClient({ api, piiApi = null, storage }) {
   const KEY = 'tc.pendingReports';
@@ -85,6 +86,16 @@ function createAuditClient({ api, piiApi = null, storage }) {
     reveal(request) {
       if (!piiApi) throw new Error('This page cannot reveal personal data');
       return piiApi('reveal', request);
+    },
+    // The player's own copy of their data, with their key file (needs a sign-in in the last 10 minutes)
+    downloadMyData() {
+      if (!piiApi) throw new Error('This page cannot download data');
+      return piiApi('myData.download', {});
+    },
+    // Organisers: a former player's records, unlocked with the key file they sent ({ keyFile, grantId, reason })
+    openFormerPlayer(request) {
+      if (!piiApi) throw new Error('This page cannot open records');
+      return piiApi('formerPlayer.open', request);
     },
     // A phone's sealed logs: { eventId, grantId?, reason? } → { segments: [{ id, entries }], unlockedUntil }.
     // The first in an organiser session needs a passkey grant and a reason; the rest of the session doesn't

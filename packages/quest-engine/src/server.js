@@ -299,18 +299,88 @@ function createQuestService({ db, identity, audit, settings = async () => ({}), 
     };
   }
 
-  // A deleted account: active entries are withdrawn and their lasting results removed;
-  // points and outcomes stay (by ID only), so other players' standings don't change
+  /**
+   * A deleted account: everything of theirs goes. Live quests drop what they did (their entries,
+   * events, standings and points, which also come off their team's total). Finished quests keep
+   * their final results, with the player shown as a former player and their name off other
+   * players' results. In a team's step quest, the team keeps its progress without their ID.
+   */
   async function forgetPlayer(userId) {
-    const entries = await db.collection('entries').where('userId', '==', userId).get();
-    for (const doc of entries.docs) {
-      const update = { userName: null };
-      if (doc.data().status === 'active') Object.assign(update, { status: 'withdrawn', withdrawnAt: Date.now(), withdrawnReason: 'account deleted' });
-      await doc.ref.update(update);
+    const key = `player:${userId}`;
+    const name = ((await identity.getPlayer(userId)) || {}).name || null;
+    const ofPlayer = async (collection, field = 'userId') => (await db.collection(collection).where(field, '==', userId).get()).docs;
+    const questCache = new Map();
+    const questOf = async (id) => {
+      if (!questCache.has(id)) {
+        const doc = await quests().doc(id).get();
+        questCache.set(id, doc.exists ? { id, ...doc.data() } : null);
+      }
+      return questCache.get(id);
+    };
+    const live = quest => quest && !quest.finalized;
+
+    // Finished quests they won: other players' results no longer carry their name
+    const results = await ofPlayer('questResults');
+    if (name) {
+      for (const doc of results) {
+        const { questId, rank } = doc.data();
+        if (rank !== 1) continue;
+        for (const other of (await db.collection('questResults').where('questId', '==', questId).get()).docs) {
+          if (other.id !== doc.id && other.data().winner === name) await other.ref.update({ winner: 'A former player' });
+        }
+      }
     }
-    const results = await db.collection('questResults').where('userId', '==', userId).get();
-    for (const doc of results.docs) await doc.ref.delete();
-    return { entries: entries.size, results: results.size };
+    for (const doc of results) await doc.ref.delete();
+
+    const entries = await ofPlayer('entries');
+    for (const doc of entries) await doc.ref.delete();
+    for (const doc of await ofPlayer('questEvents')) await doc.ref.delete();
+
+    // Points: a live quest's come off their team's total too
+    for (const doc of await ofPlayer('points', 'playerId')) {
+      const { questId, teamId, points = 0 } = doc.data();
+      await db.runTransaction(async (tx) => {
+        tx.delete(doc.ref);
+        if (teamId && points && live(await questOf(questId))) identity.addTotals(tx, { teams: { [teamId]: { questPoints: -points } } });
+      });
+    }
+    for (const doc of (await db.collection('questOutcomes').where('key', '==', key).get()).docs) await doc.ref.delete();
+    for (const doc of (await db.collection('questOutcomes').where('players', 'array-contains', userId).get()).docs) {
+      await doc.ref.update({ players: (doc.data().players || []).filter(id => id !== userId) });
+    }
+
+    // Step quests: their own progress goes; a team's keeps going without their ID
+    for (const doc of await ofPlayer('questSteps', 'playerId')) await doc.ref.delete();
+    const teamProgress = (await db.collection('questSteps').get()).docs.filter(doc => doc.data().teamId && JSON.stringify(doc.data().steps || {}).includes(userId));
+    for (const doc of teamProgress) {
+      const steps = {};
+      for (const [id, step] of Object.entries(doc.data().steps || {})) {
+        const next = { ...step };
+        for (const field of ['assignee', 'assignedBy', 'checkedInBy', 'completedBy']) if (next[field] === userId) next[field] = null;
+        if (next.released) next.released = { ...next.released, from: next.released.from === userId ? null : next.released.from, by: next.released.by === userId ? null : next.released.by };
+        steps[id] = next;
+      }
+      await doc.ref.update({ steps });
+    }
+
+    // Standings: off live quests; a former player in finished ones. Their captain's quests stay, without their ID
+    for (const doc of (await quests().get()).docs) {
+      const quest = doc.data();
+      const update = {};
+      const rename = rows => rows.map(r => (r.key === key ? { ...r, key: 'former' } : r));
+      if (quest.live && (quest.live.standings || []).some(r => r.key === key)) {
+        update.live = { ...quest.live, standings: quest.finalized ? rename(quest.live.standings) : quest.live.standings.filter(r => r.key !== key) };
+      }
+      if (quest.final && (quest.final.standings || []).some(r => r.key === key)) update.final = { ...quest.final, standings: rename(quest.final.standings) };
+      if (quest.completions && key in quest.completions) {
+        const completions = { ...quest.completions };
+        delete completions[key];
+        update.completions = completions;
+      }
+      if (quest.createdBy === userId) update.createdBy = null;
+      if (Object.keys(update).length) await doc.ref.update(update);
+    }
+    return { entries: entries.length, results: results.length };
   }
 
   async function onQuestDeleted(questId, before, now = Date.now()) {

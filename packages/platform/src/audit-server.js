@@ -12,8 +12,19 @@
  * - Who did it (actor) and where it came from (source) are set by the server code that calls
  *   log(), never taken from the event's data, so data a player supplied can't pose as the server.
  *   Only server events raise alerts.
- * - Personal data in an event (PII_FIELDS: email, real name, IP, device, GPS routes, file names)
- *   is sealed into one encrypted envelope (`pii`); the rest stays readable for investigations.
+ * - Personal data in an event (PII_FIELDS: names, email, real name, IP, device, GPS routes, file
+ *   names, a player's note) is sealed into one encrypted envelope (`pii`); the rest stays readable for
+ *   investigations.
+ * - Each player's personal data is sealed with a key of their own (auditKeys/{uid}: an RSA key
+ *   pair, the private half sealed for the vault). Deleting their account destroys that key, so
+ *   their sealed data can never be opened again, while the events and the chain stay intact.
+ *   Events with no player (server jobs) are sealed for the vault directly.
+ * - Each event (v: 2) is chained by its core: type, player ID, times and a short summary (e.g.
+ *   "Territory claim"), with a hash of its readable details and a sealed copy of them. When the
+ *   player deletes their account the readable details are removed and the server's copy of their
+ *   key is destroyed: what's left reads "Former player · Territory claim", the chain still checks,
+ *   and only the key file the player downloaded (Download my data) can unlock the full entries.
+ *   The locked bucket only ever gets the core.
  * - sealPending() (every few minutes) chains new events: each gets a sequence number and a hash
  *   over its content and the previous event's hash (audit-chain.js), then is copied to the audit
  *   bucket, whose retention policy stops anyone deleting or changing it.
@@ -29,6 +40,11 @@
  * decrypt):
  *   reveal { grantId, reason, eventId | playerId | feedbackId } → { fields }   every reveal is audited with its reason
  *          (feedbackId: a tester feedback response's email, through useFeedback)
+ *   myData.download {} → { data }   the player's own copy (any signed-in player, signed in within 10
+ *          minutes): their record, account details, every audit entry of theirs unlocked, and their
+ *          key file (data.keyFile), the only way to unlock those entries once the account is deleted
+ *   formerPlayer.open { keyFile, grantId, reason } → { userId, entries }   a deleted player's entries,
+ *          unlocked with the key file they sent (organisers with auditadmin, a pii grant and a reason)
  *   appLog.open { eventId, grantId?, reason? } → { segments: [{ id, entries: [[time, kind, sessionId, text]] }], unlockedUntil }
  *          an app_log event's phone logs (organisers with auditadmin). The first in an organiser
  *          session needs a pii grant and a reason (details.reason 'unlock-required' until then);
@@ -39,23 +55,40 @@
  */
 
 import crypto from 'node:crypto';
+import { promisify } from 'node:util';
 import { ApiError, defineApi } from './api.js';
-import { GENESIS, hashEvent } from './audit-chain.js';
+import { createVault } from './vault.js';
+import { CHAIN_FIELDS, CORE_FIELDS, GENESIS, detailOf, hashDetail, hashEvent } from './audit-chain.js';
 
 // Personal data: never stored in the clear in the audit log
-const PII_FIELDS = ['email', 'realName', 'ip', 'userAgent', 'device', 'route', 'gpxName', 'fileName'];
+const PII_FIELDS = ['userName', 'email', 'realName', 'ip', 'userAgent', 'device', 'route', 'gpxName', 'fileName', 'playerNote'];
 // Fields the server sets; a client report can't supply them
 const RESERVED = ['id', 'type', 'userId', 'userName', 'teamId', 'timestamp', 'recordedAt', 'source', 'actor', 'pii', 'piiFields',
-  'seq', 'prevHash', 'hash', 'sealed', 'sealedAt', 'clientEventId'];
+  'seq', 'prevHash', 'hash', 'sealed', 'sealedAt', 'clientEventId', 'v', 'summary', 'detailHash', 'detailsRemovedAt'];
 // What a device may report (anything security-relevant is recorded by the server itself)
 const CLIENT_TYPES = ['activity_start', 'activity_resume', 'activity_cancel', 'gpx_check', 'recording_trace', 'app_log'];
 // Set by log() itself, never from the event
-const SERVER_SET = ['actor', 'source', 'recordedAt', 'pii', 'piiFields', 'seq', 'prevHash', 'hash', 'sealed', 'sealedAt'];
+const SERVER_SET = ['actor', 'source', 'recordedAt', 'pii', 'piiFields', 'seq', 'prevHash', 'hash', 'sealed', 'sealedAt',
+  'v', 'summary', 'detailHash', 'detailsRemovedAt'];
 const MAX_REPORT_BYTES = 20000;
 const MAX_APP_LOG_BYTES = 500000;   // the phone keeps less than this (apps/web/src/app-log.js)
 const MAX_APP_LOG_SEGMENTS = 200;
 const SEAL_BATCH = 200;
 const REVEAL_REASON_MIN = 8;
+const RECENT_SIGN_IN_MS = 10 * 60 * 1000;
+const PLAYER_KID = 'player:';
+// What's left readable of an event once its details are removed
+const SUMMARIES = {
+  activity_finish: 'Territory claim', activity_start: 'Activity started', activity_resume: 'Activity resumed',
+  activity_cancel: 'Activity cancelled', gpx_check: 'GPX file checked', recording_trace: 'Recording trace', app_log: 'App logs sent',
+  sign_in: 'Signed in', account_deleted: 'Account deleted', nickname_change: 'Nickname changed',
+  quest_enter: 'Quest entered', quest_withdraw: 'Quest left', quest_activity: 'Quest progress', runoff_decided: 'Runoff decided',
+  team_create: 'Team created', team_change: 'Team joined or left', team_dissolve: 'Team dissolved', team_invite: 'Player invited',
+  strava_import: 'Strava import', appeal_submitted: 'Suspension appeal', data_download: 'Data downloaded'
+};
+const summaryOf = type => SUMMARIES[type] || String(type || 'event').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
+const generateKeyPair = promisify(crypto.generateKeyPair);
+const OAEP = { padding: crypto.constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' };
 
 /**
  * @param {Object} deps
@@ -72,6 +105,104 @@ function createAuditService({ db, FieldValue, vault, bucket = null, logger = con
   let feedback = null;
   const events = () => db.collection('events');
   const headRef = () => db.collection('auditChain').doc('head');
+
+  // --- Each player's own key ---
+
+  const auditKeys = () => db.collection('auditKeys');
+  const sealers = new Map();   // uid → a vault that seals for that player's key, or null once deleted
+
+  const playerSealer = (uid, pem) => createVault({
+    publicKey: async () => ({ pem, kid: `${PLAYER_KID}${uid}` }),
+    unwrap: async () => { throw new Error('Player keys only seal here'); }
+  });
+
+  // The player's sealer, making their key the first time; null if their account was deleted
+  async function sealerFor(uid) {
+    if (sealers.has(uid)) return sealers.get(uid);
+    const ref = auditKeys().doc(uid);
+    let data = (await ref.get()).data();
+    if (!data) {
+      const { publicKey, privateKey } = await generateKeyPair('rsa', { modulusLength: 2048 });
+      const pem = publicKey.export({ type: 'spki', format: 'pem' });
+      const sealedPrivate = await vault.seal(privateKey.export({ type: 'pkcs8', format: 'pem' }), `auditKeys/${uid}`);
+      data = await db.runTransaction(async (tx) => {
+        const existing = await tx.get(ref);
+        if (existing.exists) return existing.data();
+        const fresh = { publicKey: pem, privateKey: sealedPrivate, createdAt: Date.now() };
+        tx.set(ref, fresh);
+        return fresh;
+      });
+    }
+    const sealer = data.publicKey ? playerSealer(uid, data.publicKey) : null;
+    sealers.set(uid, sealer);
+    return sealer;
+  }
+
+  // Open an event's sealed data: through the player's key when it's theirs (vault access needed)
+  async function openPii(envelope, aad) {
+    if (!envelope.kid || !envelope.kid.startsWith(PLAYER_KID)) return vault.open(envelope, aad);
+    const uid = envelope.kid.slice(PLAYER_KID.length);
+    const key = (await auditKeys().doc(uid).get()).data();
+    if (!key || !key.privateKey) return null;   // deleted with the player's account
+    const pem = await vault.open(key.privateKey, `auditKeys/${uid}`);
+    const opener = createVault({
+      publicKey: async () => ({ pem: key.publicKey, kid: envelope.kid }),
+      unwrap: async wrapped => crypto.privateDecrypt({ key: pem, ...OAEP }, wrapped)
+    });
+    return opener.open(envelope, aad);
+  }
+
+  // The player's own key, for their key file (vault access needed)
+  async function exportKey(uid) {
+    const key = (await auditKeys().doc(uid).get()).data();
+    if (!key || !key.privateKey) return null;
+    return { v: 1, kind: 'patch-quest-audit-key', userId: uid, kid: `${PLAYER_KID}${uid}`, createdAt: key.createdAt || null,
+      publicKey: key.publicKey, privateKey: await vault.open(key.privateKey, `auditKeys/${uid}`) };
+  }
+
+  /**
+   * A deleted account: their events stay, chained, with only their core (type, times, summary and
+   * the sealed copy); the readable details go and the server's copy of their key is destroyed (a
+   * marker stays, so no new key is made for them)
+   */
+  async function forgetPlayer(uid) {
+    const now = Date.now();
+    const snap = await events().where('userId', '==', uid).get();
+    for (const doc of snap.docs) {
+      const update = { detailsRemovedAt: now };
+      for (const key of Object.keys(detailOf(doc.data()))) update[key] = FieldValue.delete();
+      await doc.ref.update(update);
+    }
+    await auditKeys().doc(uid).set({ deletedAt: now });
+    sealers.set(uid, null);
+    return snap.size;
+  }
+
+  // A former player's entries, opened with their key file; each is checked against the chain's detail hash
+  async function openWithKeyFile(file) {
+    if (!file || file.kind !== 'patch-quest-audit-key' || typeof file.userId !== 'string' || typeof file.privateKey !== 'string') {
+      throw new ApiError('invalid-argument', 'That isn\'t a Patch Quest key file');
+    }
+    const uid = file.userId;
+    const opener = createVault({
+      publicKey: async () => ({ pem: file.publicKey, kid: `${PLAYER_KID}${uid}` }),
+      unwrap: async wrapped => crypto.privateDecrypt({ key: file.privateKey, ...OAEP }, wrapped)
+    });
+    const snap = await events().where('userId', '==', uid).get();
+    const entries = [];
+    for (const doc of snap.docs) {
+      const event = doc.data();
+      if (!event.pii || event.pii.kid !== `${PLAYER_KID}${uid}`) continue;
+      try {
+        const { detail = {}, ...fields } = await opener.open(event.pii, `events/${doc.id}`);
+        entries.push({ id: doc.id, seq: event.seq || null, type: event.type, summary: event.summary || null, recordedAt: event.recordedAt,
+          detail, fields, matchesChain: (await hashDetail(detail)) === event.detailHash });
+      } catch {
+        throw new ApiError('permission-denied', 'This key file doesn\'t open these records');
+      }
+    }
+    return { userId: uid, entries: entries.sort((a, b) => a.recordedAt - b.recordedAt) };
+  }
 
   // The caller, as recorded with every event
   function actorOf(context = {}) {
@@ -102,14 +233,27 @@ function createAuditService({ db, FieldValue, vault, bucket = null, logger = con
     if (context && context.userAgent) pii.userAgent = String(context.userAgent).slice(0, 300);
     const record = JSON.parse(JSON.stringify({
       ...doc,
+      v: 2,
+      summary: summaryOf(doc.type),
       timestamp: doc.timestamp || now,
       recordedAt: now,
       source: source === 'client' ? 'client' : 'server',
       actor: actor || actorOf(context || {}),
-      piiFields: Object.keys(pii).sort(),
       sealed: false
     }));
-    record.pii = Object.keys(pii).length ? await vault.seal(pii, `events/${ref.id}`) : null;
+    // Sealed with the player's own key; nothing personal is kept for a deleted account
+    const owner = doc.userId || (context && context.uid) || null;
+    const sealer = owner ? await sealerFor(owner) : vault;
+    if (!sealer) {
+      for (const key of Object.keys(pii)) delete pii[key];
+      for (const key of Object.keys(detailOf(record))) delete record[key];
+      record.detailsRemovedAt = now;
+    }
+    const detail = detailOf(record);
+    record.detailHash = await hashDetail(detail);
+    record.piiFields = Object.keys(pii).sort();
+    // The sealed copy holds the details too, so the player's key can unlock the whole entry
+    record.pii = sealer ? await sealer.seal({ ...pii, detail }, `events/${ref.id}`) : null;
     await ref.set(record);
     // Security-relevant events also raise an alert for organisers (only the server's own events)
     if (alerts && record.source === 'server') {
@@ -140,9 +284,9 @@ function createAuditService({ db, FieldValue, vault, bucket = null, logger = con
         update[key] = FieldValue.delete();
       }
       // Admin events used to record the admin's email as their name
-      if (typeof data.userName === 'string' && data.userName.includes('@')) {
-        pii.email = data.userName;
-        update.userName = null;
+      if (typeof pii.userName === 'string' && pii.userName.includes('@')) {
+        pii.email = pii.userName;
+        delete pii.userName;
       }
       Object.assign(update, {
         pii: Object.keys(pii).length ? await vault.seal(pii, `events/${doc.id}`) : null,
@@ -188,6 +332,12 @@ function createAuditService({ db, FieldValue, vault, bucket = null, logger = con
     return { sealed, migrated, exported };
   }
 
+  // What the locked bucket keeps: a v2 event's core and chain fields only (its details can be removed later)
+  function lockedCopy(event) {
+    if (event.v !== 2) return event;
+    return Object.fromEntries(Object.entries(event).filter(([key]) => CORE_FIELDS.includes(key) || CHAIN_FIELDS.includes(key)));
+  }
+
   // Copy newly sealed events to the bucket as NDJSON, one object per batch
   async function exportSealed() {
     if (!bucket) return 0;
@@ -195,7 +345,7 @@ function createAuditService({ db, FieldValue, vault, bucket = null, logger = con
     const from = head.exportedThrough || 0;
     const snap = await events().where('seq', '>', from).orderBy('seq').limit(1000).get();
     if (snap.empty) return 0;
-    const rows = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+    const rows = snap.docs.map(doc => ({ id: doc.id, ...lockedCopy(doc.data()) }));
     const first = rows[0].seq;
     const last = rows[rows.length - 1].seq;
     const day = new Date().toISOString().slice(0, 10).replace(/-/g, '/');
@@ -253,7 +403,7 @@ function createAuditService({ db, FieldValue, vault, bucket = null, logger = con
       userId: context.uid,
       userName: player.name || null,
       teamId: player.teamId || null,
-      note: typeof details.note === 'string' ? details.note.slice(0, 500) : null,
+      playerNote: typeof details.note === 'string' ? details.note.slice(0, 500) : null,
       recorder: typeof details.recorder === 'string' ? details.recorder.slice(0, 20) : null,
       device: typeof details.device === 'string' ? details.device.slice(0, 200) : null,
       segments: segments.length,
@@ -345,7 +495,12 @@ function createAuditService({ db, FieldValue, vault, bucket = null, logger = con
           const doc = await events().doc(String(eventId)).get();
           if (!doc.exists) throw new ApiError('not-found', 'No such event');
           target = { eventId: doc.id };
-          if (doc.data().pii) fields = await vault.open(doc.data().pii, `events/${doc.id}`);
+          if (doc.data().pii) {
+            // Organisers already see the details while the player has an account
+            const { detail, ...opened } = (await openPii(doc.data().pii, `events/${doc.id}`))
+              || { locked: 'The player deleted their account: only their key file can open this' };
+            fields = opened;
+          }
         } else if (playerId) {
           target = { playerId: String(playerId) };
           const envelope = await identity.privateEnvelope(String(playerId));
@@ -359,6 +514,41 @@ function createAuditService({ db, FieldValue, vault, bucket = null, logger = con
         }
         await log({ type: 'pii_reveal', userId: context.uid, reason: why, grantId, fieldsRevealed: Object.keys(fields).sort(), ...target }, context);
         return { fields };
+      },
+
+      'myData.download': async (_payload, context) => {
+        const uid = context.uid;
+        if (!uid) throw new ApiError('unauthenticated', 'Sign in first');
+        if (!context.token || !context.token.authTime || Date.now() - context.token.authTime > RECENT_SIGN_IN_MS) {
+          throw new ApiError('failed-precondition', 'For your safety, sign out and in again, then download your data within 10 minutes', { reason: 'recent-sign-in-required' });
+        }
+        const { trail, alerts: _alerts, ...record } = await identity.playerFile(uid);
+        const envelope = await identity.privateEnvelope(uid);
+        const account = envelope ? await vault.open(envelope, `identityPrivate/${uid}`) : null;
+        const snap = await events().where('userId', '==', uid).get();
+        const auditEntries = [];
+        for (const doc of snap.docs.sort((a, b) => a.data().recordedAt - b.data().recordedAt)) {
+          const { pii, detailHash, ...event } = doc.data();
+          const { detail = {}, ...personal } = (pii && await openPii(pii, `events/${doc.id}`)) || {};
+          auditEntries.push({ id: doc.id, ...event, ...detail, ...personal });
+        }
+        const keyFile = await exportKey(uid);
+        await log({ type: 'data_download', userId: uid, entries: auditEntries.length }, context);
+        return { data: { downloadedAt: new Date().toISOString(), ...record, account, auditEntries, keyFile } };
+      },
+
+      // A former player sent their key file: their entries, unlocked (organisers with a passkey and a reason)
+      'formerPlayer.open': async ({ keyFile, grantId, reason }, context) => {
+        await requireAdmin(context, 'auditadmin');
+        const why = String(reason || '').trim();
+        if (why.length < REVEAL_REASON_MIN) throw new ApiError('invalid-argument', 'Say why you need to open these records');
+        if (!(await identity.checkGrant(grantId, context.uid, 'pii'))) {
+          throw new ApiError('permission-denied', 'Confirm with your passkey first', { reason: 'step-up-required' });
+        }
+        const result = await openWithKeyFile(keyFile);
+        await log({ type: 'pii_reveal', userId: context.uid, reason: why, grantId, formerPlayerId: result.userId,
+          fieldsRevealed: ['formerPlayerRecords'], count: result.entries.length }, context);
+        return result;
       },
 
       'appLog.open': async ({ eventId, grantId = null, reason = '' }, context) => {
@@ -407,6 +597,10 @@ function createAuditService({ db, FieldValue, vault, bucket = null, logger = con
     exportSealed,
     eventsFor,
     forgetAppLogs,
+    forgetPlayer,
+    exportKey,
+    openPii,
+    openWithKeyFile,
     PII_FIELDS,
     // identity logs through the audit service and the audit service asks identity who is an admin
     useIdentity(service) { identity = service; },
