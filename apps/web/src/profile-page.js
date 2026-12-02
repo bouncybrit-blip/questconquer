@@ -7,6 +7,8 @@
  * - Private details (identity PRIVATE_FIELDS): encrypted on this device with the player's
  *   passphrase. Each is kept to themselves, shared with their teammates (encrypted for each
  *   teammate), or shared with all players (public). Organisers see only which ones exist.
+ *   Passkeys (in a browser, where it supports them) can unlock them too, and replace a forgotten
+ *   passphrase (identity vault-passkey.js).
  * - Location privacy: privacy zones (land claimed inside counts but is never shown to others) and
  *   who sees by name that the player is out now (identity privacy.js).
  */
@@ -27,6 +29,7 @@ const PROVIDERS = { 'google.com': 'Google', 'apple.com': 'Apple', password: 'Ema
 /**
  * @param {Object} ctx
  *   identity: the identity client
+ *   isNative(): in the phone apps (passkeys for private details are browser-only for now)
  *   userId(), players() { uid: player }, teamOf(uid)
  *   drawZone() → { lat, lng, radiusM } | null, zonesChanged(zones)   for privacy zones on the map
  *   patchesOf(ownerType, id) → [patch]   for the player card
@@ -36,7 +39,10 @@ const ZONE_SIZES = [100, 150, 200, 250, 300, 400, 500].filter(r => r >= ZONE_RAD
 
 export function startProfile(ctx) {
     const { identity } = ctx;
-    let state = { set: false, unlocked: false, present: [], shares: {} };
+    let state = { set: false, unlocked: false, present: [], shares: {}, passkeys: [] };
+    let passkeySupport = null;   // 'yes' | 'no' | 'maybe', once checked
+    let passkeyPass = null;      // the passphrase, checked, between "Continue" and "Create the passkey"
+    let passkeysOpen = false;    // keep the passkeys section open across redraws
     let fields = {};
     let shares = {};
     let fromTeam = {};         // ownerId -> values shared with this player
@@ -109,11 +115,13 @@ export function startProfile(ctx) {
                 <input type="password" id="vaultPass" placeholder="Your passphrase" autocomplete="current-password" />
                 <label class="check"><input type="checkbox" id="vaultRemember" checked /> Keep unlocked on this device</label>
                 <button type="button" class="small finish" id="vaultUnlockBtn">Unlock</button>
+                ${canUsePasskey() ? '<button type="button" class="small secondary" id="vaultPasskeyUnlockBtn">Unlock with a passkey</button>' : ''}
                 <details class="vault-recover">
                     <summary>Forgotten your passphrase?</summary>
                     <input type="text" id="vaultCode" placeholder="Recovery code (XXXXX-XXXXX-…)" autocomplete="off" />
                     <input type="password" id="vaultNewPass" placeholder="New passphrase" autocomplete="new-password" />
                     <button type="button" class="small secondary" id="vaultRecoverBtn">Use recovery code</button>
+                    ${canUsePasskey() ? '<button type="button" class="small secondary" id="vaultPasskeyRecoverBtn">Use a passkey instead</button>' : ''}
                 </details>
                 <div id="vaultMessage" class="message"></div>`;
             return;
@@ -128,7 +136,52 @@ export function startProfile(ctx) {
             ${waitingFor.length ? `<div class="team-note">Not shared yet with ${waitingFor.map(id => escapeHtml(name(id))).join(', ')}: they need to set up private details first.</div>` : ''}
             <button type="button" class="small finish" id="vaultSaveBtn">Save private details</button>
             <button type="button" class="small secondary" id="vaultLockBtn">Lock</button>
-            <div id="vaultMessage" class="message"></div>`;
+            <div id="vaultMessage" class="message"></div>
+            ${passkeysHtml()}`;
+    }
+
+    // Has a passkey for these details, and this browser may be able to use it
+    const canUsePasskey = () => state.passkeys.length > 0 && passkeySupport !== 'no';
+
+    function passkeysHtml() {
+        const list = state.passkeys.map((p, i) => `
+            <div class="team-row">
+                <span><b>${escapeHtml(p.label || 'Passkey')}</b><br><small>Added ${p.createdAt ? new Date(p.createdAt).toLocaleDateString() : ''}</small></span>
+                <span><button type="button" class="small cancel" id="vaultPasskeyRemove${i}" data-passkey-id="${escapeHtml(p.id)}">Remove</button></span>
+            </div>`).join('');
+        let add;
+        if (passkeySupport === 'no') {
+            add = ctx.isNative && ctx.isNative()
+                ? '<p class="quest-meta">Passkeys for private details work in the browser version of the game for now, not in the app.</p>'
+                : '<p class="quest-meta">This browser can\'t use passkeys for private details. Try a recent phone, or Chrome, Safari, Edge or Firefox.</p>';
+        } else if (passkeyPass) {
+            add = `<p class="quest-meta">Passphrase checked. Your device will ask you to make the passkey (with your fingerprint, face or screen lock).</p>
+                <button type="button" class="small finish" id="vaultPasskeyAddBtn">Create the passkey</button>
+                <button type="button" class="small secondary" id="vaultPasskeyCancelBtn">Cancel</button>`;
+        } else {
+            add = `<input type="password" id="vaultPasskeyPass" placeholder="Your passphrase, to add a passkey" autocomplete="current-password" />
+                <button type="button" class="small secondary" id="vaultPasskeyCheckBtn">Add a passkey</button>`;
+        }
+        return `
+            <details class="vault-recover" id="vaultPasskeys" ${passkeysOpen ? 'open' : ''}>
+                <summary>Passkeys${state.passkeys.length ? ` (${state.passkeys.length})` : ''}: unlock without your passphrase</summary>
+                <p class="vault-note">A passkey unlocks your private details with your fingerprint, face or screen lock, and lets you
+                    choose a new passphrase if you forget yours. It works only on this website, on devices where you have it
+                    (a passkey saved in iCloud Keychain or Google Password Manager reaches your other devices, and comes
+                    back on a new phone). The game's server never gets anything that could open your details. Anyone who
+                    can unlock your phone or your Apple or Google account could use it too.</p>
+                ${list}
+                ${add}
+            </details>`;
+    }
+
+    // What the password manager shows for the passkey, and what this page lists
+    function passkeyLabel() {
+        const ua = navigator.userAgent;
+        const device = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android'
+            : /Macintosh/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : /CrOS/.test(ua) ? 'Chromebook' : /Linux/.test(ua) ? 'Linux' : 'this device';
+        const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : '';
+        return browser ? `${browser} on ${device}` : device;
     }
 
     function renderFromTeam() {
@@ -308,6 +361,7 @@ export function startProfile(ctx) {
         loadZones();
         try {
             state = await identity.privateProfile.status(uid);
+            if (passkeySupport === null) passkeySupport = await identity.privateProfile.passkeys.support().catch(() => 'no');
             if (state.unlocked) {
                 ({ fields, shares } = await identity.privateProfile.load(uid));
                 fromTeam = (await identity.privateProfile.fromTeammates(uid, ctx.teamOf(uid))) || {};
@@ -370,6 +424,48 @@ export function startProfile(ctx) {
                 await syncTeam();
                 await refresh();
                 message('Unlocked, with your new passphrase.', 'success');
+            } else if (button.id === 'vaultPasskeyUnlockBtn') {
+                vaultMessage('Waiting for your passkey…');
+                await identity.privateProfile.passkeys.unlock(uid, { remember: $('vaultRemember').checked });
+                await syncTeam();
+                await refresh();
+            } else if (button.id === 'vaultPasskeyRecoverBtn') {
+                const newPass = $('vaultNewPass').value;
+                if (newPass.length < 8) throw new Error('Type a new passphrase (8 or more characters) first');
+                vaultMessage('Waiting for your passkey…');
+                await identity.privateProfile.passkeys.recover(uid, newPass);
+                await syncTeam();
+                await refresh();
+                message('Unlocked, with your new passphrase.', 'success');
+            } else if (button.id === 'vaultPasskeyCheckBtn') {
+                passkeysOpen = true;
+                const pass = $('vaultPasskeyPass').value;
+                vaultMessage('Checking your passphrase…');
+                await identity.privateProfile.passkeys.checkPassphrase(uid, pass);
+                passkeyPass = pass;
+                vaultMessage('');
+                renderPrivate();
+            } else if (button.id === 'vaultPasskeyAddBtn') {
+                passkeysOpen = true;
+                const pass = passkeyPass;
+                vaultMessage('Waiting for your device…');
+                try {
+                    const nickname = (ctx.players()[uid] || {}).name;
+                    await identity.privateProfile.passkeys.add(uid, pass, { name: nickname ? `Private details (${nickname})` : 'Private details', label: passkeyLabel() });
+                } finally {
+                    passkeyPass = null;
+                }
+                await refresh();
+                vaultMessage('Passkey added.', 'success');
+            } else if (button.id === 'vaultPasskeyCancelBtn') {
+                passkeyPass = null;
+                renderPrivate();
+            } else if (button.id.startsWith('vaultPasskeyRemove')) {
+                passkeysOpen = true;
+                if (!confirm('Remove this passkey? It will no longer unlock your private details. You can also delete it from your password manager.')) return;
+                await identity.privateProfile.passkeys.remove(uid, button.dataset.passkeyId);
+                await refresh();
+                vaultMessage('Passkey removed.', 'success');
             } else if (button.id === 'vaultSaveBtn') {
                 const { values, levels } = readPrivateForm();
                 vaultMessage('Saving…');
@@ -378,6 +474,7 @@ export function startProfile(ctx) {
                 await refresh();
                 vaultMessage('Saved.', 'success');
             } else if (button.id === 'vaultLockBtn') {
+                passkeyPass = null;
                 await identity.privateProfile.lock(uid);
                 await refresh();
             } else if (button.id === 'accountInfoBtn') {
