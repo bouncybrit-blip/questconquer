@@ -6,7 +6,11 @@
  *   createVault(uid, passphrase)            → { record, keys, recoveryCode }   a new vault
  *   unlock(uid, record, passphrase)         → keys        throws if the passphrase is wrong
  *   unlockWithRecovery(uid, record, code)   → keys
- *   rewrapPassphrase(uid, record, keys, newPassphrase) → record   (after a recovery, or to change it)
+ *   addPasskey(uid, record, { passphrase | recoveryCode }, { id, salt, prfOutput, label }) → record
+ *   unlockWithPasskey(uid, record, { id, prfOutput })   → keys
+ *   removePasskey(record, id)               → record
+ *   rewrapPassphrase(uid, record, { passphrase | recoveryCode | passkey }, newPassphrase) → record
+ *                                           (after a recovery, or to change it)
  *   sealFields(uid, keys, fields)           → box         the private details, for storage
  *   openFields(uid, keys, box)              → fields
  *   shareFor(owner, keys, recipient, recipientPublicJwk, values) → box   for one teammate
@@ -16,6 +20,11 @@
  * - A random data key (AES-256-GCM) encrypts the private details.
  * - The data key is wrapped twice: with a key derived from the passphrase (PBKDF2-SHA256), and with
  *   a key derived from a one-time recovery code. Lose both, and the details can't be recovered.
+ * - It can also be wrapped once for each of the player's passkeys (up to MAX_PASSKEYS), with a key
+ *   derived (HKDF-SHA256) from the passkey's PRF secret: 32 random bytes only that passkey can give,
+ *   on the player's device, after their fingerprint, face or PIN (vault-passkey.js). The server
+ *   never sees it, so it can't open these copies either; and being random, they can't be guessed.
+ *   Adding one takes the passphrase (or recovery code), so a borrowed unlocked device can't.
  * - Each player also has an ECDH (P-256) key pair for sharing with teammates. The public key is
  *   published; the private key is stored wrapped by the data key.
  * - Sharing with a teammate: ECDH between the owner's private key and the teammate's public key
@@ -24,10 +33,12 @@
  *   moved to another player's record.
  *
  *   record = { v, kdf: { iterations, saltPassphrase, saltRecovery }, dekByPassphrase, dekByRecovery,
- *              publicKey (JWK), privateKey (wrapped) }
+ *              publicKey (JWK), privateKey (wrapped),
+ *              passkeys?: [{ id, salt, dek (wrapped), label, createdAt }] }   id and salt: base64url
  */
 
 const ITERATIONS = 600000;
+const MAX_PASSKEYS = 5;
 const subtle = () => globalThis.crypto.subtle;
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -111,15 +122,64 @@ async function unlockWithRecovery(uid, record, code) {
   return keysFrom(uid, record, await unwrap(uid, record, normaliseCode(code), record.kdf.saltRecovery, record.dekByRecovery));
 }
 
+// A passkey's copy of the data key: keyed by its PRF secret, bound to the player and the passkey
+const passkeyAad = (uid, id) => `qc:dek:passkey:${uid}:${id}`;
+async function passkeyKey(uid, prfOutput) {
+  const bytes = new Uint8Array(prfOutput);
+  if (bytes.length < 32) throw new Error('The passkey didn\'t give a usable secret');
+  const base = await subtle().importKey('raw', bytes, 'HKDF', false, ['deriveKey']);
+  return subtle().deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: enc.encode(`qc:passkey:${uid}`) },
+    base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+
+const passkeysOf = record => record.passkeys || [];
+
+async function unwrapPasskey(uid, record, { id, prfOutput }) {
+  const entry = passkeysOf(record).find(p => p.id === id);
+  if (!entry) throw new Error('That passkey isn\'t set up for your private details');
+  try {
+    return await open(await passkeyKey(uid, prfOutput), entry.dek, passkeyAad(uid, id));
+  } catch (error) {
+    throw new Error('That doesn\'t match');
+  }
+}
+
+// The data key's raw bytes, from whichever secret the player gave
+function dekFrom(uid, record, { passphrase, recoveryCode, passkey }) {
+  if (passkey) return unwrapPasskey(uid, record, passkey);
+  if (recoveryCode) return unwrap(uid, record, normaliseCode(recoveryCode), record.kdf.saltRecovery, record.dekByRecovery);
+  return unwrap(uid, record, passphrase, record.kdf.saltPassphrase, record.dekByPassphrase);
+}
+
 /**
- * The same vault with a new passphrase (the data key and recovery code stay the same)
- * Needs the data key's raw bytes, so it takes the recovery code or old passphrase again.
+ * The same vault with a passkey added. The passkey's id and salt are stored as they are (neither is
+ * secret); its PRF secret (for that salt) is never stored. Needs the passphrase or recovery code.
  */
-async function rewrapPassphrase(uid, record, { passphrase, recoveryCode }, newPassphrase) {
+async function addPasskey(uid, record, secret, { id, salt, prfOutput, label = 'Passkey', createdAt = Date.now() }) {
+  if (!secret.passphrase && !secret.recoveryCode) throw new Error('Enter your passphrase to add a passkey');
+  if (!id || !salt) throw new Error('Missing the passkey\'s details');
+  const others = passkeysOf(record).filter(p => p.id !== id);
+  if (others.length >= MAX_PASSKEYS) throw new Error(`You can have up to ${MAX_PASSKEYS} passkeys: remove one first`);
+  const dekRaw = await dekFrom(uid, record, secret);
+  const entry = { id, salt, dek: await seal(await passkeyKey(uid, prfOutput), dekRaw, passkeyAad(uid, id)), label: String(label).slice(0, 60), createdAt };
+  return { ...record, passkeys: [...others, entry] };
+}
+
+async function unlockWithPasskey(uid, record, passkey) {
+  return keysFrom(uid, record, await unwrapPasskey(uid, record, passkey));
+}
+
+function removePasskey(record, id) {
+  return { ...record, passkeys: passkeysOf(record).filter(p => p.id !== id) };
+}
+
+/**
+ * The same vault with a new passphrase (the data key, recovery code and passkeys stay the same)
+ * Needs the data key's raw bytes, so it takes the old passphrase, recovery code or a passkey again.
+ */
+async function rewrapPassphrase(uid, record, secret, newPassphrase) {
   if (String(newPassphrase || '').length < 8) throw new Error('Use a passphrase of at least 8 characters');
-  const dekRaw = recoveryCode
-    ? await unwrap(uid, record, normaliseCode(recoveryCode), record.kdf.saltRecovery, record.dekByRecovery)
-    : await unwrap(uid, record, passphrase, record.kdf.saltPassphrase, record.dekByPassphrase);
+  const dekRaw = await dekFrom(uid, record, secret);
   const saltPassphrase = random(16);
   return {
     ...record,
@@ -150,4 +210,4 @@ async function openShare(owner, recipient, recipientKeys, ownerPublicJwk, box) {
   return JSON.parse(dec.decode(await open(await pairKey(recipientKeys.privateKey, ownerPublicJwk), box, `qc:share:${owner}:${recipient}`)));
 }
 
-export { createVault, unlock, unlockWithRecovery, rewrapPassphrase, sealFields, openFields, shareFor, openShare, newRecoveryCode, ITERATIONS };
+export { createVault, unlock, unlockWithRecovery, addPasskey, unlockWithPasskey, removePasskey, rewrapPassphrase, sealFields, openFields, shareFor, openShare, newRecoveryCode, ITERATIONS, MAX_PASSKEYS };

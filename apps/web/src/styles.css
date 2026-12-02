@@ -2317,6 +2317,14 @@ button.info-btn {
     margin: 6px 0;
 }
 
+/* A longer explanation (quest-meta's capitals suit short notes only) */
+.vault-note {
+    font-size: 13px;
+    line-height: 1.4;
+    color: #4b5563;
+    margin: 4px 0 10px;
+}
+
 /* Centred inside the screen's safe area (clear of the iPhone's status bar, notch and home bar):
    the reset at the top takes away the browser's own margin: auto, which centres a dialog */
 dialog.info-dialog {

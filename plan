@@ -283,6 +283,12 @@ Players and identity
   stated reason, always audited; private details (date of birth, age, gender identity,
   address, phone...) encrypted on the player's device with their passphrase, readable by
   nobody else unless the player shares them with teammates or all players
+- Passkeys for private details (decided 2 Dec): a player can add passkeys that unlock their
+  private details and set a new passphrase if they forget it, alongside the recovery code. The
+  passkey's secret (WebAuthn PRF) stays on the player's device, so the server still can't read
+  the details. No email recovery for private details: it would mean the server holding a key.
+  In browsers now; in the phone apps with the launch domain, when players re-enrol their
+  passkeys there anyway (built 2 Dec)
 - Account deletion: immediate and permanent, after a warning and "Are you sure?". Everything of
   the player's is removed (see Account deletion scrubs everything under Future plans); their
   land goes back on the map, and their audit records keep only a summary (built 28 Nov)
@@ -956,8 +962,9 @@ Look-alike letters in names (decided 29 Nov; F9, built 29 Nov)
 
 
 To fix before a real launch
-- Private details can't be recovered if a player loses both their passphrase and recovery
-  code. Teammates who haven't set up private details can't receive teammate shares
+- Private details can't be recovered if a player loses their passphrase, recovery code and every
+  passkey (passkeys built 2 Dec, browsers only until the launch domain). Teammates who haven't
+  set up private details can't receive teammate shares
 
 ----------------------------------------------------------------
 Privacy

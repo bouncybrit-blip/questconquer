@@ -27,6 +27,7 @@ const { db, identity, quests: questClient, territory: territoryClient, audit, st
 // The Profile tab and players' profile cards (profile-page.js)
 const profile = startProfile({
     identity,
+    isNative,
     userId: () => userId,
     players: () => players,
     teamOf: id => teamOf(id),

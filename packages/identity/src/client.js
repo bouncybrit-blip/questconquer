@@ -83,7 +83,8 @@ function createIdentityClient({ firebase, db, auth, api, nativeSignIn = null }) 
     onDocs(docs);
   }, error => console.error(`Failed to load ${label}:`, error));
 
-  const privateProfile = createPrivateProfileClient({ db, api });
+  // Passkeys for private details work in a browser; the phone apps need native passkeys (later)
+  const privateProfile = createPrivateProfileClient({ db, api, passkeys: !nativeSignIn });
 
   // Sign-in is always to a real account. Anonymous accounts (from before logins) are never linked,
   // so whoever signs in on a device never takes over an earlier account left on it
