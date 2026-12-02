@@ -43,8 +43,8 @@ The weak points sit around that core:
 | F7 | No Content-Security-Policy, and the admin page shares the game's origin | Medium | From code |
 | F8 | Strava import doesn't check that the activity belongs to the player; the same run can count twice | Medium | Needs a live check |
 | F9 | Look-alike letters (e.g. Cyrillic і, с) get rude names past the filter | Medium | **Fixed** (29 Nov) |
-| F10 | No App Check, rate limits or email verification: free sock-puppet accounts and cost abuse | Medium | **Partly fixed** (1 Nov): verified accounts, rate limits and upload caps. App Check not switched on; budget alerts and turning off anonymous sign-in are console steps |
-| F11 | Location privacy: territories, presence and activities are readable by every account | Low–Medium | **Mostly fixed** (24 Oct); anonymous sign-in still to disable |
+| F10 | No App Check, rate limits or email verification: free sock-puppet accounts and cost abuse | Medium | **Partly fixed** (1 Nov): verified accounts, rate limits and upload caps. Anonymous sign-in switched off (checked 1 Dec). App Check not switched on; budget alerts are a console step |
+| F11 | Location privacy: territories, presence and activities are readable by every account | Low–Medium | **Mostly fixed** (24 Oct); anonymous sign-in off (1 Dec) |
 | F12 | Players can write extra fields to their own player and session records | Low | From code |
 | F13 | A step-up grant allows any number of reveals for 5 minutes | Low | From code |
 | F14 | `localhost` is an allowed origin in the deployed functions | Low | From code |
@@ -78,7 +78,7 @@ The weak points sit around that core:
 | Entry point | Who can reach it | Guarded by |
 |---|---|---|
 | Hosting (`questconquer-dev.web.app`) | Anyone | Static files only |
-| Firebase Auth (Google, email and password; anonymous for legacy players) | Anyone | Firebase |
+| Firebase Auth (Google, Apple in the iPhone app, email and password; anonymous switched off) | Anyone | Firebase |
 | Firestore direct reads and writes | Any signed-in account | `firestore.rules` |
 | Callable functions: `identity_v1`, `quests_v1`, `audit_v1`, `alerts_v1`, `strava_v1`, `pii_v1` | Anyone on the internet (callable functions are public); operations require a non-anonymous sign-in | `defineApi` sign-in gate; `isAdmin`; step-up grant |
 | Strava OAuth return (`/?strava=connected`) | Strava, via the player's browser | `state` nonce tied to the player, 10 minutes |
@@ -406,13 +406,14 @@ Team names allow ASCII only, so they're not affected.
 - `players`: "who is out now" (`activeSince`, `activeMode`);
 - `activities`: start and finish times and distances.
 
-Anonymous accounts can read these too, if anonymous sign-in is still enabled in the Firebase
-console. Exact routes stay private, but repeated loops starting at the same spot, plus a live "out
+Anonymous sign-in is switched off (checked on dev and QA, 1 Dec), so only real accounts can read
+these. Exact routes stay private, but repeated loops starting at the same spot, plus a live "out
 now" flag, can reveal where someone lives and when they're out. With open sign-up (F10), anyone
 can watch.
 
 **Fix:**
-- Disable anonymous sign-in once legacy players have migrated. (Open)
+- ~~Disable anonymous sign-in~~ **Done (1 Dec):** off on dev and QA. The app no longer links an
+  anonymous account left on a device to a new sign-in; it signs it out instead.
 - ~~Privacy zones~~ **Done (24 Oct):** land claimed inside a player's zones is counted but kept
   as private land only they can read; the way to the first loop and back from the last is never
   claimed, so land doesn't lead home.

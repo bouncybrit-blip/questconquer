@@ -3,7 +3,7 @@
  *
  *   const identity = createIdentityClient({ firebase, db, auth, api });
  *
- *   identity.onSignIn(user => …, signedOut => …)       signed-in (non-anonymous) player, or the sign-in screen
+ *   identity.onSignIn(user => …, () => …)              a signed-in player (once each), or the sign-in screen
  *   identity.signIn.google() / .apple() / .email(email, password) / .createAccount(email, password) / .resetPassword(email)
  *   identity.signIn.appleAvailable                    Sign in with Apple: in the iPhone app (nativeSignIn) only
  *   identity.signOut()
@@ -85,46 +85,20 @@ function createIdentityClient({ firebase, db, auth, api, nativeSignIn = null }) 
 
   const privateProfile = createPrivateProfileClient({ db, api });
 
-  // Anonymous players (from before logins) are linked instead of replaced, keeping their user ID
-  const anonymousUser = () => (auth.currentUser && auth.currentUser.isAnonymous ? auth.currentUser : null);
-
-  // Sign in with a credential from the phone; an anonymous player is linked, as with the popup
-  async function withCredential(credential) {
-    const anonymous = anonymousUser();
-    if (!anonymous) return auth.signInWithCredential(credential);
-    try {
-      return await anonymous.linkWithCredential(credential);
-    } catch (error) {
-      if (error.code !== 'auth/credential-already-in-use' || !error.credential) throw error;
-      return auth.signInWithCredential(error.credential);
-    }
-  }
-
+  // Sign-in is always to a real account. Anonymous accounts (from before logins) are never linked,
+  // so whoever signs in on a device never takes over an earlier account left on it
   const signIn = {
     appleAvailable: Boolean(nativeSignIn && nativeSignIn.apple),
     async apple() {
       if (!nativeSignIn || !nativeSignIn.apple) throw new Error('Sign in with Apple is available in the iPhone app');
-      return withCredential(await nativeSignIn.apple());
+      return auth.signInWithCredential(await nativeSignIn.apple());
     },
     async google() {
-      if (nativeSignIn) return withCredential(await nativeSignIn.google());
-      const provider = new firebase.auth.GoogleAuthProvider();
-      const anonymous = anonymousUser();
-      if (!anonymous) return auth.signInWithPopup(provider);
-      try {
-        return await anonymous.linkWithPopup(provider);
-      } catch (error) {
-        // Google account already used elsewhere: sign in to that account instead
-        if (error.code !== 'auth/credential-already-in-use' || !error.credential) throw error;
-        return auth.signInWithCredential(error.credential);
-      }
+      if (nativeSignIn) return auth.signInWithCredential(await nativeSignIn.google());
+      return auth.signInWithPopup(new firebase.auth.GoogleAuthProvider());
     },
     email: (email, password) => auth.signInWithEmailAndPassword(email, password),
-    createAccount(email, password) {
-      const anonymous = anonymousUser();
-      if (!anonymous) return auth.createUserWithEmailAndPassword(email, password);
-      return anonymous.linkWithCredential(firebase.auth.EmailAuthProvider.credential(email, password));
-    },
+    createAccount: (email, password) => auth.createUserWithEmailAndPassword(email, password),
     resetPassword: email => auth.sendPasswordResetEmail(email),
     sendVerification: () => auth.currentUser.sendEmailVerification(),
     async refreshVerification() {
@@ -256,11 +230,23 @@ function createIdentityClient({ firebase, db, auth, api, nativeSignIn = null }) 
     },
     currentUser: () => auth.currentUser,
 
-    // Calls signedIn(user) for a signed-in player, signedOut(anonymousUser|null) otherwise
+    // Calls signedIn(user) once for each signed-in player, signedOut() otherwise. An anonymous account
+    // left on the device (from before logins) is signed out: it can't play, and it's never linked
     onSignIn(signedIn, signedOut) {
+      let current = null;
       return auth.onAuthStateChanged((user) => {
-        if (user && !user.isAnonymous) signedIn(user);
-        else signedOut(user || null);
+        if (user && user.isAnonymous) {
+          current = null;
+          auth.signOut().catch(error => console.warn('Could not sign out an anonymous account:', error));
+          signedOut();
+        } else if (user) {
+          if (current === user.uid) return;
+          current = user.uid;
+          signedIn(user);
+        } else {
+          current = null;
+          signedOut();
+        }
       });
     },
 
