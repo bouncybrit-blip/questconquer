@@ -273,7 +273,8 @@ Team patches
 Players and identity
 ----------------------------------------------------------------
 - Accounts: sign in with Google or email/password; Sign in with Apple in the iPhone app (no
-  anonymous play; players from before logins are linked)
+  anonymous play; anonymous sign-in is off, and an anonymous account left on a device from
+  before logins is signed out, never linked to a new sign-in (decided 1 Dec))
 - Nicknames: required, public, checked against name rules (no swearing, slurs or sexual
   names; cheeky-but-allowed names are flagged to organisers); a real name is never used as a
   nickname

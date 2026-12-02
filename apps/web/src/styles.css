@@ -998,16 +998,6 @@ button.menu-btn {
     margin: 5px 0;
 }
 
-.auth-note {
-    font-size: 13px;
-    color: #666;
-    margin-bottom: 10px;
-}
-
-.auth-note:empty {
-    display: none;
-}
-
 .auth-divider {
     text-align: center;
     color: #999;
