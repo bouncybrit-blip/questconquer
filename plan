@@ -653,6 +653,12 @@ Apps and platform
   Apple operating system": no documents to upload, and ITSAppUsesNonExemptEncryption stays false.
   Adding a crypto library would change that (a French encryption declaration if the app is sold
   in France), so it needs a fresh look first. The legal review should confirm this reading
+- Launch domain (decided 4 Dec): patchquest.site, registered, for the production version when
+  it's ready. Setting it up touches: Firebase Hosting's custom domain and the sign-in's
+  authorised domains, the server's allowed site addresses (site-origins.js) and the admin page's,
+  passkeys (organiser and private details) made on that address (players re-enrol there), the
+  apple-app-site-association and Android assetlinks files for native passkeys and links, the
+  Strava callback, the privacy policy and store listings, and a support email at the domain
 
 
 ================================================================
@@ -1114,7 +1120,8 @@ Limited public release (decided 28 Nov)
     sign-ups aren't open there, it can try again later or delete itself. Profile → Change zip
     code. The zip code is in the player's download and in what organisers can reveal
 - Still to do, the rest of the checklist: a production project, App Check (the map tile
-  provider is done: OpenFreeMap, 29 Nov), a domain and support email, the App Store and Google Play listings (Google's 12-tester,
+  provider is done: OpenFreeMap, 29 Nov), setting up the domain (patchquest.site, registered
+  4 Dec) and a support email, the App Store and Google Play listings (Google's 12-tester,
   14-day closed test first), the privacy policy's contact and legal review, and the security
   fixes before a launch
 
