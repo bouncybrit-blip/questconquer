@@ -23,7 +23,7 @@ function fakeAuth(startUser = null) {
   };
   const signInAs = (name, uid) => async (...args) => {
     calls.push([name, ...args]);
-    const user = { uid, isAnonymous: false };
+    const user = { uid, isAnonymous: false, sendEmailVerification: vi.fn(async () => {}) };
     auth.setUser(user);
     return { user };
   };
@@ -105,6 +105,27 @@ describe('sign-in', () => {
     expect(anon.linkWithPopup).not.toHaveBeenCalled();
     expect(calls.map(([name]) => name)).toEqual([method]);
     expect(user.uid).not.toBe('old-anon');
+  });
+
+  test('a new email account is sent its verification link straight away', async () => {
+    const { auth } = fakeAuth();
+    const { user } = await client(auth).signIn.createAccount('a@example.com', 'secret1');
+    expect(user.sendEmailVerification).toHaveBeenCalledTimes(1);
+  });
+
+  test('a verification email that fails to send does not stop the sign-up', async () => {
+    const { auth } = fakeAuth();
+    const create = auth.createUserWithEmailAndPassword;
+    auth.createUserWithEmailAndPassword = async (...args) => {
+      const result = await create(...args);
+      result.user.sendEmailVerification = vi.fn(async () => { throw Object.assign(new Error('quota'), { code: 'auth/too-many-requests' }); });
+      return result;
+    };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { user } = await client(auth).signIn.createAccount('a@example.com', 'secret1');
+    expect(user.uid).toBe('new-uid');
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
   });
 
   test('phone sign-in (Google and Apple in the apps) uses the credential directly', async () => {

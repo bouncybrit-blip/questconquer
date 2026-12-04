@@ -99,7 +99,13 @@ function createIdentityClient({ firebase, db, auth, api, nativeSignIn = null }) 
       return auth.signInWithPopup(new firebase.auth.GoogleAuthProvider());
     },
     email: (email, password) => auth.signInWithEmailAndPassword(email, password),
-    createAccount: (email, password) => auth.createUserWithEmailAndPassword(email, password),
+    // A new email account gets its verification link straight away (a failure to send doesn't stop
+    // the sign-up: the player can send it again from the banner or the Profile tab)
+    async createAccount(email, password) {
+      const credential = await auth.createUserWithEmailAndPassword(email, password);
+      await credential.user.sendEmailVerification().catch(error => console.warn('Verification email not sent:', error));
+      return credential;
+    },
     resetPassword: email => auth.sendPasswordResetEmail(email),
     sendVerification: () => auth.currentUser.sendEmailVerification(),
     async refreshVerification() {

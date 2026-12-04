@@ -390,7 +390,9 @@ async function enterGame(user) {
         return;
     }
     $('signupPanel').classList.remove('open');
-    $('verifyBanner').hidden = !account || account.verified !== false;
+    // The server's answer counts (an organiser can verify a testing account); without one, this
+    // device's own view of the account, so the way to verify is never hidden by a failed check
+    $('verifyBanner').hidden = account ? account.verified !== false : verifiedHere(user);
     $('verifyMessage').textContent = '';
     // This device signs every activity it records, so disputes can check which device it was
     identity.device.register(devicePlatform())
@@ -494,6 +496,10 @@ $('zipForm').addEventListener('submit', async (e) => {
 });
 
 // --- An account that isn't verified yet: the emailed link, and noticing it was used ---
+// Google and Apple sign-ins count as verified; email accounts once their link has been used
+function verifiedHere(user) {
+    return user.emailVerified || user.providerData.some(p => p.providerId === 'google.com' || p.providerId === 'apple.com');
+}
 $('verifySendBtn').addEventListener('click', async () => {
     try {
         await identity.signIn.sendVerification();

@@ -2274,6 +2274,13 @@ pre.trace {
     font-size: 15px;
 }
 
+.profile-verify {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 8px;
+}
+
 .profile-row {
     display: flex;
     justify-content: space-between;
