@@ -47,7 +47,7 @@ The weak points sit around that core:
 | F11 | Location privacy: territories, presence and activities are readable by every account | Low–Medium | **Mostly fixed** (24 Oct); anonymous sign-in off (1 Dec) |
 | F12 | Players can write extra fields to their own player and session records | Low | From code |
 | F13 | A step-up grant allows any number of reveals for 5 minutes | Low | From code |
-| F14 | `localhost` is an allowed origin in the deployed functions | Low | From code |
+| F14 | `localhost` is an allowed origin in the deployed functions | Low | **Fixed** (3 Dec): only on the dev project and in the emulator |
 | F15 | Server-only scratch collections never expire; internal error text reaches players | Low | From code |
 | F16 | Strava token key is derived from the client secret | Low | From code |
 | F17 | Web dependencies: `firebase` 10.14.1 flagged by `npm audit` | Low | `npm audit` |
@@ -456,6 +456,11 @@ Neither is exploitable on its own, but both widen what a stolen session can do f
 own machine.
 
 **Fix:** include the localhost origins only when the functions run in the emulator.
+
+**Fixed (3 Dec):** `functions/src/site-origins.js` adds the localhost origins only on the
+development project (`questconquer-dev`, where `npm run dev` talks to the real functions) and in
+the emulator. QA and the live game accept only their own Hosting addresses
+(`tests/site-origins.test.js`).
 
 ### F15. Scratch collections never expire; error text reaches players (Low)
 
