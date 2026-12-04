@@ -394,6 +394,16 @@ A player's profile has three tiers (`packages/identity/src/profile-fields.js`):
   - A random AES-256-GCM data key encrypts the details.
   - The data key is wrapped by a key from the passphrase (PBKDF2-SHA256, 600,000 rounds) and by
     one from a one-time recovery code.
+  - It can also be wrapped once for each of up to 5 passkeys (`vault-passkey.js`), by a key from
+    the passkey's WebAuthn PRF secret (HKDF-SHA256). The secret comes from the passkey, on the
+    player's device, after their fingerprint, face or PIN, and is never stored or sent. The vault
+    keeps only each passkey's ID, salt and wrapped copy, so the server can't open these either.
+    - Adding one needs the passphrase (or recovery code). A passkey unlocks the details and can set
+      a new passphrase.
+    - They're separate from organiser passkeys: user ID `vault:<uid>`, and the server never sees
+      or checks them.
+    - A passkey works on one website address: dev, QA and the launch domain each need their own.
+      Browsers only for now; the phone apps need native passkeys tied to the launch domain.
   - Each player has an ECDH P-256 key pair: the public key in `playerKeys/{uid}`, the private key
     wrapped by the data key.
   - The unlocked keys can be remembered on the device (IndexedDB, as non-exportable keys) and are
@@ -402,8 +412,8 @@ A player's profile has three tiers (`packages/identity/src/profile-fields.js`):
   details exist and how each is shared. Only the player can read or write it (database rules).
 - **Who can read them:** neither the server nor organisers can decrypt the details. Organisers'
   player record shows which details exist and their sharing level, never values.
-- **If both the passphrase and the recovery code are lost,** the details can't be recovered; the
-  player clears them and starts again.
+- **If the passphrase, the recovery code and every passkey are lost,** the details can't be
+  recovered; the player clears them and starts again.
 - **Sharing, per field:**
   - **Only me.**
   - **My teammates:** the values are encrypted for each current teammate (ECDH between the two

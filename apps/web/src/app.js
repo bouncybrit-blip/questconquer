@@ -27,6 +27,7 @@ const { db, identity, quests: questClient, territory: territoryClient, audit, st
 // The Profile tab and players' profile cards (profile-page.js)
 const profile = startProfile({
     identity,
+    isNative,
     userId: () => userId,
     players: () => players,
     teamOf: id => teamOf(id),
@@ -350,21 +351,16 @@ function showTab(name, toggle = false) {
     if (name === 'profile') profile.refresh();
 }
 
-// --- Login: Google or email/password ---
-// Players from before logins existed are anonymous; signing in links their
-// account so the same user ID (and their territory) carries over.
+// --- Login: Google, Apple or email/password ---
 const authPanel = $('authPanel');
-const authNote = $('authNote');
 const authEmail = $('authEmail');
 const authPassword = $('authPassword');
 const authMessage = $('authMessage');
 let dataLoaded = false;
 let sessionsChecked = false;   // unfinished activities and the audit queue, once per visit, after the account check
 
-identity.onSignIn(enterGame, (anonymous) => {
-    authNote.textContent = anonymous ? 'Sign in to keep the territory you claimed on this device.' : '';
-    authPanel.classList.add('open');
-});
+// The sign-in listener starts the game, once per player
+identity.onSignIn(enterGame, () => authPanel.classList.add('open'));
 
 async function enterGame(user) {
     startupLog('signed in');
@@ -394,7 +390,9 @@ async function enterGame(user) {
         return;
     }
     $('signupPanel').classList.remove('open');
-    $('verifyBanner').hidden = !account || account.verified !== false;
+    // The server's answer counts (an organiser can verify a testing account); without one, this
+    // device's own view of the account, so the way to verify is never hidden by a failed check
+    $('verifyBanner').hidden = account ? account.verified !== false : verifiedHere(user);
     $('verifyMessage').textContent = '';
     // This device signs every activity it records, so disputes can check which device it was
     identity.device.register(devicePlatform())
@@ -498,6 +496,10 @@ $('zipForm').addEventListener('submit', async (e) => {
 });
 
 // --- An account that isn't verified yet: the emailed link, and noticing it was used ---
+// Google and Apple sign-ins count as verified; email accounts once their link has been used
+function verifiedHere(user) {
+    return user.emailVerified || user.providerData.some(p => p.providerId === 'google.com' || p.providerId === 'apple.com');
+}
 $('verifySendBtn').addEventListener('click', async () => {
     try {
         await identity.signIn.sendVerification();
@@ -641,20 +643,16 @@ function authErrorText(error) {
         'auth/email-already-in-use': 'That email already has an account - use Sign in.',
         'auth/weak-password': 'Password must be at least 6 characters.',
         'auth/invalid-email': 'That email address is not valid.',
-        'auth/popup-closed-by-user': 'Google sign-in was cancelled.',
-        'auth/credential-already-in-use': 'That account is already linked to another player.'
+        'auth/popup-closed-by-user': 'Google sign-in was cancelled.'
     };
     return messages[error.code] || error.message;
 }
 
-// Run a sign-in step (anonymous players are linked instead of replaced, by the identity client)
+// Run a sign-in step: the sign-in listener (identity.onSignIn) then starts the game
 async function authAction(action) {
     showAuthMessage('', '');
     try {
         await action();
-        // Linking keeps the same user, so the sign-in listener doesn't fire again
-        const user = identity.currentUser();
-        if (user && !user.isAnonymous) enterGame(user);
     } catch (error) {
         console.error('Sign-in error:', error);
         showAuthMessage(authErrorText(error), 'error');

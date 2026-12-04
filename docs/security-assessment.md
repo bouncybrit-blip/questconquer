@@ -42,12 +42,12 @@ The weak points sit around that core:
 | F6 | The audit chain has no secret and the bucket retention isn't locked | Medium | From code |
 | F7 | No Content-Security-Policy, and the admin page shares the game's origin | Medium | From code |
 | F8 | Strava import doesn't check that the activity belongs to the player; the same run can count twice | Medium | Needs a live check |
-| F9 | Look-alike letters (e.g. Cyrillic і, с) get rude names past the filter | Medium | Confirmed |
-| F10 | No App Check, rate limits or email verification: free sock-puppet accounts and cost abuse | Medium | **Partly fixed** (1 Nov): verified accounts, rate limits and upload caps. App Check not switched on; budget alerts and turning off anonymous sign-in are console steps |
-| F11 | Location privacy: territories, presence and activities are readable by every account | Low–Medium | **Mostly fixed** (24 Oct); anonymous sign-in still to disable |
+| F9 | Look-alike letters (e.g. Cyrillic і, с) get rude names past the filter | Medium | **Fixed** (29 Nov) |
+| F10 | No App Check, rate limits or email verification: free sock-puppet accounts and cost abuse | Medium | **Partly fixed** (1 Nov): verified accounts, rate limits and upload caps. Anonymous sign-in switched off (checked 1 Dec). App Check not switched on; budget alerts are a console step |
+| F11 | Location privacy: territories, presence and activities are readable by every account | Low–Medium | **Mostly fixed** (24 Oct); anonymous sign-in off (1 Dec) |
 | F12 | Players can write extra fields to their own player and session records | Low | From code |
 | F13 | A step-up grant allows any number of reveals for 5 minutes | Low | From code |
-| F14 | `localhost` is an allowed origin in the deployed functions | Low | From code |
+| F14 | `localhost` is an allowed origin in the deployed functions | Low | **Fixed** (3 Dec): only on the dev project and in the emulator |
 | F15 | Server-only scratch collections never expire; internal error text reaches players | Low | From code |
 | F16 | Strava token key is derived from the client secret | Low | From code |
 | F17 | Web dependencies: `firebase` 10.14.1 flagged by `npm audit` | Low | `npm audit` |
@@ -78,7 +78,7 @@ The weak points sit around that core:
 | Entry point | Who can reach it | Guarded by |
 |---|---|---|
 | Hosting (`questconquer-dev.web.app`) | Anyone | Static files only |
-| Firebase Auth (Google, email and password; anonymous for legacy players) | Anyone | Firebase |
+| Firebase Auth (Google, Apple in the iPhone app, email and password; anonymous switched off) | Anyone | Firebase |
 | Firestore direct reads and writes | Any signed-in account | `firestore.rules` |
 | Callable functions: `identity_v1`, `quests_v1`, `audit_v1`, `alerts_v1`, `strava_v1`, `pii_v1` | Anyone on the internet (callable functions are public); operations require a non-anonymous sign-in | `defineApi` sign-in gate; `isAdmin`; step-up grant |
 | Strava OAuth return (`/?strava=connected`) | Strava, via the player's browser | `state` nonce tied to the player, 10 minutes |
@@ -356,6 +356,17 @@ Team names allow ASCII only, so they're not affected.
 - Or refuse names that mix scripts within a word.
 - Add these examples to `tests/names.test.js`.
 
+**Fixed (29 Nov), both ways:**
+- The content rules read look-alike letters as the Latin ones they imitate before checking
+  (`LETTER_LOOKALIKES` in `content-rules.js`: Cyrillic, Greek, Armenian, and Latin's own dotless
+  letters, IPA letters and small capitals). A name spelled all in Cyrillic is caught too, which a
+  mixed-script rule alone wouldn't do. This applies to nicknames, team names and quest wording.
+- Nicknames use one alphabet (`scriptsOf` in `names.js`), so look-alikes can't make one player's
+  name pass as another's ("Jаson" with a Cyrillic а). Japanese and Korean count as one writing
+  system each. A nickname that breaks the rule is cleared at the player's next sign-in.
+- Tests in `tests/names.test.js`: mixed and single-alphabet look-alikes, capitals, small capitals,
+  the dotless ı, impersonation, and real names in one alphabet that must still work.
+
 ### F10. No App Check, rate limits or email verification (Medium)
 
 **What's missing:**
@@ -395,13 +406,14 @@ Team names allow ASCII only, so they're not affected.
 - `players`: "who is out now" (`activeSince`, `activeMode`);
 - `activities`: start and finish times and distances.
 
-Anonymous accounts can read these too, if anonymous sign-in is still enabled in the Firebase
-console. Exact routes stay private, but repeated loops starting at the same spot, plus a live "out
+Anonymous sign-in is switched off (checked on dev and QA, 1 Dec), so only real accounts can read
+these. Exact routes stay private, but repeated loops starting at the same spot, plus a live "out
 now" flag, can reveal where someone lives and when they're out. With open sign-up (F10), anyone
 can watch.
 
 **Fix:**
-- Disable anonymous sign-in once legacy players have migrated. (Open)
+- ~~Disable anonymous sign-in~~ **Done (1 Dec):** off on dev and QA. The app no longer links an
+  anonymous account left on a device to a new sign-in; it signs it out instead.
 - ~~Privacy zones~~ **Done (24 Oct):** land claimed inside a player's zones is counted but kept
   as private land only they can read; the way to the first loop and back from the last is never
   claimed, so land doesn't lead home.
@@ -444,6 +456,11 @@ Neither is exploitable on its own, but both widen what a stolen session can do f
 own machine.
 
 **Fix:** include the localhost origins only when the functions run in the emulator.
+
+**Fixed (3 Dec):** `functions/src/site-origins.js` adds the localhost origins only on the
+development project (`questconquer-dev`, where `npm run dev` talks to the real functions) and in
+the emulator. QA and the live game accept only their own Hosting addresses
+(`tests/site-origins.test.js`).
 
 ### F15. Scratch collections never expire; error text reaches players (Low)
 

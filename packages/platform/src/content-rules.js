@@ -6,9 +6,11 @@
  * "Big Bum Bags") are accepted and flagged as questionable, so organisers get an alert.
  *
  * How a name is judged:
- * 1. It's normalised: accents stripped, camelCase split ("BigDick" → "big dick"), look-alike
- *    characters mapped (1→i, 3→e, 4/@→a, 0→o, 5/$→s, 7→t, ph→f, v→u), stretched letters
- *    allowed ("fuuuck"), and separators ignored for spelled-out words ("f.u.c.k").
+ * 1. It's normalised: accents stripped, letters from other alphabets that look like Latin ones
+ *    read as those (Cyrillic "ԁісk", Greek "сοck", Latin's own dotless "ı"; LETTER_LOOKALIKES),
+ *    camelCase split ("BigDick" → "big dick"), look-alike characters mapped (1→i, 3→e, 4/@→a,
+ *    0→o, 5/$→s, 7→t, ph→f, v→u), stretched letters allowed ("fuuuck"), and separators ignored
+ *    for spelled-out words ("f.u.c.k").
  * 2. BLOCKED words are never allowed: swearing, slurs and explicit sexual terms. Most are
  *    matched as whole words (so "Essex", "Scunthorpe", "Cumbria", "Titan", "Peacock" and
  *    "Analysts" are fine); a few that can't hide in ordinary words are matched anywhere.
@@ -69,6 +71,30 @@ const STRONG_CONTEXT = [
 const CONTEXT = [...WEAK_CONTEXT, ...STRONG_CONTEXT];
 const SEX_NUMBERS = ['69', '6969', '8008', '80085', '5318008', '58008'];
 
+// Letters that look like Latin ones, read as those (after accents are stripped, so "ё" is "е").
+// The common ones from Unicode's confusables list (UTS #39) for Cyrillic, Greek, Armenian and
+// Latin's own variants, plus a few that only look alike in lower case, since this is about
+// rude words rather than exact look-alikes. Full-width and styled letters are already folded
+// by the normalisation (NFKD)
+const LETTER_LOOKALIKES = {
+  // Cyrillic
+  а: 'a', в: 'b', е: 'e', і: 'i', ј: 'j', к: 'k', м: 'm', о: 'o', п: 'n', р: 'p', с: 'c', т: 't', у: 'y', х: 'x',
+  ѕ: 's', ԁ: 'd', һ: 'h', ӏ: 'i', ԛ: 'q', ԝ: 'w', ү: 'y', ь: 'b',
+  А: 'A', В: 'B', Е: 'E', І: 'I', Ј: 'J', К: 'K', М: 'M', Н: 'H', О: 'O', Р: 'P', С: 'C', Т: 'T', У: 'Y', Х: 'X',
+  Ѕ: 'S', Ԁ: 'D', Һ: 'H', Ӏ: 'I', Ԛ: 'Q', Ԝ: 'W', Ү: 'Y',
+  // Greek
+  α: 'a', β: 'b', γ: 'y', ε: 'e', η: 'n', ι: 'i', κ: 'k', ν: 'v', ο: 'o', ρ: 'p', ς: 's', τ: 't', υ: 'u', χ: 'x', ω: 'w',
+  Α: 'A', Β: 'B', Ε: 'E', Ζ: 'Z', Η: 'H', Ι: 'I', Κ: 'K', Μ: 'M', Ν: 'N', Ο: 'O', Ρ: 'P', Τ: 'T', Υ: 'Y', Χ: 'X',
+  // Armenian
+  օ: 'o', ս: 'u', հ: 'h', ո: 'n', ց: 'g',
+  // Latin's own: dotless i and j, IPA letters, small capitals, letters accents don't come off
+  ı: 'i', ȷ: 'j', ɑ: 'a', ɡ: 'g', ɩ: 'i', ɪ: 'i', ʟ: 'l', ɴ: 'n', ʀ: 'r', ʏ: 'y', ɔ: 'c', ɛ: 'e',
+  ᴀ: 'a', ʙ: 'b', ᴄ: 'c', ᴅ: 'd', ᴇ: 'e', ꜰ: 'f', ɢ: 'g', ʜ: 'h', ᴊ: 'j', ᴋ: 'k', ᴍ: 'm', ᴏ: 'o', ᴘ: 'p', ꜱ: 's',
+  ᴛ: 't', ᴜ: 'u', ᴠ: 'v', ᴡ: 'w', ᴢ: 'z',
+  ł: 'l', Ł: 'L', ø: 'o', Ø: 'O', đ: 'd', Đ: 'D', ħ: 'h', Ħ: 'H', ŧ: 't', Ŧ: 'T', ƅ: 'b', ƈ: 'c', ɗ: 'd', ƙ: 'k'
+};
+const LETTER_LOOKALIKE_RE = new RegExp(`[${Object.keys(LETTER_LOOKALIKES).join('')}]`, 'gu');
+
 const LOOKALIKES = { 0: 'o', 1: 'i', 3: 'e', 4: 'a', 5: 's', 7: 't', 8: 'b', '@': 'a', $: 's', '!': 'i', '|': 'i', '+': 't', '€': 'e', '£': 'l' };
 
 // A term as a pattern: each letter may be stretched ("fuuuck"); a doubled letter must stay doubled
@@ -105,7 +131,8 @@ const MILD_PHRASE_RE = phrase(WEAK_CONTEXT.filter(w => w.length > 2).map(termPat
 
 // The ways of reading a name: whole words, and letters only
 function readings(name) {
-  const plain = String(name || '').normalize('NFKD').replace(/[̀-ͯ]/g, '');
+  const plain = String(name || '').normalize('NFKD').replace(/[̀-ͯ]/g, '')
+    .replace(LETTER_LOOKALIKE_RE, c => LETTER_LOOKALIKES[c]);
   const lower = plain.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
   // Numbers that stand on their own or trail a word ("69", "dick69"), before digits are read as letters
   const numbers = lower.match(/\d+/g) || [];

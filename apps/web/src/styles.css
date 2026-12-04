@@ -998,16 +998,6 @@ button.menu-btn {
     margin: 5px 0;
 }
 
-.auth-note {
-    font-size: 13px;
-    color: #666;
-    margin-bottom: 10px;
-}
-
-.auth-note:empty {
-    display: none;
-}
-
 .auth-divider {
     text-align: center;
     color: #999;
@@ -2284,6 +2274,13 @@ pre.trace {
     font-size: 15px;
 }
 
+.profile-verify {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 8px;
+}
+
 .profile-row {
     display: flex;
     justify-content: space-between;
@@ -2325,6 +2322,14 @@ button.info-btn {
     font-size: 13px;
     color: #2563eb;
     margin: 6px 0;
+}
+
+/* A longer explanation (quest-meta's capitals suit short notes only) */
+.vault-note {
+    font-size: 13px;
+    line-height: 1.4;
+    color: #4b5563;
+    margin: 4px 0 10px;
 }
 
 /* Centred inside the screen's safe area (clear of the iPhone's status bar, notch and home bar):

@@ -136,3 +136,10 @@ App Store review checks these. The ones marked done are built.
 - [ ] **Paid quest entry stays off** in the app. Apple requires in-app purchase for paid digital
   entry, and a contest with prizes needs legal advice (docs/quest-engine.md).
 - [ ] **Push notifications** for new quests: optional, later.
+- [ ] **Passkeys for private details in the app** (with the launch domain). The browser version has
+  them (identity `vault-passkey.js`); in the app the game isn't on a website address, so it needs:
+  - the launch domain's `apple-app-site-association` file listing the app under `webcredentials`,
+    and the Associated Domains entitlement (`webcredentials:<domain>`) in the app;
+  - a native passkey plugin (iOS 18's passkey API gives the PRF secret), and the same on Android
+    (Credential Manager, with the domain's `assetlinks.json`);
+  - the private details client's `passkeys` option switched on in the app (it's off there now).
