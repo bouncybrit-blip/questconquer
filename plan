@@ -645,6 +645,14 @@ Apps and platform
   Leaflet, on the game map and the admin page's maps. No key or usage limits, and app use is
   allowed. Our land, flags and routes are still Leaflet's, on top. Devices without WebGL, or
   when OpenFreeMap can't be reached, get OpenStreetMap's image tiles instead
+- Encryption only through Web Crypto and the phone's own system (decided 4 Dec): the apps don't
+  bundle any encryption code (no JavaScript crypto library such as libsodium, @noble or
+  crypto-js, and no Swift or Kotlin crypto code). All encryption (private details, device
+  signatures, sealed logs, HTTPS, passkeys) uses standard algorithms run by the browser or the
+  phone's system, so for Apple's export compliance it's "encryption limited to that within the
+  Apple operating system": no documents to upload, and ITSAppUsesNonExemptEncryption stays false.
+  Adding a crypto library would change that (a French encryption declaration if the app is sold
+  in France), so it needs a fresh look first. The legal review should confirm this reading
 
 
 ================================================================
