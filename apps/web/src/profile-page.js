@@ -56,6 +56,7 @@ export function startProfile(ctx) {
     };
     const name = id => displayName(ctx.players()[id], id);
     const message = (text, type = '') => { const el = $('profileMessage'); el.textContent = text; el.className = `message ${type}`; };
+    const verifyMessage = (text, type = '') => { const el = $('verifyEmailMessage') || $('profileMessage'); el.textContent = text; el.className = `message ${type}`; };
     const vaultMessage = (text, type = '') => { const el = $('vaultMessage'); if (el) { el.textContent = text; el.className = `message ${type}`; } };
 
     // --- Rendering ---
@@ -82,8 +83,16 @@ export function startProfile(ctx) {
             ['Real name', user && user.displayName],
             ['Sign-in method', providers.join(', ')]
         ];
+        // An email account whose link hasn't been used: send it (again), and check once it has
+        const canVerify = user && !user.emailVerified && user.providerData.some(d => d.providerId === 'password');
         $('profileAccount').innerHTML = rows.map(([label, value]) =>
-            `<div class="profile-row"><span>${escapeHtml(label)}</span><span>${escapeHtml(value || '-')} <small class="lock" title="Encrypted with the game's key">🔒</small></span></div>`).join('');
+            `<div class="profile-row"><span>${escapeHtml(label)}</span><span>${escapeHtml(value || '-')} <small class="lock" title="Encrypted with the game's key">🔒</small></span></div>`).join('')
+            + (canVerify ? `
+            <div class="profile-verify">
+                <button type="button" class="small" id="verifyEmailSendBtn">Send the verification email</button>
+                <button type="button" class="small secondary" id="verifyEmailCheckBtn">I've verified</button>
+                <div id="verifyEmailMessage" class="message"></div>
+            </div>` : '');
     }
 
     function shareSelect(key) {
@@ -398,11 +407,27 @@ export function startProfile(ctx) {
     $('tab-profile').addEventListener('click', async (e) => {
         const button = e.target.closest('button');
         // Only this page's own buttons (Delete my account has its own handler in app.js)
-        if (!button || !/^(savePublicBtn|vault|accountInfoBtn)/.test(button.id)) return;
+        if (!button || !/^(savePublicBtn|vault|accountInfoBtn|verifyEmail)/.test(button.id)) return;
         const uid = me();
         button.disabled = true;
         try {
-            if (button.id === 'savePublicBtn') {
+            if (button.id === 'verifyEmailSendBtn') {
+                try {
+                    await identity.signIn.sendVerification();
+                    verifyMessage(`Sent to ${identity.currentUser().email}: check your email, including spam, then come back and press I've verified.`, 'success');
+                } catch (error) {
+                    verifyMessage(error.code === 'auth/too-many-requests' ? 'Sent recently: please wait a few minutes.' : error.message, 'error');
+                }
+            } else if (button.id === 'verifyEmailCheckBtn') {
+                await identity.signIn.refreshVerification();
+                renderAccount();
+                if (identity.currentUser().emailVerified) {
+                    $('verifyBanner').hidden = true;
+                    verifyMessage('Email verified: you can now claim land, join a team and enter quests.', 'success');
+                } else {
+                    verifyMessage('Not verified yet: use the link in the email first.', 'error');
+                }
+            } else if (button.id === 'savePublicBtn') {
                 const payload = {};
                 for (const f of PUBLIC_FIELDS) payload[f.key] = $(`pub-${f.key}`).value;
                 await identity.setPublicProfile(payload);
