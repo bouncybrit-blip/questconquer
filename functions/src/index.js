@@ -37,10 +37,12 @@ import { functionName } from '@questconquer/platform';
 import { toCallable, createKmsVault } from '@questconquer/platform/server';
 import nodemailer from 'nodemailer';
 import { createGameServer } from './server.js';
+import { siteOrigins } from './site-origins.js';
 
 initializeApp();
 const PROJECT = process.env.GCLOUD_PROJECT || process.env.GOOGLE_CLOUD_PROJECT || '';
-const SITE_ORIGINS = [`https://${PROJECT}.web.app`, `https://${PROJECT}.firebaseapp.com`, 'http://localhost:8000', 'http://localhost:4173'];
+// localhost only on the development project and in the emulator (site-origins.js)
+const SITE_ORIGINS = siteOrigins(PROJECT, { emulator: process.env.FUNCTIONS_EMULATOR === 'true' });
 
 // Strava: the client ID is a setting (functions/.env.<project>), the client secret is in Secret Manager
 // (firebase functions:secrets:set STRAVA_CLIENT_SECRET). A project without a client ID (QA for now) has
