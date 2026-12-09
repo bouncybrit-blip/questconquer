@@ -37,8 +37,9 @@
             width: 100%;
             object-fit: contain;
         }
-        /* Phones: fill the screen (the art is 9:16; a little of each side is cropped on taller phones) */
-        @media (max-aspect-ratio: 3/4) {
+        /* Phones: fill the screen (the art is 9:16; a little of each side is cropped on taller phones),
+           exactly as the iPhone launch screen draws it (scripts/make-splash.mjs), so the handover is invisible */
+        @media (max-aspect-ratio: 2/3) {
             .splash-art { object-fit: cover; }
         }
         .splash.leaving {

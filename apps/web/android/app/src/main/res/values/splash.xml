@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The intro's dark brown (scripts/make-splash.mjs), so the launch screen fades into the web splash -->
+    <color name="splash_background">#120D09</color>
+</resources>

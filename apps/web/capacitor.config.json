@@ -2,6 +2,7 @@
   "appId": "net.thekellysite.questconquer",
   "appName": "Patch Quest",
   "webDir": "dist-app",
+  "backgroundColor": "#120d09",
   "ios": {
     "contentInset": "never",
     "limitsNavigationsToAppBoundDomains": false
@@ -9,7 +10,10 @@
   "plugins": {
     "FirebaseAuthentication": {
       "skipNativeAuth": true,
-      "providers": ["google.com", "apple.com"]
+      "providers": [
+        "google.com",
+        "apple.com"
+      ]
     }
   }
 }
