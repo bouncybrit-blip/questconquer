@@ -47,6 +47,9 @@ npm run android:apk -w apps/web          # web part for QA, sync, signed release
 `cd apps/web/android && ./gradlew assembleRelease -PversionCode=N`.
 
 **The app icon and splash screen:** `npm run android:assets -w apps/web`, from `apps/web/assets/`.
+That's the phone's static launch screen. The animated Patch Quest intro that follows it is part of the
+web app (`apps/web/src/splash.js`, the same in the iPhone app and on the website), made from
+`apps/web/assets/patch-quest-intro.gif`.
 
 ## The signing key: keep it safe
 

@@ -10,9 +10,58 @@
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <meta name="theme-color" content="#1e3a8a" />
+    <style>
+        /* The opening splash: here, not in styles.css, so it paints before the app's styles load */
+        .splash {
+            position: fixed;
+            inset: 0;
+            z-index: 100000;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: #120d09 url('/splash/patch-quest-start.jpg') center / cover no-repeat;   /* the first frame, while the animation loads */
+            transition: opacity 0.6s ease;
+            cursor: pointer;
+        }
+        /* The art blurred behind, so wide screens aren't bare at the sides */
+        .splash::before {
+            content: '';
+            position: absolute;
+            inset: -40px;
+            background: inherit;
+            filter: blur(28px) brightness(0.55);
+        }
+        .splash-art {
+            position: relative;
+            height: 100%;
+            width: 100%;
+            object-fit: contain;
+        }
+        /* Phones: fill the screen (the art is 9:16; a little of each side is cropped on taller phones) */
+        @media (max-aspect-ratio: 3/4) {
+            .splash-art { object-fit: cover; }
+        }
+        .splash.leaving {
+            opacity: 0;
+            pointer-events: none;
+        }
+        /* Reduced motion: the final picture only, no animation */
+        @media (prefers-reduced-motion: reduce) {
+            .splash-art { content: url('/splash/patch-quest-end.jpg'); }
+        }
+    </style>
 
 </head>
 <body>
+    <!-- The opening splash (splash.js): the Patch Quest intro plays once, holds on the knight, then fades
+         into the map. Once per visit; a tap skips it. Inline so it covers the page before any script loads. -->
+    <div id="splash" class="splash" role="img" aria-label="Patch Quest, by Bouncybrit games">
+        <img class="splash-art" src="/splash/patch-quest-intro.webp" alt="" decoding="async" fetchpriority="high" />
+    </div>
+    <script>
+        // Seen this visit already (e.g. a reload): no splash
+        try { if (sessionStorage.getItem('pq.splashShown')) document.getElementById('splash').remove(); } catch (e) { /* storage blocked: show it */ }
+    </script>
     <div id="map"></div>
 
     <header id="statsBanner" class="stats-banner">
@@ -466,6 +515,7 @@
         <button type="button" class="small secondary" id="playerCardCloseBtn">Close</button>
     </dialog>
 
+    <script type="module" src="/src/splash.js"></script>
     <script type="module" src="/src/app.js"></script>
 </body>
 </html>
