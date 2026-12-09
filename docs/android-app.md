@@ -47,6 +47,13 @@ npm run android:apk -w apps/web          # web part for QA, sync, signed release
 `cd apps/web/android && ./gradlew assembleRelease -PversionCode=N`.
 
 **The app icon and splash screen:** `npm run android:assets -w apps/web`, from `apps/web/assets/`.
+The animated Patch Quest intro after the launch screen is part of the web app (`apps/web/src/splash.js`,
+the same in the iPhone app and on the website). Every splash image is made from
+`apps/web/assets/patch-quest-intro.gif` by `npm run splash:assets -w apps/web` (which `android:assets`
+and `ios:assets` run after `capacitor-assets`), so the launch screens match the intro:
+- **Android 12+:** the app icon on the intro's dark brown (`res/values/splash.xml`); older Android: the
+  same picture. The window stays that colour until the page draws.
+- **iPhone:** the intro's first frame, placed exactly where the web splash then draws it.
 
 ## The signing key: keep it safe
 
