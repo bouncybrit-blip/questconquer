@@ -112,8 +112,10 @@ App Store review checks these. The ones marked done are built.
     any Strava link and the sign-in account.
   - It keeps anonymous score history.
 - [x] **Privacy policy page:** `apps/web/public/privacy.html`.
-  - It's a draft: fill in the contact email and review it, ideally with legal advice.
-  - Its URL goes in App Store Connect.
+  - Rewritten 15 Dec as a short summary of the privacy technologies, linking to the architecture page
+    and GitHub; contact bouncybrit@gmail.com. Apple and Google may want more (what is collected, how
+    it is used, kept and deleted), and it still needs a review, ideally with legal advice.
+  - Its URL goes in App Store Connect: https://patchquest.site/privacy.html.
 - [x] **Location purpose strings** and the background location mode (`Info.plist`), describing
   exactly when location is used.
 - [x] **Privacy manifest** (`App/PrivacyInfo.xcprivacy`): no tracking, and the file timestamp use

@@ -1,7 +1,7 @@
 # Architecture diagrams
 
 What is built today (19 Nov 2026), drawn from the code. The words, and what is planned, are in
-[architecture.md](architecture.md); these are the pictures. [architecture.html](architecture.html)
+[architecture.md](architecture.md); these are the pictures. [architecture.html](../apps/web/public/architecture.html) (served at https://patchquest.site/architecture.html)
 shows the same diagrams as a page to open in a browser, with the API list and the planned changes.
 
 1. [The whole system](#1-the-whole-system)
@@ -43,7 +43,7 @@ flowchart TB
         Server["createGameServer<br/>the engines' services, wired together"]
     end
 
-    subgraph Firebase["Firebase: dev and QA projects"]
+    subgraph Firebase["Firebase on Google Cloud (US): dev, QA and production (patchquest.site)"]
         direction LR
         Hosting["Hosting"]
         Auth["Auth"]
@@ -52,10 +52,12 @@ flowchart TB
         Bucket[("Audit bucket<br/>locked copy")]
     end
 
-    Strava(["Strava"])
+    Strava(["Strava<br/>dev only"])
+    Maps(["OpenFreeMap<br/>map tiles"])
     Mail(["SMTP mail<br/>tester feedback emails"])
 
     Devices --> App
+    App -.->|"map images only"| Maps
     IOS -.-> Native
     Android -.-> Native
     Pages --> Services --> SDKs
@@ -109,22 +111,22 @@ service (`server.js`). Arrows between engines show who calls whom.
 flowchart LR
     subgraph IDENTITY["packages/identity"]
         direction TB
-        I_API["<b>identity_v1</b><br/>profile.* checkIn, setNickname, setPublic, share, delete<br/>team.* create, join, leave, invite, cancelInvite, respond,<br/>remove, makeCaptain, setPolicy, dissolve, admin*<br/>passkey.* · stepUp.* · device.* · privacy.* · presence.*<br/>player.* review, suspend, setVerified… · account.* · organiser.*"]
+        I_API["<b>identity_v1</b><br/>profile.* checkIn, setZip, setNickname, setPublic, share, delete<br/>area.* save, remove (zip code areas)<br/>team.* create, join, leave, invite, cancelInvite, respond,<br/>remove, makeCaptain, setPolicy, dissolve, admin*<br/>passkey.* · stepUp.* · device.* · privacy.* · presence.*<br/>player.* review, suspend, setVerified… · account.* · organiser.*"]
         I_SVC["createIdentityService<br/>getPlayer · addTotals · requireOrganiser<br/>isSuspended · privacyZones · verifyActivitySignature<br/>hooks: onAccountDelete · onPlayerFile · onTeamJoined"]
         I_RULES["rules: names.js (wording) · teams.js<br/>organiser-roles.js · private-vault.js (device encryption)"]
-        I_DB[("players · identityPrivate · teams · invites<br/>admins · passkeys · stepUpGrants · privacyZones<br/>presence · suspensions · verifiedAccounts")]
+        I_DB[("players · identityPrivate · teams · invites<br/>admins · passkeys · stepUpGrants · privacyZones<br/>presence · suspensions · verifiedAccounts<br/>signupHolds · areas · visits")]
         I_API --> I_SVC --> I_DB
         I_RULES -.-> I_SVC
     end
 
     subgraph QUEST["packages/quest-engine"]
         direction TB
-        Q_API["<b>quests_v1</b><br/>entry.enter · entry.withdraw<br/>teamQuest.create · teamQuest.cancel"]
+        Q_API["<b>quests_v1</b><br/>entry.enter · entry.withdraw<br/>quest.save · quest.end · quest.remove<br/>teamQuest.create · teamQuest.cancel<br/>steps.* define, take, assign, release,<br/>answer, checkIn, secrets"]
         P_API["<b>patches_v1</b><br/>patch.award · patch.remove<br/>(organisers, by hand)"]
         Q_SVC["createQuestService<br/>evaluateAll (every 5 min) · recordEvents<br/>allQuests"]
         P_SVC["createPatchService<br/>award · forget"]
-        Q_RULES["rules: quest-rules.js (metrics, goals, validate,<br/>registerMetrics)<br/>team-quests.js · patches.js"]
-        Q_DB[("quests · entries · questEvents<br/>points · questOutcomes · patches")]
+        Q_RULES["rules: quest-rules.js (metrics, goals, validate,<br/>registerMetrics)<br/>team-quests.js · patches.js · steps.js"]
+        Q_DB[("quests · entries · questEvents · questSteps<br/>points · questOutcomes · questResults · patches")]
         Q_API --> Q_SVC --> Q_DB
         P_API --> P_SVC --> Q_DB
         Q_RULES -.-> Q_SVC
@@ -146,7 +148,7 @@ flowchart LR
     subgraph PLATFORM["packages/platform"]
         direction TB
         A_API["<b>audit_v1</b><br/>log.page · client.report<br/>client.key"]
-        PII_API["<b>pii_v1</b> (runs as pii-reveal)<br/>reveal · appLog.open"]
+        PII_API["<b>pii_v1</b> (runs as pii-reveal)<br/>reveal · appLog.open<br/>myData.download · formerPlayer.open"]
         AL_API["<b>alerts_v1</b><br/>alert.update"]
         F_API["<b>feedback_v1</b> (public)<br/>tester.signUp · run.get<br/>response.submit"]
         KIT["api.js: defineApi · toCallable · guardApi<br/>rate-limit.js · change-intents.js<br/>content-rules.js · sealed-log.js"]
@@ -154,7 +156,7 @@ flowchart LR
         AL_SVC["createAlertService<br/>raise · aboutPlayer"]
         F_SVC["createFeedbackService<br/>testers, runs, emails"]
         VAULT["vault.js<br/>KMS-sealed personal data"]
-        P_DB[("events · auditChain · appLogs · alerts<br/>testers · testerRuns · testerFeedback<br/>+ audit bucket")]
+        P_DB[("events · auditChain · auditKeys · appLogs · alerts<br/>testers · testerRuns · testerFeedback<br/>+ audit bucket")]
         A_API --> A_SVC
         PII_API --> A_SVC
         AL_API --> AL_SVC

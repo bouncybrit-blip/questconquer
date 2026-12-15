@@ -12,6 +12,12 @@ The code is split into reusable engines with their own APIs: **identity** (playe
 **quest-engine** (generic quests) and **territory** (the game), with the app as a front end over
 them. See [`docs/architecture.md`](docs/architecture.md).
 
+**Privacy and security.** The game is live at [patchquest.site](https://patchquest.site). How it
+protects players' data is summarised in its [privacy policy](https://patchquest.site/privacy.html)
+and drawn in the [architecture diagrams](https://patchquest.site/architecture.html); the details are
+in [`docs/architecture.md`](docs/architecture.md) and the open findings in
+[`docs/security-assessment.md`](docs/security-assessment.md).
+
 ## How an activity is processed
 
 1. **Start** creates a *session* (`sessions/{id}`). While recording, the phone uploads the route in
@@ -66,21 +72,23 @@ npm test           # rules and server tests
    cd functions && npm install     # what Cloud Functions installs (firebase-admin, firebase-functions)
    ```
 
-## Environments: dev and QA
+## Environments: dev, QA and production
 
-There are two Firebase projects. Nothing is in production yet:
+There are three Firebase projects:
 
 | | Project | Website | Used by |
 |---|---|---|---|
+| **prod** | `patchquest-97bb2` | https://patchquest.site | Players (no badge) |
 | **qa** | `territory-conquest-a668b` | https://territory-conquest-a668b.web.app | Invited testers (blue **QA** badge) |
 | **dev** | `questconquer-dev` | https://questconquer-dev.web.app | Development; also `http://localhost` (orange **DEV** badge) |
 
-`firebase-config.js` picks the project from the page's address: only the QA site's own addresses
-use QA; everything else uses dev. On localhost you can add `?env=qa` to look at QA (careful:
+`firebase-config.js` picks the project from the page's address: patchquest.site (and the production
+project's own addresses) use production, the QA site's own addresses use QA, and everything else uses
+dev. The phone apps are built for one project with `APP_ENV` (QA by default). On localhost you can add `?env=qa` to look at QA (careful:
 testers' data).
 
 The Firebase tool also defaults to **dev** (`.firebaserc`), so a plain `firebase deploy` never
-touches testers. QA deploys must say so with `--project qa`. (The QA project kept its original
+touches testers or players. QA and production deploys must say so: `--project qa`, `--project prod`. (The QA project kept its original
 Firebase ID, which can't be changed; its display name can be changed in the Firebase console under
 Project settings.)
 

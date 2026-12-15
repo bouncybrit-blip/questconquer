@@ -25,66 +25,50 @@
 <body>
 <main>
     <h1>Patch Quest privacy policy</h1>
-    <p class="meta">Last updated: 17 October 2026</p>
-    <!-- DRAFT: replace [contact email] and review the whole page (ideally with legal advice) before the App Store listing -->
+    <p class="meta">Last updated: 15 December 2026</p>
 
-    <p>Patch Quest is a game: you claim land on a map by running, walking or riding loops around it. This page explains what the game stores about you, who can see it, and how to delete it.</p>
+    <p>Patch Quest is a game played outdoors: you claim land on a map by running, walking or riding loops around it. A game like that handles where you go, so we've built privacy into how it works. This page lists the technologies Patch Quest uses to protect your privacy. For the details, see the <a href="architecture.html">architecture diagram</a> and the game's source code on <a href="https://github.com/bouncybrit-blip/questconquer">GitHub</a>.</p>
 
-    <h2>What other players see</h2>
+    <h2>Signing in</h2>
     <ul>
-        <li>Your <b>nickname</b> (pick one that isn't your real name; real names are refused as nicknames).</li>
-        <li>Your <b>team</b>, your <b>territory</b> on the map (the area inside the loops you claimed, and the path between them), the day you claimed it, and your <b>scores and quest results</b>, including the distance and finish time of activities that count for quests.</li>
-        <li>That you're <b>out recording right now</b>, by name, only if you choose (Profile → Location privacy: your teammates or all players). Otherwise other players only see how many people are out.</li>
-    </ul>
-    <p>Other players don't see your email address, your real name, your exact routes, when you started an activity or how long it took, which device you used, or where you started or finished: the way to your first loop and back from your last is never claimed. Land you claim inside your <b>privacy zones</b> (for example around home or work, set in Profile → Location privacy) counts towards your score but is never shown to anyone else (rivals can still take it, as they can any land), and only you can see your zones. Land is also hidden for 50 to 150 m beyond each zone's edge, a distance that varies around it, so the map doesn't show the zone's outline or where you went in and out.</p>
-
-    <h2>What we store privately</h2>
-    <ul>
-        <li><b>Your account:</b> your email address and, if you sign in with Google or Apple, the name on that account. The game needs these to work. They're stored encrypted with the game's key and never shown to other players.</li>
-        <li><b>Your zip code:</b> the home zip code you give when you sign up (or change in Profile). We're opening the game a few places at a time, so it decides whether a new account can sign up yet; after that it never limits where you play. It's stored encrypted with your account details and never shown to other players. To show organisers zip code outlines and check where quests are, the admin page and the game's servers ask the US Census Bureau's public map service about map positions and zip codes, never about you.</li>
-        <li><b>Your location while you record:</b> the app uses your location only while you're recording an activity, including with the screen off if you're using the iPhone or Android app. Your recorded routes can be read only by you and the game's server, which uses them to work out the land you claimed.</li>
-        <li><b>Your privacy zones:</b> stored where only the game's server can read them, and shown only to you. The security log records that you changed them, not where they are.</li>
-        <li><b>How each piece of land was won</b> (when the activity started and finished, and which device recorded it), so disputed claims can be checked. Only the game's server and, for a stated reason, the organisers can see it.</li>
-        <li><b>Security records:</b> when you sign in and use the game, we record what happened, with your IP address and device type, so that cheating and misuse can be investigated. The personal parts of these records (your nickname, IP address, device, email, routes) are encrypted with a key of your own.</li>
-        <li><b>GPX files and Strava</b> (website only): if you upload a GPX file or connect Strava, the route is used in the same way as a recorded one. Strava access is read-only and stored encrypted; you can disconnect at any time.</li>
-    </ul>
-    <p>Encrypted personal data can only be read by the game's organisers for a stated reason (for example, investigating a reported cheat), after confirming with a passkey. Every time they do, it's recorded.</p>
-
-    <h2>Your private details</h2>
-    <p>On your Profile you can add private details such as your date of birth, age, gender identity, address and phone number. These are <b>encrypted on your own device</b> with a passphrase only you know, before they're stored. Nobody else can read them: not other players, not the organisers, and not the game's own servers. Organisers can see which details you've filled in, but never what they say.</p>
-    <p>You choose, for each detail, whether to keep it to yourself, share it with your teammates (it's encrypted separately for each of them, and they lose access if they or you leave the team), or share it with all players (it then appears on your public profile). If you lose both your passphrase and your recovery code, nobody can recover these details, but you can clear them and start again.</p>
-    <p>Your public profile (a short description and your pronouns) is visible to everyone signed in to the game.</p>
-
-    <h2>What we don't do</h2>
-    <ul>
-        <li>No advertising, and no selling or sharing of your data with advertisers or data brokers.</li>
-        <li>No tracking across other apps or websites.</li>
-        <li>No location tracking when you aren't recording.</li>
+        <li><b>Encrypted connections:</b> everything between your device and the game travels over HTTPS.</li>
+        <li><b>Trusted sign-in:</b> you sign in with Google, Apple or an email address you've confirmed, through Google's Firebase Authentication. The game never sees your Google or Apple password.</li>
+        <li><b>Passkeys:</b> organisers confirm every sensitive action with a passkey, and you can use one to unlock your private details.</li>
     </ul>
 
-    <h2>Where it's kept</h2>
-    <p>The game runs on Google Firebase and Google Cloud, in the United States (us-central1). Google processes the data on our behalf. Sign-in uses Google's Firebase Authentication and, if you choose them, Google or Apple sign-in.</p>
-
-    <h2>How long we keep it</h2>
+    <h2>Your personal details</h2>
     <ul>
-        <li>Your account, routes, territory and results: until you delete your account.</li>
-        <li>Security records: kept so misuse can be investigated, in a form that can't be changed afterwards. Their personal parts stay encrypted throughout. Once you delete your account, each record keeps only a short description (for example "Territory claim"), and the rest can only be unlocked with your key file. <!-- DRAFT: no retention period is enforced yet; set one (e.g. 365 days) and state it here --></li>
+        <li><b>Sealed by default:</b> your email, real name, zip code and device details are encrypted with a key held in Google Cloud Key Management Service. Only one locked-down part of the server can open them, and only after an organiser confirms with a passkey and gives a reason. Every time, it's recorded.</li>
+        <li><b>Private details only you can open:</b> details you choose to keep private are encrypted on your own device, using your browser or phone's built-in encryption, before they're stored. Only your passphrase, recovery code or passkey can open them.</li>
     </ul>
 
-    <h2>Deleting your account</h2>
-    <p>In the game, open <b>Profile → Delete your account</b>. The game shows what will be deleted and asks you to confirm. Once you do, everything of yours is removed from the game's servers straight away: your nickname, email, real name and zip code, every route and all your location data (including privacy zones), your territory (it goes back on the map) and private land, your quest entries, check-ins, results, points and patches, your devices, private details and Strava connection, and your sign-in account. Nothing can be recovered afterwards.</p>
-    <p>Finished quests keep their results, with you shown as a former player; quests still running drop your points. The security records stay in place, because they can't be changed, but only a short description of each is left readable. The rest is locked with a key of your own: the game's copy of it is destroyed, so only you can unlock those records, with the key file in your downloaded data, and only if you send it to the organisers.</p>
-    <h2>Downloading your data</h2>
-    <p>In the game, open <b>Profile → Download my data</b> (also offered before you delete your account). You get a readable copy of everything the game holds on you, including your security records and your key file. Keep it safe.</p>
+    <h2>Your location</h2>
+    <ul>
+        <li><b>Privacy zones:</b> you can hide areas such as home or work. Land you claim there counts for you but isn't shown, and each zone's edge is irregular, so the map doesn't show where it is.</li>
+        <li><b>Hidden starts and finishes:</b> the way to your first loop and back from your last is never shown.</li>
+        <li><b>Your choice whether to show you're out:</b> other players only see that you're out right now if you choose to show it.</li>
+    </ul>
 
-    <h2>Children</h2>
-    <p>The game isn't intended for children under 13, and we don't knowingly collect their data.</p>
+    <h2>How the game is run</h2>
+    <ul>
+        <li><b>The server decides:</b> claims, scores and quests are worked out on the game's server, and database security rules limit what each account can read or change.</li>
+        <li><b>Tamper-evident records:</b> security records are linked into a chain that shows if any of them is changed, and copies are kept in locked storage. Their personal parts are encrypted with a key of your own.</li>
+        <li><b>Signed activities:</b> your device signs the activities it records, so nobody else can send them as yours.</li>
+        <li><b>Where your data lives:</b> on Google Cloud, in the United States.</li>
+        <li><b>No ads and no trackers:</b> the game has no advertising, analytics or tracking code. Map images come from OpenFreeMap (or OpenStreetMap), which sees your internet address and the part of the map you're viewing, but not who you are.</li>
+    </ul>
+
+    <h2>Your controls</h2>
+    <ul>
+        <li><b>Download my data</b> (Profile): a readable copy of everything the game holds on you.</li>
+        <li><b>Delete your account</b> (Profile): removes your data from the game straight away.</li>
+    </ul>
 
     <h2>Contact</h2>
-    <p>Questions, or a request to see or delete your data: <b>[contact email]</b>.</p>
+    <p>Questions about your privacy: <a href="mailto:bouncybrit@gmail.com">bouncybrit@gmail.com</a>.</p>
 
     <h2>Changes</h2>
-    <p>If this policy changes, the date at the top changes too, and significant changes will be announced in the game.</p>
+    <p>If this policy changes, the date at the top changes too.</p>
 </main>
 </body>
 </html>

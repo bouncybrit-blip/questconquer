@@ -5,7 +5,7 @@ each a package with its own API, so they can be reused in other projects. The ap
 over them.
 
 Pictures of everything below: [architecture-diagrams.md](architecture-diagrams.md) (Mermaid, drawn
-by GitHub) and [architecture.html](architecture.html) (open it in a browser).
+by GitHub) and [architecture.html](../apps/web/public/architecture.html) (served at https://patchquest.site/architecture.html) (open it in a browser).
 
 ```
 apps/web                  the game, the admin page, tester sign-up and feedback pages (Vite);
