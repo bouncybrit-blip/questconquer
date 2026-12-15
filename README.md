@@ -95,6 +95,7 @@ Project settings.)
 ## Branches
 
 ```
+main                      → production (patchquest-97bb2, patchquest.site): the live game
 qa                        → QA (invited testers)
 └── develop               → dev (questconquer-dev): the shared test environment
     └── feature/…, fix/…  one short-lived branch per piece of work
@@ -102,6 +103,10 @@ qa                        → QA (invited testers)
 
 - Work happens on a feature branch; finished pieces merge into `develop`, which is what runs on
   the dev site. When `develop` is ready for testers it merges into `qa` and is deployed to QA.
+- **A release** is `develop` (once it's been tried on QA) merged into `main`. Deploy production
+  from `main` only: `git switch main && git merge --no-ff develop`, then
+  `npm run deploy -- --project prod`. The iPhone app for the App Store is built from `main` by
+  Codemagic's `ios-appstore` workflow (`APP_ENV=prod`); it refuses any other branch.
 - Only `develop` deploys **server functions and rules** to dev (there is one copy of each per
   project). Feature branches test server changes locally first.
 - Feature branches can test **website** changes on their own preview link without replacing the

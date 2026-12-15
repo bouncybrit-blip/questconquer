@@ -477,7 +477,8 @@ Apps and platform
   engine, territory game, platform: audit log, alerts, PII vault); Cloud Firestore; Cloud KMS
 - Environments: dev (questconquer-dev, develop branch) and QA (territory-conquest-a668b, qa
   branch, invited testers). Production: patchquest-97bb2 (alias prod, patchquest.site; created
-  14 Dec, security setup done, nothing deployed yet)
+  14 Dec, first deployed 15 Dec). Releases: develop merged into the main branch, deployed with
+  --project prod; Codemagic's ios-appstore builds the App Store app from main
 - Testers: a public sign-up page, a feedback page, and a Feedback tab for organisers
 - Details: docs/architecture.md, docs/quest-engine.md, docs/ios-app.md, docs/android-app.md,
   docs/security-assessment.md
