@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Patch Quest Architecture</title>
-<!-- Made from docs/architecture-diagrams.md and docs/architecture.md (19 Nov 2026). Open in a browser;
+<!-- Made from docs/architecture-diagrams.md and docs/architecture.md (updated 15 Dec 2026). Served at
+     https://patchquest.site/architecture.html (linked from the privacy policy);
      the diagrams are drawn by Mermaid, loaded from jsDelivr. -->
 <style>
   :root {
@@ -62,7 +63,7 @@
 <body>
 <header>
   <h1>Patch Quest architecture</h1>
-  <p>What is built today (19 Nov 2026), drawn from the code, and what the plan would add.</p>
+  <p>What is built today (15 Dec 2026), drawn from the code, and what the plan would add. The source code is on <a href="https://github.com/bouncybrit-blip/questconquer">GitHub</a>.</p>
 </header>
 <nav><div class="tabs" role="tablist">
   <button role="tab" data-tab="system" aria-selected="true">Whole system</button>
@@ -110,7 +111,7 @@
         Server[&quot;createGameServer&lt;br/&gt;the engines&#x27; services, wired together&quot;]
     end
 
-    subgraph Firebase[&quot;Firebase: dev and QA projects&quot;]
+    subgraph Firebase[&quot;Firebase on Google Cloud (US): dev, QA and production (patchquest.site)&quot;]
         direction LR
         Hosting[&quot;Hosting&quot;]
         Auth[&quot;Auth&quot;]
@@ -119,10 +120,12 @@
         Bucket[(&quot;Audit bucket&lt;br/&gt;locked copy&quot;)]
     end
 
-    Strava([&quot;Strava&quot;])
+    Strava([&quot;Strava&lt;br/&gt;dev only&quot;])
+    Maps([&quot;OpenFreeMap&lt;br/&gt;map tiles&quot;])
     Mail([&quot;SMTP mail&lt;br/&gt;tester feedback emails&quot;])
 
     Devices --&gt; App
+    App -.-&gt;|&quot;map images only&quot;| Maps
     IOS -.-&gt; Native
     Android -.-&gt; Native
     Pages --&gt; Services --&gt; SDKs
@@ -177,22 +180,22 @@
     <div class="diagram fit"><pre class="mermaid">flowchart LR
     subgraph IDENTITY[&quot;packages/identity&quot;]
         direction TB
-        I_API[&quot;&lt;b&gt;identity_v1&lt;/b&gt;&lt;br/&gt;profile.* checkIn, setNickname, setPublic, share, delete&lt;br/&gt;team.* create, join, leave, invite, cancelInvite, respond,&lt;br/&gt;remove, makeCaptain, setPolicy, dissolve, admin*&lt;br/&gt;passkey.* · stepUp.* · device.* · privacy.* · presence.*&lt;br/&gt;player.* review, suspend, setVerified… · account.* · organiser.*&quot;]
+        I_API[&quot;&lt;b&gt;identity_v1&lt;/b&gt;&lt;br/&gt;profile.* checkIn, setZip, setNickname, setPublic, share, delete&lt;br/&gt;area.* save, remove (zip code areas)&lt;br/&gt;team.* create, join, leave, invite, cancelInvite, respond,&lt;br/&gt;remove, makeCaptain, setPolicy, dissolve, admin*&lt;br/&gt;passkey.* · stepUp.* · device.* · privacy.* · presence.*&lt;br/&gt;player.* review, suspend, setVerified… · account.* · organiser.*&quot;]
         I_SVC[&quot;createIdentityService&lt;br/&gt;getPlayer · addTotals · requireOrganiser&lt;br/&gt;isSuspended · privacyZones · verifyActivitySignature&lt;br/&gt;hooks: onAccountDelete · onPlayerFile · onTeamJoined&quot;]
         I_RULES[&quot;rules: names.js (wording) · teams.js&lt;br/&gt;organiser-roles.js · private-vault.js (device encryption)&quot;]
-        I_DB[(&quot;players · identityPrivate · teams · invites&lt;br/&gt;admins · passkeys · stepUpGrants · privacyZones&lt;br/&gt;presence · suspensions · verifiedAccounts&quot;)]
+        I_DB[(&quot;players · identityPrivate · teams · invites&lt;br/&gt;admins · passkeys · stepUpGrants · privacyZones&lt;br/&gt;presence · suspensions · verifiedAccounts&lt;br/&gt;signupHolds · areas · visits&quot;)]
         I_API --&gt; I_SVC --&gt; I_DB
         I_RULES -.-&gt; I_SVC
     end
 
     subgraph QUEST[&quot;packages/quest-engine&quot;]
         direction TB
-        Q_API[&quot;&lt;b&gt;quests_v1&lt;/b&gt;&lt;br/&gt;entry.enter · entry.withdraw&lt;br/&gt;teamQuest.create · teamQuest.cancel&quot;]
+        Q_API[&quot;&lt;b&gt;quests_v1&lt;/b&gt;&lt;br/&gt;entry.enter · entry.withdraw&lt;br/&gt;quest.save · quest.end · quest.remove&lt;br/&gt;teamQuest.create · teamQuest.cancel&lt;br/&gt;steps.* define, take, assign, release,&lt;br/&gt;answer, checkIn, secrets&quot;]
         P_API[&quot;&lt;b&gt;patches_v1&lt;/b&gt;&lt;br/&gt;patch.award · patch.remove&lt;br/&gt;(organisers, by hand)&quot;]
         Q_SVC[&quot;createQuestService&lt;br/&gt;evaluateAll (every 5 min) · recordEvents&lt;br/&gt;allQuests&quot;]
         P_SVC[&quot;createPatchService&lt;br/&gt;award · forget&quot;]
-        Q_RULES[&quot;rules: quest-rules.js (metrics, goals, validate,&lt;br/&gt;registerMetrics)&lt;br/&gt;team-quests.js · patches.js&quot;]
-        Q_DB[(&quot;quests · entries · questEvents&lt;br/&gt;points · questOutcomes · patches&quot;)]
+        Q_RULES[&quot;rules: quest-rules.js (metrics, goals, validate,&lt;br/&gt;registerMetrics)&lt;br/&gt;team-quests.js · patches.js · steps.js&quot;]
+        Q_DB[(&quot;quests · entries · questEvents · questSteps&lt;br/&gt;points · questOutcomes · questResults · patches&quot;)]
         Q_API --&gt; Q_SVC --&gt; Q_DB
         P_API --&gt; P_SVC --&gt; Q_DB
         Q_RULES -.-&gt; Q_SVC
@@ -214,7 +217,7 @@
     subgraph PLATFORM[&quot;packages/platform&quot;]
         direction TB
         A_API[&quot;&lt;b&gt;audit_v1&lt;/b&gt;&lt;br/&gt;log.page · client.report&lt;br/&gt;client.key&quot;]
-        PII_API[&quot;&lt;b&gt;pii_v1&lt;/b&gt; (runs as pii-reveal)&lt;br/&gt;reveal · appLog.open&quot;]
+        PII_API[&quot;&lt;b&gt;pii_v1&lt;/b&gt; (runs as pii-reveal)&lt;br/&gt;reveal · appLog.open&lt;br/&gt;myData.download · formerPlayer.open&quot;]
         AL_API[&quot;&lt;b&gt;alerts_v1&lt;/b&gt;&lt;br/&gt;alert.update&quot;]
         F_API[&quot;&lt;b&gt;feedback_v1&lt;/b&gt; (public)&lt;br/&gt;tester.signUp · run.get&lt;br/&gt;response.submit&quot;]
         KIT[&quot;api.js: defineApi · toCallable · guardApi&lt;br/&gt;rate-limit.js · change-intents.js&lt;br/&gt;content-rules.js · sealed-log.js&quot;]
@@ -222,7 +225,7 @@
         AL_SVC[&quot;createAlertService&lt;br/&gt;raise · aboutPlayer&quot;]
         F_SVC[&quot;createFeedbackService&lt;br/&gt;testers, runs, emails&quot;]
         VAULT[&quot;vault.js&lt;br/&gt;KMS-sealed personal data&quot;]
-        P_DB[(&quot;events · auditChain · appLogs · alerts&lt;br/&gt;testers · testerRuns · testerFeedback&lt;br/&gt;+ audit bucket&quot;)]
+        P_DB[(&quot;events · auditChain · auditKeys · appLogs · alerts&lt;br/&gt;testers · testerRuns · testerFeedback&lt;br/&gt;+ audit bucket&quot;)]
         A_API --&gt; A_SVC
         PII_API --&gt; A_SVC
         AL_API --&gt; AL_SVC
@@ -256,12 +259,12 @@
     <div class="table-wrap"><table>
       <thead><tr><th>Function</th><th>Engine</th><th>Operations</th><th>Who</th></tr></thead>
       <tbody>
-        <tr><td><code>identity_v1</code></td><td>identity</td><td><span class="chip">profile.checkIn</span> <span class="chip">profile.setNickname</span> <span class="chip">profile.setPublic</span> <span class="chip">profile.share</span> <span class="chip">profile.delete</span> <span class="chip">team.create</span> <span class="chip">team.join</span> <span class="chip">team.leave</span> <span class="chip">team.invite</span> <span class="chip">team.cancelInvite</span> <span class="chip">team.respond</span> <span class="chip">team.remove</span> <span class="chip">team.makeCaptain</span> <span class="chip">team.setPolicy</span> <span class="chip">team.dissolve</span> <span class="chip">team.adminCreate</span> <span class="chip">team.adminDissolve</span> <span class="chip">team.adminSetPaid</span> <span class="chip">passkey.list</span> <span class="chip">passkey.registerOptions</span> <span class="chip">passkey.register</span> <span class="chip">passkey.remove</span> <span class="chip">stepUp.options</span> <span class="chip">stepUp.verify</span> <span class="chip">device.register</span> <span class="chip">device.list</span> <span class="chip">device.rename</span> <span class="chip">device.retire</span> <span class="chip">privacy.zones</span> <span class="chip">privacy.setZones</span> <span class="chip">presence.update</span> <span class="chip">presence.setVisibility</span> <span class="chip">account.status</span> <span class="chip">account.appeal</span> <span class="chip">player.review</span> <span class="chip">player.suspend</span> <span class="chip">player.unsuspend</span> <span class="chip">player.emailStatus</span> <span class="chip">player.setVerified</span> <span class="chip">player.appealReply</span> <span class="chip">organiser.status</span> <span class="chip">organiser.list</span> <span class="chip">organiser.set</span> <span class="chip">organiser.remove</span> <span class="chip">organiser.openEnrolment</span></td><td>players; <code>player.*</code>, <code>organiser.*</code> and <code>team.admin*</code> organisers</td></tr>
-        <tr><td><code>quests_v1</code></td><td>quest-engine</td><td><span class="chip">entry.enter</span> <span class="chip">entry.withdraw</span> <span class="chip">teamQuest.create</span> <span class="chip">teamQuest.cancel</span></td><td>players; <code>teamQuest.*</code> captains</td></tr>
+        <tr><td><code>identity_v1</code></td><td>identity</td><td><span class="chip">profile.checkIn</span> <span class="chip">profile.setZip</span> <span class="chip">profile.setNickname</span> <span class="chip">profile.setPublic</span> <span class="chip">profile.share</span> <span class="chip">profile.delete</span> <span class="chip">team.create</span> <span class="chip">team.join</span> <span class="chip">team.leave</span> <span class="chip">team.invite</span> <span class="chip">team.cancelInvite</span> <span class="chip">team.respond</span> <span class="chip">team.remove</span> <span class="chip">team.makeCaptain</span> <span class="chip">team.setPolicy</span> <span class="chip">team.dissolve</span> <span class="chip">team.adminCreate</span> <span class="chip">team.adminDissolve</span> <span class="chip">team.adminSetPaid</span> <span class="chip">passkey.list</span> <span class="chip">passkey.registerOptions</span> <span class="chip">passkey.register</span> <span class="chip">passkey.remove</span> <span class="chip">stepUp.options</span> <span class="chip">stepUp.verify</span> <span class="chip">device.register</span> <span class="chip">device.list</span> <span class="chip">device.rename</span> <span class="chip">device.retire</span> <span class="chip">privacy.zones</span> <span class="chip">privacy.setZones</span> <span class="chip">presence.update</span> <span class="chip">presence.setVisibility</span> <span class="chip">account.status</span> <span class="chip">account.appeal</span> <span class="chip">player.review</span> <span class="chip">player.suspend</span> <span class="chip">player.unsuspend</span> <span class="chip">player.emailStatus</span> <span class="chip">player.setVerified</span> <span class="chip">player.appealReply</span> <span class="chip">organiser.status</span> <span class="chip">organiser.list</span> <span class="chip">organiser.set</span> <span class="chip">organiser.remove</span> <span class="chip">organiser.openEnrolment</span> <span class="chip">area.save</span> <span class="chip">area.remove</span></td><td>players; <code>player.*</code>, <code>organiser.*</code> and <code>team.admin*</code> organisers</td></tr>
+        <tr><td><code>quests_v1</code></td><td>quest-engine</td><td><span class="chip">entry.enter</span> <span class="chip">entry.withdraw</span> <span class="chip">quest.save</span> <span class="chip">quest.end</span> <span class="chip">quest.remove</span> <span class="chip">teamQuest.create</span> <span class="chip">teamQuest.cancel</span> <span class="chip">steps.define</span> <span class="chip">steps.secrets</span> <span class="chip">steps.take</span> <span class="chip">steps.assign</span> <span class="chip">steps.release</span> <span class="chip">steps.answer</span> <span class="chip">steps.checkIn</span></td><td>players; <code>teamQuest.*</code> captains; <code>quest.*</code>, <code>steps.define</code> and <code>steps.secrets</code> organisers</td></tr>
         <tr><td><code>patches_v1</code></td><td>quest-engine</td><td><span class="chip">patch.award</span> <span class="chip">patch.remove</span></td><td>organisers (the game awards the rest itself)</td></tr>
         <tr><td><code>strava_v1</code></td><td>territory</td><td><span class="chip">connect.start</span> <span class="chip">connect.finish</span> <span class="chip">status</span> <span class="chip">disconnect</span> <span class="chip">activities.list</span> <span class="chip">activities.route</span> <span class="chip">activities.import</span></td><td>players; only where Strava is set up (dev)</td></tr>
         <tr><td><code>audit_v1</code></td><td>platform</td><td><span class="chip">log.page</span> <span class="chip">client.report</span> <span class="chip">client.key</span></td><td><code>log.page</code> organisers; reports any player</td></tr>
-        <tr><td><code>pii_v1</code></td><td>platform</td><td><span class="chip">reveal</span> <span class="chip">appLog.open</span></td><td>organisers with a passkey grant and a reason; runs as <code>pii-reveal</code></td></tr>
+        <tr><td><code>pii_v1</code></td><td>platform</td><td><span class="chip">reveal</span> <span class="chip">appLog.open</span> <span class="chip">formerPlayer.open</span> <span class="chip">myData.download</span></td><td>organisers with a passkey grant and a reason; <code>myData.download</code> the player, for their own data; runs as <code>pii-reveal</code></td></tr>
         <tr><td><code>alerts_v1</code></td><td>platform</td><td><span class="chip">alert.update</span></td><td>organisers</td></tr>
         <tr><td><code>feedback_v1</code></td><td>platform</td><td><span class="chip">tester.signUp</span> <span class="chip">run.get</span> <span class="chip">response.submit</span></td><td>public (tester pages); no App Check</td></tr>
       </tbody>
@@ -274,7 +277,7 @@
         <tr><td><code>finishStaleSessions</code></td><td>every 15 min</td><td>one-off conversions, abandoned and unprocessed activities, runoffs, old rate-limit counters</td></tr>
         <tr><td><code>evaluateQuests</code></td><td>every 5 min</td><td>quest standings, points, outcomes and quest patches</td></tr>
         <tr><td><code>sealAuditLog</code></td><td>every 5 min</td><td>hash-chains new audit events and copies them to the locked bucket</td></tr>
-        <tr><td><code>audit*Changes</code></td><td>writes to quests, settings, players, admins, passkeys, verifiedAccounts, suspensions</td><td>records direct database edits with who made them</td></tr>
+        <tr><td><code>audit*Changes</code></td><td>writes to quests, settings, players, admins, passkeys, verifiedAccounts, suspensions, signupHolds, areas</td><td>records direct database edits with who made them</td></tr>
       </tbody>
     </table></div>
   </section>
@@ -353,10 +356,10 @@
   <section id="planned">
     <h2>Planned</h2>
     <p class="intro">What the plan (section 3) would change in this architecture. None of it is built.</p>
-    <div class="table-wrap"><table><thead><tr><th>Area</th><th>Planned</th><th>Where it would go</th></tr></thead><tbody><tr><td>Server efficiency (batch 3, agreed)</td><td>Quest scoring loads only the records each metric needs, once per run; standings are written only when they change; the checks before each API call run side by side; game settings are read once per claim</td><td>quest service, <code>guardApi</code>, territory service</td></tr><tr><td>Scale (before a real launch)</td><td>Clients stop downloading every territory, ledger entry and activity; claims stop reading every territory, player and quest; recording stops starting a function every minute</td><td>client SDKs, territory service, sessions</td></tr><tr><td>Security (before a real launch)</td><td>Enforce App Check (needs reCAPTCHA Enterprise, Play Integrity and App Attest in both apps); GPS spoofing remains open; a Content-Security-Policy; lock the audit bucket&#x27;s retention</td><td><code>functions/src/index.js</code>, the apps, hosting</td></tr><tr><td>New quest types</td><td>Fox and hounds; spy quests (only the next marker shown; GPS, coded-message and QR-code versions, with the server handing out each marker); series of quests and tapestry quests</td><td>quest engine metrics, plus a game plugin</td></tr><tr><td>Rules</td><td>Relays, mass-start events, threads, and seeing the land each activity claimed</td><td>territory rules and service</td></tr><tr><td>Payments</td><td>Paid quest entry and captains&#x27; quests (each entry already has a <code>payment</code> record)</td><td>quest engine, a payment provider</td></tr><tr><td>Teams</td><td>Team chat, encrypted and sealed like personal data</td><td>likely a new engine or identity</td></tr><tr><td>Alerts</td><td>The &quot;since your last visit&quot; summary (team news, quest results) and push notifications</td><td>identity (<code>visits</code>), a push service</td></tr><tr><td>Imports</td><td>Apple Health, Health Connect and social connectors (routes only, no health data)</td><td>territory, like Strava</td></tr><tr><td>Audit</td><td>Choose which categories are audited; archive old events and recover them with the chain intact</td><td>audit service</td></tr><tr><td>REST</td><td>Serve the same APIs over HTTP (<code>toHttp</code>)</td><td>platform API kit</td></tr></tbody></table></div>
+    <div class="table-wrap"><table><thead><tr><th>Area</th><th>Planned</th><th>Where it would go</th></tr></thead><tbody><tr><td>Server efficiency (batch 3, agreed)</td><td>Quest scoring loads only the records each metric needs, once per run; standings are written only when they change; the checks before each API call run side by side; game settings are read once per claim</td><td>quest service, <code>guardApi</code>, territory service</td></tr><tr><td>Scale (before a real launch)</td><td>Clients stop downloading every territory, ledger entry and activity; claims stop reading every territory, player and quest; recording stops starting a function every minute</td><td>client SDKs, territory service, sessions</td></tr><tr><td>Security (before a real launch)</td><td>Enforce App Check (needs reCAPTCHA Enterprise, Play Integrity and App Attest in both apps); GPS spoofing remains open; a Content-Security-Policy; lock the audit bucket&#x27;s retention; passkeys in the phone apps (native, tied to patchquest.site)</td><td><code>functions/src/index.js</code>, the apps, hosting</td></tr><tr><td>New quest types</td><td>Fox and hounds; spy quests beyond the GPS version (coded-message and QR-code markers); series of quests and tapestry quests</td><td>quest engine metrics, plus a game plugin</td></tr><tr><td>Rules</td><td>Relays, mass-start events, threads, and seeing the land each activity claimed</td><td>territory rules and service</td></tr><tr><td>Payments</td><td>Paid quest entry and captains&#x27; quests (each entry already has a <code>payment</code> record)</td><td>quest engine, a payment provider</td></tr><tr><td>Teams</td><td>Team chat, encrypted and sealed like personal data</td><td>likely a new engine or identity</td></tr><tr><td>Alerts</td><td>The &quot;since your last visit&quot; summary (team news, quest results) and push notifications</td><td>identity (<code>visits</code>), a push service</td></tr><tr><td>Imports</td><td>Apple Health, Health Connect and social connectors (routes only, no health data)</td><td>territory, like Strava</td></tr><tr><td>Audit</td><td>Choose which categories are audited; archive old events and recover them with the chain intact</td><td>audit service</td></tr><tr><td>REST</td><td>Serve the same APIs over HTTP (<code>toHttp</code>)</td><td>platform API kit</td></tr></tbody></table></div>
   </section>
 </main>
-<footer>Source: docs/architecture.md and docs/architecture-diagrams.md in the repository.</footer>
+<footer>Source: docs/architecture.md and docs/architecture-diagrams.md in the <a href="https://github.com/bouncybrit-blip/questconquer">repository</a>.</footer>
 
 <script src="https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js"></script>
 <script>
