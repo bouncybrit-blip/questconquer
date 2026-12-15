@@ -55,8 +55,9 @@ function idb(action) {
 
 /**
  * @param {Object} deps - db, api; passkeys: false where WebAuthn can't reach the game's website
- *   address (the phone apps, until native passkeys with the launch domain); credentials and rpId
- *   for tests (default: the browser's, and this page's address)
+ *   address (the phone apps without native passkeys); credentials and rpId: the iPhone app's
+ *   native passkeys and the launch domain, or fakes in tests (default: the browser's, and this
+ *   page's address)
  */
 function createPrivateProfileClient({ db, api, passkeys: passkeysAllowed = true, credentials, rpId }) {
   const site = () => rpId || globalThis.location.hostname;

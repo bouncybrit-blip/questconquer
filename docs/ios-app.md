@@ -138,12 +138,17 @@ App Store review checks these. The ones marked done are built.
 - [ ] **Paid quest entry stays off** in the app. Apple requires in-app purchase for paid digital
   entry, and a contest with prizes needs legal advice (docs/quest-engine.md).
 - [ ] **Push notifications** for new quests: optional, later.
-- [ ] **Passkeys for private details in the app** (with the launch domain). The browser version has
-  them (identity `vault-passkey.js`); in the app the game isn't on a website address, so it needs:
-  - the launch domain's `apple-app-site-association` file listing the app under `webcredentials`
-    (done 15 Dec: `apps/web/public/.well-known/`, Team ID `4R83VKXPPV`, served once patchquest.site
-    is deployed), and the Associated Domains entitlement (`webcredentials:patchquest.site`) in the
-    app. Turn on Associated Domains for the App ID at developer.apple.com first, or signing fails;
-  - a native passkey plugin (iOS 18's passkey API gives the PRF secret), and the same on Android
-    (Credential Manager, with the domain's `assetlinks.json`);
-  - the private details client's `passkeys` option switched on in the app (it's off there now).
+- [x] **Passkeys for private details in the app** (built 15 Dec; to be tried on an iPhone). The
+  browser version has them (identity `vault-passkey.js`); in the app the game isn't on a website
+  address, so iOS is asked directly, for passkeys on patchquest.site:
+  - `apps/web/public/.well-known/apple-app-site-association` lists the app under `webcredentials`
+    (Team ID `4R83VKXPPV`; Apple's CDN has it), and `App.entitlements` has Associated Domains
+    (`webcredentials:patchquest.site`), turned on for the App ID at developer.apple.com.
+  - `VaultPasskeyPlugin.swift` (registered in `MainViewController.swift`) makes and uses the passkeys
+    with iOS 18's PRF extension. `apps/web/src/native-passkeys.js` makes it look like
+    `navigator.credentials`, so `vault-passkey.js` runs unchanged (tests/native-passkeys.test.js).
+  - Only production builds (`APP_ENV=prod`) switch them on (`APP_PASSKEY_SITE` in
+    `firebase-config.js`); QA and dev builds keep private-details passkeys to the browser. Before
+    iOS 18 the app says so and the passphrase still works.
+  - They're the same passkeys as on patchquest.site, shared through iCloud Keychain.
+  - Still to do: the same on Android (Credential Manager, with the domain's `assetlinks.json`).

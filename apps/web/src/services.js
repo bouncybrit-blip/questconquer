@@ -17,8 +17,8 @@ import { createIdentityClient } from '@questconquer/identity/client';
 import { createQuestClient } from '@questconquer/quest-engine/client';
 import { createTerritoryClient, createStravaClient } from '@questconquer/territory/client';
 import { installTerritoryQuests } from '@questconquer/territory';
-import { firebaseConfig, showEnvironmentBadge } from './firebase-config.js';
-import { isNative, nativeSignIn } from './native.js';
+import { firebaseConfig, showEnvironmentBadge, APP_PASSKEY_SITE } from './firebase-config.js';
+import { isNative, nativeSignIn, nativeVaultPasskeys } from './native.js';
 
 function safeStorage() {
   try {
@@ -54,7 +54,8 @@ export function createServices({ offline = false } = {}) {
 
   return {
     db,
-    identity: createIdentityClient({ firebase, db, auth, api: api('identity', 1), nativeSignIn: nativeSignIn(firebase) }),
+    identity: createIdentityClient({ firebase, db, auth, api: api('identity', 1), nativeSignIn: nativeSignIn(firebase),
+      vaultPasskeys: nativeVaultPasskeys(APP_PASSKEY_SITE) }),
     quests: createQuestClient({ db, api: api('quests', 1), patchApi: api('patches', 1) }),
     territory: createTerritoryClient({ db }),
     audit: createAuditClient({ api: api('audit', 1), piiApi: api('pii', 1), storage: safeStorage() }),

@@ -1127,8 +1127,9 @@ Limited public release (decided 28 Nov)
   server accepts passkeys from it (site-origins.js)
 - Still to do, the rest of the checklist: App Check (the map tile provider is done: OpenFreeMap,
   29 Nov), the domain's sign-in settings (authorised domain, Google and Apple redirect addresses),
-  native passkeys (apple-app-site-association made 15 Dec; still the app's entitlement and passkey
-  plugin, and Android's assetlinks), a support email, the App Store and Google Play listings (Google's 12-tester,
+  native passkeys (iPhone built 15 Dec: apple-app-site-association, the entitlement and the
+  VaultPasskey plugin, on production builds; to be tried on an iPhone. Android's assetlinks and
+  Credential Manager still to do), a support email, the App Store and Google Play listings (Google's 12-tester,
   14-day closed test first), the privacy policy's contact and legal review, and the security
   fixes before a launch
 

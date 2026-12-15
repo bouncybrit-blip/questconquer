@@ -7,5 +7,12 @@
 	<array>
 		<string>Default</string>
 	</array>
+	<!-- Passkeys for private details on the launch domain (VaultPasskeyPlugin.swift). The site's
+	     /.well-known/apple-app-site-association lists this app (Team ID 4R83VKXPPV); Associated
+	     Domains is turned on for the App ID at developer.apple.com -->
+	<key>com.apple.developer.associated-domains</key>
+	<array>
+		<string>webcredentials:patchquest.site</string>
+	</array>
 </dict>
 </plist>

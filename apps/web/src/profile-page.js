@@ -29,7 +29,8 @@ const PROVIDERS = { 'google.com': 'Google', 'apple.com': 'Apple', password: 'Ema
 /**
  * @param {Object} ctx
  *   identity: the identity client
- *   isNative(): in the phone apps (passkeys for private details are browser-only for now)
+ *   isNative(): in the phone apps (passkeys for private details: the live game's iPhone app on iOS 18
+ *   or later, otherwise browser-only)
  *   userId(), players() { uid: player }, teamOf(uid)
  *   drawZone() → { lat, lng, radiusM } | null, zonesChanged(zones)   for privacy zones on the map
  *   patchesOf(ownerType, id) → [patch]   for the player card
@@ -161,7 +162,7 @@ export function startProfile(ctx) {
         let add;
         if (passkeySupport === 'no') {
             add = ctx.isNative && ctx.isNative()
-                ? '<p class="quest-meta">Passkeys for private details work in the browser version of the game for now, not in the app.</p>'
+                ? '<p class="quest-meta">Passkeys for private details work in the browser version of the game, and in the Patch Quest iPhone app on iOS 18 or later.</p>'
                 : '<p class="quest-meta">This browser can\'t use passkeys for private details. Try a recent phone, or Chrome, Safari, Edge or Firefox.</p>';
         } else if (passkeyPass) {
             add = `<p class="quest-meta">Passphrase checked. Your device will ask you to make the passkey (with your fingerprint, face or screen lock).</p>

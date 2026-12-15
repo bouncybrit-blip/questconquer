@@ -14,8 +14,9 @@
  * this proves nothing to the server, it only unlocks data on the device.
  *
  * A passkey belongs to one website address (rpId), so each address (dev, QA, the launch domain)
- * needs its own. In the phone apps the game isn't on a website address, so they need native
- * passkey support with the launch domain (later).
+ * needs its own. In the phone apps the game isn't on a website address: the iPhone app passes its
+ * native passkeys in as `credentials` (apps/web/src/native-passkeys.js), for the launch domain.
+ * Such a credentials object can answer prfSupport() itself.
  */
 
 const random = n => globalThis.crypto.getRandomValues(new Uint8Array(n));
@@ -42,6 +43,7 @@ function friendly(error) {
 }
 
 async function prfSupport(credentials = browserCredentials()) {
+  if (credentials && typeof credentials.prfSupport === 'function') return credentials.prfSupport();
   const PKC = globalThis.PublicKeyCredential;
   if (!credentials || !PKC || globalThis.isSecureContext === false) return 'no';
   if (typeof PKC.getClientCapabilities === 'function') {

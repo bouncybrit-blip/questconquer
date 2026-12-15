@@ -57,6 +57,11 @@ export const firebaseConfig = FIREBASE_PROJECTS[FIREBASE_ENV];
 const STRAVA_PROJECTS = ['questconquer-dev'];
 export const STRAVA_ENABLED = STRAVA_PROJECTS.includes(firebaseConfig.projectId);
 
+// The website address the iPhone app's passkeys belong to: only the live game's (the app's Associated
+// Domains entitlement and the site's apple-app-site-association name patchquest.site). Test builds
+// of the app have none, so they keep passkeys for private details to the browser
+export const APP_PASSKEY_SITE = FIREBASE_ENV === 'prod' ? 'patchquest.site' : null;
+
 // The project's website (the iPhone app opens it for things only the website does, e.g. the admin page)
 export const SITE_URL = FIREBASE_ENV === 'prod' ? 'https://patchquest.site' : `https://${firebaseConfig.projectId}.web.app`;
 
