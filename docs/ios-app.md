@@ -92,7 +92,11 @@ Then, in App Store Connect (appstoreconnect.apple.com):
    - Team settings → Integrations → Developer Portal: add the API key from step 1, named
      **QuestConquer App Store Connect** (the name in `codemagic.yaml`).
    - Codemagic then creates the signing certificate and profile itself.
-   - Run `ios-testflight`: it builds, signs and uploads to TestFlight.
+   - Run `ios-testflight`: it builds, signs and uploads to TestFlight (on QA, for testers).
+5. **For the live game:** run `ios-appstore` on the `main` branch. It builds for production
+   (`APP_ENV=prod`, patchquest-97bb2, passkeys on patchquest.site) and uploads to TestFlight too,
+   since QA and live builds share the app; try it there, then submit that build for review in App
+   Store Connect. Any other branch stops at the first step.
 
 ### 4. TestFlight
 

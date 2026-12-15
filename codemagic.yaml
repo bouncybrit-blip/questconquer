@@ -3,12 +3,17 @@
 #
 #   ios-check        compiles the app for the iPhone simulator. No Apple account needed: run it to
 #                    check that the iOS project builds.
-#   ios-testflight   signed build, uploaded to TestFlight for testers. Needs the Apple Developer
-#                    Program, the app created in App Store Connect, and an App Store Connect API key
-#                    added to Codemagic (Team settings → Integrations) under the name used below.
+#   ios-testflight   signed build for testers, on QA, uploaded to TestFlight. Needs the Apple
+#                    Developer Program, the app created in App Store Connect, and an App Store
+#                    Connect API key added to Codemagic (Team settings → Integrations) under the
+#                    name used below.
+#   ios-appstore     the live game's release: signed, built from the main branch only, on the
+#                    production project (APP_ENV=prod: patchquest-97bb2, passkeys on
+#                    patchquest.site). Uploaded to TestFlight like any build; from there it's
+#                    submitted for App Store review by hand in App Store Connect.
 #
-# Both build the app's web part for QA (npm run build:app); set APP_ENV=dev to point a build at dev,
-# or APP_ENV=prod (the live game, patchquest-97bb2) for the App Store release.
+# ios-check and ios-testflight build the app's web part for QA (npm run build:app); set APP_ENV=dev
+# to point one at dev. The build also puts that project's sign-in files in place (native-config/).
 
 definitions:
   steps:
@@ -21,6 +26,33 @@ definitions:
     - &sync
       name: Copy it into the iOS project
       script: cd apps/web && npx cap sync ios
+    - &profiles
+      name: Use the signing profiles
+      script: xcode-project use-profiles --project apps/web/ios/App/App.xcodeproj
+    - &build_number
+      name: Next build number
+      # The first step that talks to App Store Connect. If Apple can't be read (an agreement
+      # waiting to be accepted, a revoked API key, the app missing), stop here with Apple's own
+      # message rather than carrying on as build 1 and failing at the upload, 20 minutes later.
+      # TestFlight already has builds, so "no builds yet" is no longer an expected answer.
+      # QA and live builds share the app, so they share the build numbers too.
+      script: |
+        ERRORS="${TMPDIR:-/tmp}/build-number-error.txt"
+        if ! ANSWER=$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APPLE_ID" 2>"$ERRORS"); then
+          echo "Couldn't get the latest TestFlight build number from App Store Connect. Apple said:"
+          cat "$ERRORS"
+          exit 1
+        fi
+        LATEST=$(echo "$ANSWER" | tr -d '[:space:]')
+        case "$LATEST" in
+          ''|*[!0-9]*) echo "App Store Connect gave an unexpected latest build number: '$ANSWER'"; exit 1 ;;
+        esac
+        NEXT=$((LATEST + 1))
+        sed -i '' "s/CURRENT_PROJECT_VERSION = [0-9]*;/CURRENT_PROJECT_VERSION = $NEXT;/" apps/web/ios/App/App.xcodeproj/project.pbxproj
+        echo "Latest TestFlight build $LATEST, so this is build $NEXT"
+    - &ipa
+      name: Build the signed app
+      script: xcode-project build-ipa --project apps/web/ios/App/App.xcodeproj --scheme App
 
 workflows:
   ios-check:
@@ -68,29 +100,46 @@ workflows:
       - *install
       - *web
       - *sync
-      - name: Use the signing profiles
-        script: xcode-project use-profiles --project apps/web/ios/App/App.xcodeproj
-      - name: Next build number
-        # The first step that talks to App Store Connect. If Apple can't be read (an agreement
-        # waiting to be accepted, a revoked API key, the app missing), stop here with Apple's own
-        # message rather than carrying on as build 1 and failing at the upload, 20 minutes later.
-        # TestFlight already has builds, so "no builds yet" is no longer an expected answer.
+      - *profiles
+      - *build_number
+      - *ipa
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true
+
+  ios-appstore:
+    name: iOS → App Store (the live game, from main)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    integrations:
+      app_store_connect: QuestConquer App Store Connect
+    environment:
+      node: 22
+      xcode: latest
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: net.thekellysite.questconquer
+      vars:
+        APP_ENV: prod
+        APP_STORE_APPLE_ID: "6824525342"
+    scripts:
+      - name: Only from main
+        # A release is what's on main: develop merged in when it's ready (README → Branches)
         script: |
-          ERRORS="${TMPDIR:-/tmp}/build-number-error.txt"
-          if ! ANSWER=$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APPLE_ID" 2>"$ERRORS"); then
-            echo "Couldn't get the latest TestFlight build number from App Store Connect. Apple said:"
-            cat "$ERRORS"
+          if [ "$CM_BRANCH" != "main" ]; then
+            echo "The live game's app is built from main, not $CM_BRANCH. Merge into main and build that."
             exit 1
           fi
-          LATEST=$(echo "$ANSWER" | tr -d '[:space:]')
-          case "$LATEST" in
-            ''|*[!0-9]*) echo "App Store Connect gave an unexpected latest build number: '$ANSWER'"; exit 1 ;;
-          esac
-          NEXT=$((LATEST + 1))
-          sed -i '' "s/CURRENT_PROJECT_VERSION = [0-9]*;/CURRENT_PROJECT_VERSION = $NEXT;/" apps/web/ios/App/App.xcodeproj/project.pbxproj
-          echo "Latest TestFlight build $LATEST, so this is build $NEXT"
-      - name: Build the signed app
-        script: xcode-project build-ipa --project apps/web/ios/App/App.xcodeproj --scheme App
+      - *install
+      - *web
+      - *sync
+      - *profiles
+      - *build_number
+      - *ipa
     artifacts:
       - build/ios/ipa/*.ipa
       - /tmp/xcodebuild_logs/*.log
