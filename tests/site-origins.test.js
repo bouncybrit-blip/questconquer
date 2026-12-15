@@ -5,12 +5,15 @@ import { describe, test, expect } from 'vitest';
 import { siteOrigins } from '../functions/src/site-origins.js';
 
 describe('the site addresses the server accepts', () => {
-  test('QA and the live game: only their own addresses', () => {
-    for (const project of ['territory-conquest-a668b', 'patch-quest-prod']) {
-      const origins = siteOrigins(project);
-      expect(origins).toEqual([`https://${project}.web.app`, `https://${project}.firebaseapp.com`]);
-      expect(origins.some(o => o.includes('localhost'))).toBe(false);
-    }
+  test('QA: only its own addresses', () => {
+    const project = 'territory-conquest-a668b';
+    expect(siteOrigins(project)).toEqual([`https://${project}.web.app`, `https://${project}.firebaseapp.com`]);
+  });
+
+  test('the live game: patchquest.site first (links point at it), then its Firebase addresses, never localhost', () => {
+    const origins = siteOrigins('patchquest-97bb2');
+    expect(origins).toEqual(['https://patchquest.site', 'https://patchquest-97bb2.web.app', 'https://patchquest-97bb2.firebaseapp.com']);
+    expect(origins.some(o => o.includes('localhost'))).toBe(false);
   });
 
   test('the development project and the emulator also accept local development', () => {
