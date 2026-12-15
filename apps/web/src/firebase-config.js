@@ -1,7 +1,19 @@
 // Firebase projects. These web configs are public by design; security comes from firestore.rules.
-// The QA site (for invited testers) uses the QA project. Everything else (the dev site, localhost)
-// uses the dev project, so development never touches testers' data. There is no production yet.
+// The live game (patchquest.site) uses the production project, the QA site (for invited testers) the
+// QA project. Everything else (the dev site, localhost) uses the dev project, so development never
+// touches players' or testers' data.
 const FIREBASE_PROJECTS = {
+  prod: {
+    apiKey: "AIzaSyBqwNey0hhPmQLxQv9h435UE9J2V2QJnnc",
+    // Sign-in runs on the game's own domain, so browsers that block other sites' storage (Safari)
+    // keep signing in. Its handler (https://patchquest.site/__/auth/handler) must be an authorised
+    // redirect address for Google and Apple sign-in
+    authDomain: "patchquest.site",
+    projectId: "patchquest-97bb2",
+    storageBucket: "patchquest-97bb2.firebasestorage.app",
+    messagingSenderId: "938882088810",
+    appId: "1:938882088810:web:2255587005e8c800e6af13"
+  },
   qa: {
     apiKey: "AIzaSyDMq8Vk3P3k7cDpk4RaZDYh4wMV1Vf7IGQ",
     authDomain: "territory-conquest-a668b.firebaseapp.com",
@@ -20,9 +32,11 @@ const FIREBASE_PROJECTS = {
   }
 };
 
+const PROD_HOSTS = ['patchquest.site', 'www.patchquest.site', 'patchquest-97bb2.web.app', 'patchquest-97bb2.firebaseapp.com'];
 const QA_HOSTS = ['territory-conquest-a668b.web.app', 'territory-conquest-a668b.firebaseapp.com'];
 
-// On your own computer, add ?env=qa to the address to look at QA (careful: it's testers' data).
+// On your own computer, add ?env=qa to the address to look at QA (careful: it's testers' data;
+// ?env=prod is players' data).
 // The iPhone app's address is always localhost, so its build says which project it uses
 // (VITE_FIREBASE_ENV, set by npm run build:app).
 export const FIREBASE_ENV = (() => {
@@ -31,6 +45,7 @@ export const FIREBASE_ENV = (() => {
   const local = ['localhost', '127.0.0.1'].includes(location.hostname);
   const requested = new URLSearchParams(location.search).get('env');
   if (local && FIREBASE_PROJECTS[requested]) return requested;
+  if (PROD_HOSTS.includes(location.hostname)) return 'prod';
   return QA_HOSTS.includes(location.hostname) ? 'qa' : 'dev';
 })();
 
@@ -43,10 +58,11 @@ const STRAVA_PROJECTS = ['questconquer-dev'];
 export const STRAVA_ENABLED = STRAVA_PROJECTS.includes(firebaseConfig.projectId);
 
 // The project's website (the iPhone app opens it for things only the website does, e.g. the admin page)
-export const SITE_URL = `https://${firebaseConfig.projectId}.web.app`;
+export const SITE_URL = FIREBASE_ENV === 'prod' ? 'https://patchquest.site' : `https://${firebaseConfig.projectId}.web.app`;
 
-// Every environment is a test version for now: say which one
+// The test versions say which one they are; the live game shows nothing
 export function showEnvironmentBadge() {
+  if (FIREBASE_ENV === 'prod') return;
   const qa = FIREBASE_ENV === 'qa';
   if (!qa) document.title = `[DEV] ${document.title}`;
   const badge = document.createElement('div');

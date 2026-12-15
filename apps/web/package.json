@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "build:app": "VITE_FIREBASE_ENV=${APP_ENV:-qa} vite build --outDir dist-app",
+    "build:app": "node scripts/native-env.mjs && VITE_FIREBASE_ENV=${APP_ENV:-qa} vite build --outDir dist-app",
     "ios:sync": "npm run build:app && cap sync ios",
     "ios:assets": "capacitor-assets generate --ios --iconBackgroundColor '#1e3a8a' --splashBackgroundColor '#120d09' && npm run splash:assets",
     "splash:assets": "node scripts/make-splash.mjs",

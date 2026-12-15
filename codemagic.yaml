@@ -7,7 +7,8 @@
 #                    Program, the app created in App Store Connect, and an App Store Connect API key
 #                    added to Codemagic (Team settings → Integrations) under the name used below.
 #
-# Both build the app's web part for QA (npm run build:app); set APP_ENV=dev to point a build at dev.
+# Both build the app's web part for QA (npm run build:app); set APP_ENV=dev to point a build at dev,
+# or APP_ENV=prod (the live game, patchquest-97bb2) for the App Store release.
 
 definitions:
   steps:

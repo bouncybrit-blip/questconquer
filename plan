@@ -476,7 +476,8 @@ Apps and platform
 - Server: Firebase Cloud Functions, organised as reusable engines with APIs (identity, quest
   engine, territory game, platform: audit log, alerts, PII vault); Cloud Firestore; Cloud KMS
 - Environments: dev (questconquer-dev, develop branch) and QA (territory-conquest-a668b, qa
-  branch, invited testers). No production yet
+  branch, invited testers). Production: patchquest-97bb2 (alias prod, patchquest.site; created
+  14 Dec, security setup done, nothing deployed yet)
 - Testers: a public sign-up page, a feedback page, and a Feedback tab for organisers
 - Details: docs/architecture.md, docs/quest-engine.md, docs/ios-app.md, docs/android-app.md,
   docs/security-assessment.md
@@ -1119,9 +1120,15 @@ Limited public release (decided 28 Nov)
     the zip codes in chosen areas). A new account is held until it gives its zip code; if
     sign-ups aren't open there, it can try again later or delete itself. Profile → Change zip
     code. The zip code is in the player's download and in what organisers can reveal
-- Still to do, the rest of the checklist: a production project, App Check (the map tile
-  provider is done: OpenFreeMap, 29 Nov), setting up the domain (patchquest.site, registered
-  4 Dec) and a support email, the App Store and Google Play listings (Google's 12-tester,
+- Production project (14 Dec): patchquest-97bb2, alias prod, database in nam5 like QA. KMS key,
+  pii-reveal account and audit bucket made (scripts/setup-security.mjs; retention 365 days, not
+  locked). patchquest.site points at its Hosting; www redirects to it. The app picks the project
+  from the address (or APP_ENV=prod for the phone apps), sign-in runs on patchquest.site, and the
+  server accepts passkeys from it (site-origins.js)
+- Still to do, the rest of the checklist: App Check (the map tile provider is done: OpenFreeMap,
+  29 Nov), the domain's sign-in settings (authorised domain, Google and Apple redirect addresses),
+  native passkeys (apple-app-site-association made 15 Dec; still the app's entitlement and passkey
+  plugin, and Android's assetlinks), a support email, the App Store and Google Play listings (Google's 12-tester,
   14-day closed test first), the privacy policy's contact and legal review, and the security
   fixes before a launch
 

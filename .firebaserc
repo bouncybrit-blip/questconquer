@@ -2,6 +2,7 @@
   "projects": {
     "default": "questconquer-dev",
     "qa": "territory-conquest-a668b",
-    "dev": "questconquer-dev"
+    "dev": "questconquer-dev",
+    "prod": "patchquest-97bb2"
   }
 }

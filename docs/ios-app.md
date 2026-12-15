@@ -7,7 +7,7 @@ project is `apps/web/ios/`.
 |---|---|
 | **Name on the Home Screen** | QuestConquer |
 | **Bundle ID** | `net.thekellysite.questconquer` (permanent once on the App Store) |
-| **Project it uses** | QA (`territory-conquest-a668b`); set `APP_ENV=dev` to build for dev |
+| **Project it uses** | QA (`territory-conquest-a668b`); set `APP_ENV=dev` to build for dev, `APP_ENV=prod` for the live game (`patchquest-97bb2`). The build also puts that project's sign-in config in place (`apps/web/native-config/`) |
 | **Built on** | Codemagic's Macs (`codemagic.yaml`): development happens on Linux |
 
 ## What's different in the app
@@ -138,8 +138,10 @@ App Store review checks these. The ones marked done are built.
 - [ ] **Push notifications** for new quests: optional, later.
 - [ ] **Passkeys for private details in the app** (with the launch domain). The browser version has
   them (identity `vault-passkey.js`); in the app the game isn't on a website address, so it needs:
-  - the launch domain's `apple-app-site-association` file listing the app under `webcredentials`,
-    and the Associated Domains entitlement (`webcredentials:<domain>`) in the app;
+  - the launch domain's `apple-app-site-association` file listing the app under `webcredentials`
+    (done 15 Dec: `apps/web/public/.well-known/`, Team ID `4R83VKXPPV`, served once patchquest.site
+    is deployed), and the Associated Domains entitlement (`webcredentials:patchquest.site`) in the
+    app. Turn on Associated Domains for the App ID at developer.apple.com first, or signing fails;
   - a native passkey plugin (iOS 18's passkey API gives the PRF secret), and the same on Android
     (Credential Manager, with the domain's `assetlinks.json`);
   - the private details client's `passkeys` option switched on in the app (it's off there now).
