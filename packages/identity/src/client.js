@@ -75,16 +75,21 @@ import { PRESENCE_TIMEOUT_MS } from './privacy.js';
  *   api: (op, payload) => Promise, for identity v1 (from createApiClient(...)('identity', 1))
  *   nativeSignIn: in an app, { google, apple: async () => Firebase credential } from the phone's own
  *                 sign-in screens (Google refuses sign-in inside an app's web view); null in a browser
+ *   vaultPasskeys: in an app that has native passkeys for its website address, { credentials, rpId }
+ *                 (credentials shaped like navigator.credentials); null otherwise
  */
-function createIdentityClient({ firebase, db, auth, api, nativeSignIn = null }) {
+function createIdentityClient({ firebase, db, auth, api, nativeSignIn = null, vaultPasskeys = null }) {
   const live = (query, onDocs, label) => query.onSnapshot((snapshot) => {
     const docs = [];
     snapshot.forEach(doc => docs.push({ id: doc.id, ...doc.data() }));
     onDocs(docs);
   }, error => console.error(`Failed to load ${label}:`, error));
 
-  // Passkeys for private details work in a browser; the phone apps need native passkeys (later)
-  const privateProfile = createPrivateProfileClient({ db, api, passkeys: !nativeSignIn });
+  // Passkeys for private details: the browser's own in a browser; in an app, only native passkeys
+  // tied to the game's website address (the iPhone app on the live game)
+  const privateProfile = vaultPasskeys
+    ? createPrivateProfileClient({ db, api, passkeys: true, credentials: vaultPasskeys.credentials, rpId: vaultPasskeys.rpId })
+    : createPrivateProfileClient({ db, api, passkeys: !nativeSignIn });
 
   // Sign-in is always to a real account. Anonymous accounts (from before logins) are never linked,
   // so whoever signs in on a device never takes over an earlier account left on it

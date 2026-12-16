@@ -19,6 +19,7 @@
  */
 
 import { Capacitor, registerPlugin } from '@capacitor/core';
+import { nativeCredentials } from './native-passkeys.js';
 import { Browser } from '@capacitor/browser';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
@@ -26,8 +27,19 @@ import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
 
 // The app's own native route recorder (ios/App/App/RouteRecorderPlugin.swift)
 const RouteRecorder = registerPlugin('RouteRecorder');
+// Passkeys for private details (ios/App/App/VaultPasskeyPlugin.swift), iPhone only
+const VaultPasskey = registerPlugin('VaultPasskey');
 
 export const isNative = () => Capacitor.isNativePlatform();
+
+/**
+ * Native passkeys for private details, for the identity client: { credentials, rpId } in the
+ * iPhone app when it has a website address for them (APP_PASSKEY_SITE), otherwise null
+ */
+export function nativeVaultPasskeys(rpId) {
+  if (!rpId || !Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'ios') return null;
+  return { credentials: nativeCredentials(VaultPasskey), rpId };
+}
 // 'ios', 'android' or 'web'
 export const platform = () => Capacitor.getPlatform();
 // How this device registers (identity device.register)

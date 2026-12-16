@@ -403,7 +403,9 @@ A player's profile has three tiers (`packages/identity/src/profile-fields.js`):
     - They're separate from organiser passkeys: user ID `vault:<uid>`, and the server never sees
       or checks them.
     - A passkey works on one website address: dev, QA and the launch domain each need their own.
-      Browsers only for now; the phone apps need native passkeys tied to the launch domain.
+      In the iPhone app (production builds, iOS 18 and later) they're native passkeys on
+      patchquest.site (`VaultPasskeyPlugin.swift`, `apps/web/src/native-passkeys.js`), the same ones
+      as on the website. Android still needs its own.
   - Each player has an ECDH P-256 key pair: the public key in `playerKeys/{uid}`, the private key
     wrapped by the data key.
   - The unlocked keys can be remembered on the device (IndexedDB, as non-exportable keys) and are
