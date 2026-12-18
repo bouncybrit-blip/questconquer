@@ -6,18 +6,22 @@
  *   engine.start()            off to the engine's sign-in page (authorization code with PKCE)
  *   await engine.finish()     back from it: true if this page load was its answer, and the player
  *                             is then signed in to Firebase (a custom token for their linked account)
- *   engine.canEnrolHere       passkeys belong to the engine's site: they're set up there only
  *   await engine.status()     → { linked, passkeys: [{ id, label, createdAt, lastUsedAt }] }
- *   await engine.enrol(label, grantId?)   set up a passkey for the signed-in player (a first one needs a
- *                             sign-in in the last 10 minutes; another one needs a 'passkey' grant)
+ *
+ * The engine's passkeys belong to its own site, and only its own pages ask for them: each of these
+ * opens its confirm page in a popup (call them straight from a click, before awaiting anything, or
+ * the browser may block the popup), and the answer comes back to this page alone.
+ *   await engine.enrol(label)  set up a passkey for the signed-in player (a first one needs a sign-in
+ *                             in the last 10 minutes; another one needs one they have, on that page)
  *   await engine.stepUp(purpose, target?) → { grantId, expiresAt }   the player's engine passkey, for one
  *                             purpose: organisers' checks go this way (the game's server takes the grant,
  *                             stepUp.redeem; packages/identity/src/client.js engineStepUp)
+ *   await engine.addPasskey(label, purpose) → { passkeyId, grantId }   a passkey for `purpose`: a new one,
+ *                             or one they have (organisers adopting one, passkey.adopt)
  *
  *   startEngineUi({ engine, $ })   the sign-in button and the Profile section
  */
 
-import { startRegistration, startAuthentication } from '@simplewebauthn/browser';
 
 const PENDING = 'identityEngineSignIn';
 const RETURN_QUERY = '?signin=identity-engine';
@@ -36,7 +40,7 @@ export function createEngineSignIn({ issuer, auth }) {
       body: body ? JSON.stringify(body) : undefined
     });
     const json = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error((json.error && json.error.message) || `Identity Engine: HTTP ${response.status}`);
+    if (!response.ok) throw Object.assign(new Error((json.error && json.error.message) || `Identity Engine: HTTP ${response.status}`), { details: (json.error && json.error.details) || null });
     return json;
   }
 
@@ -80,21 +84,37 @@ export function createEngineSignIn({ issuer, auth }) {
     return call(`${bridge}/status`, { token: await idToken() });
   }
 
-  async function enrol(label, grantId = null) {
-    const token = await idToken();
-    const { challengeId, options } = await call(`${issuer}/passkeys/registration-options`, { method: 'POST', body: grantId ? { grantId } : {}, token });
-    const response = await startRegistration({ optionsJSON: options });
-    return call(`${issuer}/passkeys/register`, { method: 'POST', body: { challengeId, response, label }, token });
+  // The engine's confirm page, in a popup: opened first (while the click still counts), then sent to
+  // the request this page pushed. Its answer is a message from the engine's site, for this request
+  function confirm(body) {
+    const popup = window.open('about:blank', 'identity-engine-confirm', 'popup,width=480,height=640');
+    if (!popup) return Promise.reject(new Error('Allow pop-ups for this site, then try again: your passkey is checked in a window of its own.'));
+    return new Promise((resolve, reject) => {
+      let requestId = null;
+      let watch = null;
+      const done = (error, result) => {
+        window.removeEventListener('message', onMessage);
+        clearInterval(watch);
+        if (error) { if (!popup.closed) popup.close(); reject(error); } else resolve(result);
+      };
+      function onMessage(event) {
+        if (event.origin !== site || !event.data || event.data.type !== 'identity-engine:confirm' || event.data.request !== requestId) return;
+        done(null, event.data.result);
+      }
+      window.addEventListener('message', onMessage);
+      watch = setInterval(() => { if (popup.closed) done(new Error('The passkey window was closed before it finished.')); }, 500);
+      idToken()
+        .then(token => call(`${issuer}/confirm/requests`, { method: 'POST', body, token }))
+        .then(({ requestId: id, url }) => { requestId = id; popup.location.href = url; })
+        .catch(error => done(error));
+    });
   }
 
-  async function stepUp(purpose, target = null) {
-    const token = await idToken();
-    const { challengeId, options } = await call(`${issuer}/step-up/options`, { method: 'POST', body: target ? { purpose, target } : { purpose }, token });
-    const response = await startAuthentication({ optionsJSON: options });
-    return call(`${issuer}/step-up/verify`, { method: 'POST', body: { challengeId, response, purpose }, token });
-  }
+  const stepUp = (purpose, target = null) => confirm(target ? { kind: 'step-up', purpose, target } : { kind: 'step-up', purpose });
+  const enrol = label => confirm({ kind: 'passkey', label });
+  const addPasskey = (label, purpose) => confirm({ kind: 'passkey', label, purpose, allowExisting: true });
 
-  return { start, finish, status, enrol, stepUp, canEnrolHere: location.origin === site, site };
+  return { start, finish, status, enrol, stepUp, addPasskey, site };
 }
 
 /**
@@ -121,8 +141,7 @@ export function startEngineUi({ engine, $, onError }) {
       status.textContent = linked && passkeys.length
         ? `Set up: ${passkeys.map(k => k.label).join(', ')}. Use "Sign in with a passkey" next time.`
         : 'Not set up yet.';
-      enrolBtn.hidden = !engine.canEnrolHere || (linked && passkeys.length > 0);
-      if (!engine.canEnrolHere && !(linked && passkeys.length)) say(`Passkeys belong to ${engine.site}: set one up there.`);
+      enrolBtn.hidden = linked && passkeys.length > 0;
     } catch (error) {
       status.textContent = 'Couldn\'t check.';
       say(error.message, 'error');

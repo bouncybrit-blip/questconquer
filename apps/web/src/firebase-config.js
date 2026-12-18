@@ -58,10 +58,10 @@ const STRAVA_PROJECTS = ['questconquer-dev'];
 export const STRAVA_ENABLED = STRAVA_PROJECTS.includes(firebaseConfig.projectId);
 
 // Identity Engine: passkey sign-in beside the usual ones (functions/src/identity-engine.js). Only the
-// development project runs it (the ie_v1 function), at its own website's /idp
+// development project runs it (the ie_v1 function), on a site of its own (firebase.identity-engine.json)
 const IDENTITY_ENGINE_PROJECTS = ['questconquer-dev'];
 export const IDENTITY_ENGINE_ISSUER = IDENTITY_ENGINE_PROJECTS.includes(firebaseConfig.projectId)
-  ? `https://${firebaseConfig.projectId}.web.app/idp` : null;
+  ? `https://${firebaseConfig.projectId}-id.web.app/idp` : null;
 
 // The website address the iPhone app's passkeys belong to: only the live game's (the app's Associated
 // Domains entitlement and the site's apple-app-site-association name patchquest.site). Test builds

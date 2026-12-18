@@ -87,14 +87,15 @@
  * removes them. The game keeps no key, only which of the organiser's engine passkeys an enrolment
  * approved (admins/{uid}.enginePasskeys). On the game's site:
  *   stepUp.redeem { grantId, purpose, target? } → { grantId, expiresAt }   the engine's grant for this
- *                                          purpose (made at /idp/step-up/verify from this same sign-in,
- *                                          with an approved passkey) becomes the game's grant or
- *                                          organiser session, exactly as stepUp.verify makes them
- *   passkey.adopt { grantId, approvedBy? } → { id }   approves the engine passkey that made grantId
- *                                          (purpose 'organiser') for organiser tools: while enrolment is
- *                                          open and within 10 minutes of signing in (as a first passkey
- *                                          always was), or with approvedBy, a 'passkey' grant from one
- *                                          already approved
+ *                                          purpose (made on the engine's own page from this same
+ *                                          sign-in, with an approved passkey) becomes the game's grant
+ *                                          or organiser session, exactly as stepUp.verify makes them
+ *   passkey.adopt { grantId } → { id, session: { expiresAt } }   approves the engine passkey that made
+ *                                          grantId (purpose 'organiser') for organiser tools, and opens
+ *                                          them: while enrolment is open and within 10 minutes of
+ *                                          signing in (as a first passkey always was), or for a new
+ *                                          passkey whose adding one already approved agreed to (the
+ *                                          engine's record of the grant: approvedBy)
  *   passkey.list / passkey.remove          the approved engine passkeys; removing one withdraws its
  *                                          approval (the engine keeps it for signing in)
  *   passkey.registerOptions / register, stepUp.options / verify   refused there (reason 'identity-engine')
@@ -1536,30 +1537,34 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
 
       // Approves an engine passkey for organiser tools: the passkey proves itself (an engine grant
       // for 'organiser'), and the game's rules for adding one apply, as they did to its own passkeys
-      'passkey.adopt': async ({ grantId, approvedBy }, context) => {
+      'passkey.adopt': async ({ grantId }, context) => {
         await requireAdminUser(context);
         if (!viaEngine(context)) throw new ApiError('failed-precondition', 'Identity Engine isn\'t used here', { reason: 'no-identity-engine' });
         const adminRef = db.collection('admins').doc(context.uid);
         const adminData = (await adminRef.get()).data();
         const approved = Array.isArray(adminData.enginePasskeys) ? adminData.enginePasskeys : [];
         const enrolling = millis(adminData.passkeyEnrolUntil) > Date.now();
-        if (!enrolling) {
-          // Another passkey: one already approved agrees
-          if (!approved.length || !(await checkGrant(approvedBy, context.uid, 'passkey'))) {
-            throw new ApiError('failed-precondition', approved.length ? 'Confirm with your passkey first' : 'Ask a super admin to open passkey enrolment for your account first',
-              { reason: approved.length ? 'step-up-required' : 'enrolment-closed' });
-          }
-        } else if (!context.token || !context.token.authTime || Date.now() - context.token.authTime > RECENT_SIGN_IN_MS) {
+        if (enrolling && (!context.token || !context.token.authTime || Date.now() - context.token.authTime > RECENT_SIGN_IN_MS)) {
           throw new ApiError('failed-precondition', 'Sign out and in again, then add your passkey within 10 minutes', { reason: 'recent-sign-in-required' });
+        }
+        if (!enrolling && !approved.length) {
+          throw new ApiError('failed-precondition', 'Ask a super admin to open passkey enrolment for your account first', { reason: 'enrolment-closed' });
         }
         const taken = await engineStepUp.takeGrant(context.uid, { grantId, purpose: 'organiser', target: null, authTime: (context.token && context.token.authTime) || null });
         if (!taken) throw new ApiError('permission-denied', 'Confirm with the passkey you\'re adding', { reason: 'step-up-required' });
+        // Outside enrolment, a passkey already approved here must have agreed to adding this one
+        if (!enrolling && !approved.includes(taken.passkeyId) && !approved.includes(taken.approvedBy)) {
+          throw new ApiError('permission-denied', 'Add the new passkey after confirming with one already set up for organiser tools', { reason: 'not-approved-by-organiser-passkey' });
+        }
         if (!approved.includes(taken.passkeyId)) {
           await changeIntents.expect('admins', context.uid);
           await adminRef.update({ enginePasskeys: [...approved, taken.passkeyId], ...(enrolling ? { passkeyEnrolUntil: FieldValue.delete() } : {}) });
-          await audit.log({ type: 'passkey_added', userId: context.uid, passkeyId: taken.passkeyId, via: 'identity-engine', firstPasskey: approved.length === 0, severity: 'high' }, context);
+          await audit.log({ type: 'passkey_added', userId: context.uid, passkeyId: taken.passkeyId, via: 'identity-engine', firstPasskey: approved.length === 0,
+            ...(taken.approvedBy ? { approvedBy: taken.approvedBy } : {}), severity: 'high' }, context);
         }
-        return { id: taken.passkeyId };
+        // The passkey just confirmed it's them: the organiser tools open with it
+        const { expiresAt } = await issueGrant(context, 'organiser', null, taken.passkeyId, { via: 'identity-engine', engineGrantId: taken.grantId });
+        return { id: taken.passkeyId, session: { expiresAt } };
       },
 
       'team.create': withPlayer(async (data, userId, player, log) => {

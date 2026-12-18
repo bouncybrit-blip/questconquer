@@ -126,6 +126,7 @@ const ieModule = IE_ISSUER ? await import('./identity-engine.js') : null;
 const ieService = ieModule ? ieModule.createIdentityEngineService({
   issuerUrl: IE_ISSUER,
   siteOrigins: SITE_ORIGINS,
+  formerSites: (process.env.IDENTITY_ENGINE_FORMER_SITES || '').split(',').filter(Boolean),
   db: getFirestore(),
   auth: getAuth(),
   kms: { client: kmsClient, keyVersion: `projects/${PROJECT}/locations/us-central1/keyRings/questconquer/cryptoKeys/identity-engine-signing/cryptoKeyVersions/1` },

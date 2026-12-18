@@ -111,9 +111,12 @@ $('gateEnrolForm').addEventListener('submit', async (e) => {
     button.disabled = true;
     showFormMessage($('gateError'), 'Follow your device\'s prompt…', '');
     try {
-        await identity.passkeys.add($('gateEnrolLabel').value.trim() || 'Passkey');
-        showFormMessage($('gateError'), 'Passkey added. Now confirm with it once more to open the organiser tools.', 'success');
-        await identity.organiser.start();
+        const added = await identity.passkeys.add($('gateEnrolLabel').value.trim() || 'Passkey');
+        // Through Identity Engine, adding it opened the tools too; otherwise confirm with it once more
+        if (!(added && added.session)) {
+            showFormMessage($('gateError'), 'Passkey added. Now confirm with it once more to open the organiser tools.', 'success');
+            await identity.organiser.start();
+        }
         await checkAccess();
     } catch (error) {
         showFormMessage($('gateError'), passkeyError(error), 'error');

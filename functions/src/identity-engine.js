@@ -1,8 +1,13 @@
 /**
  * Identity Engine as the game's sign-in, beside Firebase Auth (the development project only, for
  * now). The engine (the Identity Engine project, checked out beside this one) is an OpenID provider
- * with passkeys, a hash-chained audit log and keys anchored on a ledger. This file serves it under
- * the game's own site and connects it to Firebase Auth, which the database rules still rely on.
+ * with passkeys, a hash-chained audit log and keys anchored on a ledger. This file serves it on a
+ * site of its own (https://questconquer-dev-id.web.app/idp: a second Hosting site of the project,
+ * firebase.identity-engine.json), never the game's, and connects it to Firebase Auth, which the
+ * database rules still rely on. Its passkeys belong to its own site, and every prompt for them
+ * comes from its own pages: the game's pages ask for a check or a new passkey with a pushed request
+ * (POST /idp/confirm/requests, with the player's Firebase ID token) and open the engine's /confirm
+ * page in a popup, which sends the answer back to the game's page only.
  *
  *   /idp/**       the engine: its sign-in page, passkeys, /authorize, /token, discovery …
  *   /idp-app/**   the bridge between the engine and the game's Firebase accounts:
@@ -30,9 +35,12 @@
  * The engine's signing key is in Cloud KMS (scripts/setup-identity-engine.mjs).
  *
  * Firebase Hosting forwards only a cookie named __session to a function, so the engine's browser
- * session uses that name. Passkeys belong to the site the engine is served from (the issuer's
- * host), so they're set up and used there, not on localhost; localhost can still sign in by going
- * there and coming back.
+ * session uses that name. The game's pages (localhost too) reach the bridge and the pushed requests
+ * across sites (CORS, for the game's own addresses only).
+ *
+ * Moved from the game's own site: passkeys made there can't be used on the engine's site, so at
+ * start-up the engine retires any still registered for a former site (formerSites; on the ledger,
+ * audited), and people add new ones as if for the first time.
  */
 
 import { createIdentityProvider } from '@identity-engine/server';
@@ -50,6 +58,14 @@ export const STEP_UP_PURPOSES = {
   organiser: { ttlMs: 5 * MINUTE, once: true },              // opening the organiser tools
   pii: { ttlMs: 5 * MINUTE, once: true },                    // revealing a player's personal data
   review: { ttlMs: 5 * MINUTE, once: true, targeted: true }  // deciding one review
+};
+// What the engine's confirm page says for the game's purposes
+const PURPOSE_TEXT = {
+  organiser: 'Open the Patch Quest organiser tools',
+  pii: 'Reveal a player\'s personal details',
+  review: 'Review a player\'s record',
+  account: 'Change a player\'s account or organiser access',
+  passkey: 'Change your passkeys'
 };
 
 export const CLIENT_ID = 'questconquer-web';
@@ -80,7 +96,7 @@ const appError = (status, code, message) => jsonResponse({ error: { code, messag
 
 /**
  * @param {Object} deps
- *   issuerUrl: the engine's public URL, e.g. https://questconquer-dev.web.app/idp
+ *   issuerUrl: the engine's public URL, e.g. https://questconquer-dev-id.web.app/idp
  *   siteOrigins: the game's page addresses (site-origins.js); each may sign in and use the bridge
  *   db: Firestore (Admin SDK), or store: an engine Store (tests)
  *   auth: Firebase Admin Auth (verifyIdToken, createCustomToken)
@@ -88,10 +104,11 @@ const appError = (status, code, message) => jsonResponse({ error: { code, messag
  *   keys: ({ ledger, clock }) → its signing keys; a local key store if neither is given (tests only)
  *   ledger: if left out, one kept in the store (createStoreLedger)
  *   webauthn: { origins, rpName } (default: the issuer's own origin)
+ *   formerSites: relying party IDs the engine was served from before (their passkeys are retired)
  *   clock, logger
  */
 export function createIdentityEngineService({ issuerUrl, siteOrigins, db = null, store: givenStore = null, auth, kms = null, keys = null, ledger: givenLedger = null,
-  webauthn = null, clock = systemClock, logger = null }) {
+  webauthn = null, formerSites = [], clock = systemClock, logger = null }) {
   const issuer = String(issuerUrl).replace(/\/+$/, '');
   const issuerOrigin = new URL(issuer).origin;
   const store = givenStore || createFirestoreStore({ db, prefix: STORE_PREFIX });
@@ -148,6 +165,8 @@ export function createIdentityEngineService({ issuerUrl, siteOrigins, db = null,
           clients: { [CLIENT_ID]: { publicJwk: { kty, crv, x, y }, redirectUris, mayExchangeTo: [] } },
           userAudiences: { [CLIENT_ID]: [] },
           purposes: STEP_UP_PURPOSES,
+          // The game's pages ask for checks and passkeys on the engine's own page
+          confirm: { origins: siteOrigins, describe: purpose => PURPOSE_TEXT[purpose] || null },
           authenticate: async (request) => {
             const user = await firebaseUser(request);
             if (!user) return null;
@@ -155,6 +174,10 @@ export function createIdentityEngineService({ issuerUrl, siteOrigins, db = null,
           },
           ...(logger ? { requestLog: entry => logger.info('identity engine request', entry) } : {})
         });
+        for (const rpID of formerSites) {
+          const { retired } = await idp.engine.stepUp.retireSite(rpID, { reason: 'site-moved' });
+          if (retired && logger) logger.info('Identity Engine: passkeys for a former site retired', { rpID, retired });
+        }
         return { idp, privateKey };
       })();
       ready.catch(() => { ready = null; });
