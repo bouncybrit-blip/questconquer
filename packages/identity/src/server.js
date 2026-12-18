@@ -1228,8 +1228,10 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
             name: (await getPlayer(doc.id)).name || null,
             roles: rolesOf(doc.data()),
             areaIds: doc.data().areaIds || [],
-            hasPasskey: (await passkeysOf(doc.id)).length > 0
-              || (engineStepUp ? (await approvedEnginePasskeys(doc.id, doc.data())).length > 0 : false),
+            // On the engine's site only approved engine passkeys count (the game's own don't work there)
+            hasPasskey: viaEngine(context)
+              ? (await approvedEnginePasskeys(doc.id, doc.data())).length > 0
+              : (await passkeysOf(doc.id)).length > 0,
             enrolUntil: millis(doc.data().passkeyEnrolUntil),
             emailVerified: Boolean(await emailVerifiedBy(doc.id))
           });
@@ -1295,7 +1297,9 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         assertNotSelf(userId, context);
         const ref = db.collection('admins').doc(userId);
         if (!(await ref.get()).exists) throw new ApiError('not-found', 'They aren\'t an organiser');
-        if ((await passkeysOf(userId)).length) throw new ApiError('failed-precondition', 'They already have a passkey');
+        // On the engine's site, a passkey made with the game before doesn't count: that's who this moves over
+        const usable = viaEngine(context) ? await approvedEnginePasskeys(userId) : await passkeysOf(userId);
+        if (usable.length) throw new ApiError('failed-precondition', 'They already have a passkey');
         const until = Date.now() + ENROL_WINDOW_MS;
         await changeIntents.expect('admins', userId);
         await ref.set({ passkeyEnrolUntil: until }, { merge: true });

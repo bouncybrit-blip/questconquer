@@ -177,6 +177,32 @@ describe.skipIf(!linked)('organiser passkeys through Identity Engine', () => {
     expect((await w.op('sue', 'organiser.status')).hasPasskey).toBe(false);
   });
 
+  test('a super admin opens enrolment from the admin page for an organiser whose only passkey is the game\'s old one', async () => {
+    const w = world();
+    const sue = await w.adopted('sue');   // a super admin with an approved engine passkey
+    w.write('players/olga', { name: 'olga' });
+    w.write('admins/olga', { roles: ['questadmin'] });
+    w.write('passkeys/key-olga', { uid: 'olga', publicKey: 'AQID', counter: 0, rpID: 'questconquer-dev.web.app' });
+    w.signIn('olga');
+    await w.redeem('sue', sue.device, 'organiser');
+
+    const listed = async () => (await w.op('sue', 'organiser.list')).organisers.find(o => o.uid === 'olga');
+    expect(await listed()).toMatchObject({ hasPasskey: false });   // the old one doesn't work on this site
+    const open = async () => w.op('sue', 'organiser.openEnrolment', {
+      playerId: 'olga', reason: 'Moving to Identity Engine passkeys', grantId: (await w.redeem('sue', sue.device, 'account', 'olga')).grantId
+    });
+    expect(await open()).toHaveProperty('until');
+
+    // Olga adopts an engine passkey; after that she has one, and enrolment can't be opened again
+    const olga = softwareAuthenticator({ origin: SITE });
+    await w.enrolAtEngine('olga', olga);
+    await w.op('olga', 'passkey.adopt', { grantId: await w.engineGrant('olga', olga, 'organiser') });
+    expect(await listed()).toMatchObject({ hasPasskey: true });
+    expect((await open().catch(e => e)).message).toBe('They already have a passkey');
+    // On localhost the game's own passkeys are what count
+    expect((await w.op('sue', 'organiser.list', {}, LOCAL)).organisers.find(o => o.uid === 'olga')).toMatchObject({ hasPasskey: true });
+  });
+
   test('removing a passkey from organiser tools withdraws its approval; the engine keeps it for signing in', async () => {
     const w = world();
     const { device, id } = await w.adopted('sue');
