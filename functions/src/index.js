@@ -9,6 +9,11 @@
  *   pii_v1               reveal personal data after a passkey step-up                  callable, runs as pii-reveal
  *   alerts_v1            organisers acknowledge and resolve alerts                    callable
  *   feedback_v1          testers report what works (public page feedback.html)       callable
+ *   ie_v1                Identity Engine: passkey sign-in beside Firebase Auth,       HTTPS, at /idp/** and
+ *                        only in projects with IDENTITY_ENGINE_ISSUER                 /idp-app/** (Hosting)
+ *                        (functions/.env.<project>; dev only for now)
+ *   ie_erase             Identity Engine: erases the engine account of a deleted     Firestore trigger
+ *                        game account (ie_erasures/{engineUid}); same projects
  *   strava_v1            connect Strava and import runs: only in projects with a      callable
  *                        STRAVA_CLIENT_ID (functions/.env.<project>) and the
  *                        STRAVA_CLIENT_SECRET secret; dev only for now
@@ -22,9 +27,9 @@
  * Security setup (key, pii-reveal account, bucket): scripts/setup-security.mjs.
  */
 
-import { onDocumentWritten, onDocumentWrittenWithAuthContext } from 'firebase-functions/v2/firestore';
+import { onDocumentCreated, onDocumentWritten, onDocumentWrittenWithAuthContext } from 'firebase-functions/v2/firestore';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
-import { onCall, HttpsError } from 'firebase-functions/v2/https';
+import { onCall, onRequest, HttpsError } from 'firebase-functions/v2/https';
 import * as logger from 'firebase-functions/logger';
 import { initializeApp } from 'firebase-admin/app';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
@@ -37,6 +42,7 @@ import { functionName } from '@questconquer/platform';
 import { toCallable, createKmsVault } from '@questconquer/platform/server';
 import nodemailer from 'nodemailer';
 import { createGameServer } from './server.js';
+import { ERASURES_COLLECTION } from './identity-engine-links.js';
 import { siteOrigins } from './site-origins.js';
 
 initializeApp();
@@ -64,9 +70,11 @@ const mailer = MAIL_ENABLED ? {
   }
 } : null;
 
+const kmsClient = new KeyManagementServiceClient();
+
 // Personal data is sealed with the KMS key; only the pii-reveal account can open it
 const vault = createKmsVault({
-  kms: new KeyManagementServiceClient(),
+  kms: kmsClient,
   keyVersion: `projects/${PROJECT}/locations/us-central1/keyRings/questconquer/cryptoKeys/pii/cryptoKeyVersions/1`
 });
 
@@ -101,6 +109,35 @@ export const patches_v1 = toCallable(patches.api, firebase, appCheck);
 export const strava_v1 = STRAVA_ENABLED ? toCallable(strava.api, firebase, { ...appCheck, secrets: [STRAVA_CLIENT_SECRET] }) : undefined;
 // The only function that runs as the account allowed to decrypt
 export const pii_v1 = toCallable(audit.piiApi, firebase, { ...appCheck, serviceAccount: 'pii-reveal@' });
+
+// Identity Engine: passkey sign-in beside Firebase Auth, served at /idp/** and /idp-app/** through
+// Hosting rewrites (firebase.json). Its token-signing key is in KMS (scripts/setup-identity-engine.mjs);
+// its records and ledger are in this project's Firestore (ie_… collections).
+// Only projects with IDENTITY_ENGINE_ISSUER load it: its code is a separate file of the build
+// (scripts/build-functions.mjs), so the other functions never load it, and a build without the
+// engine's checkout has a stand-in that stops a deploy to such a project here, before anything changes.
+// Its functions run as their own account, the only one that may sign with its key.
+const IE_ISSUER = process.env.IDENTITY_ENGINE_ISSUER || '';
+const IE_ACCOUNT = { serviceAccount: 'identity-engine@' };
+const ieModule = IE_ISSUER ? await import('./identity-engine.js') : null;
+const ieService = ieModule ? ieModule.createIdentityEngineService({
+  issuerUrl: IE_ISSUER,
+  siteOrigins: SITE_ORIGINS,
+  db: getFirestore(),
+  auth: getAuth(),
+  kms: { client: kmsClient, keyVersion: `projects/${PROJECT}/locations/us-central1/keyRings/questconquer/cryptoKeys/identity-engine-signing/cryptoKeyVersions/1` },
+  logger
+}) : null;
+export const ie_v1 = ieService
+  ? onRequest({ ...IE_ACCOUNT, invoker: 'public', memory: '512MiB' }, ieModule.toExpressHandler(ieService.fetch, new URL(IE_ISSUER).origin))
+  : undefined;
+// A game account was deleted (identity-engine-links.js): its engine account is erased too
+export const ie_erase = ieService ? onDocumentCreated({ ...IE_ACCOUNT, document: `${ERASURES_COLLECTION}/{engineUid}` }, async (event) => {
+  const { engineUid } = event.params;
+  const removed = await ieService.eraseEngineAccount(engineUid);
+  await event.data.ref.delete();
+  logger.info('Identity Engine account erased', { removed });
+}) : undefined;
 
 // Waits up to ~75 s for anyone finishing at the same time (runoffs), so it gets longer than the default minute
 // A new session by a signed-up tester also gets its feedback email (never holds up the claim)

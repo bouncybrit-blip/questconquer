@@ -12,6 +12,7 @@ import { createTerritoryService, createStravaService } from '@questconquer/terri
 import { installTerritoryQuests } from '@questconquer/territory';
 import { createChangeAuditor } from './change-audit.js';
 import { createMigrations } from './migrations.js';
+import { unlinkGameAccount } from './identity-engine-links.js';
 
 /**
  * @param {Object} deps
@@ -68,6 +69,8 @@ export function createGameServer({ db, FieldValue, logger = console, vault, buck
   identity.onAccountDelete(uid => audit.forgetAppLogs(uid));
   identity.onTeamJoined(uid => patches.award('player', uid, firstPatch('first-team')));
   if (stravaService) identity.onAccountDelete(uid => stravaService.forgetPlayer(uid));
+  // Identity Engine (dev only): the passkey no longer signs in to the account, and the engine erases its own
+  identity.onAccountDelete(uid => unlinkGameAccount(db, uid));
 
   // An organiser reviewing a player: each engine adds its part of the record
   identity.onPlayerFile('quests', uid => quests.playerFile(uid));

@@ -42,6 +42,8 @@ service cloud.firestore {
     // can reach (no rule = no access).
     // So are a player's privacy zones (privacyZones), steps quests' answers and hidden places (questSecrets), how each piece of land was won (claimRecords: times,
     // devices, sessions), presenceKeys, visits (each player's last visit) and migrations.
+    // So are Identity Engine's records (the ie_… collections: its accounts, passkeys, sessions, audit log
+    // and ledger; functions/src/identity-engine.js), on projects that run it.
     // The public profile (description, pronouns, details shared with all players) is set by the server too,
     // which checks its wording
     function serverTotals() { return ['name', 'nameChangedAt', 'teamId', 'teamJoinedAt', 'questPoints', 'questsWon', 'questsCompleted', 'questsFailed', 'lastSeenAt',
