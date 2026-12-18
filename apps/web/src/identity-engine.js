@@ -7,14 +7,17 @@
  *   await engine.finish()     back from it: true if this page load was its answer, and the player
  *                             is then signed in to Firebase (a custom token for their linked account)
  *   engine.canEnrolHere       passkeys belong to the engine's site: they're set up there only
- *   await engine.status()     → { linked, passkeys: [{ label, createdAt, lastUsedAt }] }
- *   await engine.enrol(label) set up a passkey for the signed-in player (a first one needs a sign-in
- *                             in the last 10 minutes; another one needs the passkey: not offered here)
+ *   await engine.status()     → { linked, passkeys: [{ id, label, createdAt, lastUsedAt }] }
+ *   await engine.enrol(label, grantId?)   set up a passkey for the signed-in player (a first one needs a
+ *                             sign-in in the last 10 minutes; another one needs a 'passkey' grant)
+ *   await engine.stepUp(purpose, target?) → { grantId, expiresAt }   the player's engine passkey, for one
+ *                             purpose: organisers' checks go this way (the game's server takes the grant,
+ *                             stepUp.redeem; packages/identity/src/client.js engineStepUp)
  *
  *   startEngineUi({ engine, $ })   the sign-in button and the Profile section
  */
 
-import { startRegistration } from '@simplewebauthn/browser';
+import { startRegistration, startAuthentication } from '@simplewebauthn/browser';
 
 const PENDING = 'identityEngineSignIn';
 const RETURN_QUERY = '?signin=identity-engine';
@@ -77,14 +80,21 @@ export function createEngineSignIn({ issuer, auth }) {
     return call(`${bridge}/status`, { token: await idToken() });
   }
 
-  async function enrol(label) {
+  async function enrol(label, grantId = null) {
     const token = await idToken();
-    const { challengeId, options } = await call(`${issuer}/passkeys/registration-options`, { method: 'POST', body: {}, token });
+    const { challengeId, options } = await call(`${issuer}/passkeys/registration-options`, { method: 'POST', body: grantId ? { grantId } : {}, token });
     const response = await startRegistration({ optionsJSON: options });
     return call(`${issuer}/passkeys/register`, { method: 'POST', body: { challengeId, response, label }, token });
   }
 
-  return { start, finish, status, enrol, canEnrolHere: location.origin === site, site };
+  async function stepUp(purpose, target = null) {
+    const token = await idToken();
+    const { challengeId, options } = await call(`${issuer}/step-up/options`, { method: 'POST', body: target ? { purpose, target } : { purpose }, token });
+    const response = await startAuthentication({ optionsJSON: options });
+    return call(`${issuer}/step-up/verify`, { method: 'POST', body: { challengeId, response, purpose }, token });
+  }
+
+  return { start, finish, status, enrol, stepUp, canEnrolHere: location.origin === site, site };
 }
 
 /**

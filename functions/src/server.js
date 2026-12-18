@@ -21,6 +21,8 @@ import { unlinkGameAccount } from './identity-engine-links.js';
  *   bucket: the audit bucket for the locked copy, or null
  *   webauthn: { origins } the site addresses passkeys may be used from
  *   strava: { config: () => ({ clientId, clientSecret, origins }), fetch } for Strava import (optional)
+ *   engineStepUp: organiser passkey checks through Identity Engine (identity-engine-grants.js), in
+ *     projects that run it; null elsewhere
  *   authAdmin: Firebase Auth (admin) { deleteUser(uid), getUser(uid) }, for account deletion and
  *     finding signed-up testers by their sign-in email
  *   mailer: { send({ to, subject, text, html }) } for testers' per-run feedback emails, or null
@@ -28,14 +30,14 @@ import { unlinkGameAccount } from './identity-engine-links.js';
  *   sleep, random: for tests (the territory service waits for simultaneous finishes, and picks runoff events)
  * @returns {Object} { identity, quests, territory, audit, alerts, changes, strava, feedback, migrations }
  */
-export function createGameServer({ db, FieldValue, logger = console, vault, bucket = null, webauthn = {}, strava = null, authAdmin = null, mailer = null, siteUrl = '', sleep, random, zipLookup = null }) {
+export function createGameServer({ db, FieldValue, logger = console, vault, bucket = null, webauthn = {}, strava = null, authAdmin = null, mailer = null, siteUrl = '', sleep, random, zipLookup = null, engineStepUp = null }) {
   // The game's quest metrics (land, flags) are a plugin to the generic quest engine
   installTerritoryQuests();
 
   const audit = createAuditService({ db, FieldValue, vault, bucket, logger });
   const alerts = createAlertService({ db, requireOrganiser: context => identity.requireOrganiser(context, 'auditadmin') });
   const changeIntents = createChangeIntents({ db, FieldValue });
-  const identity = createIdentityService({ db, FieldValue, audit, vault, webauthn, alerts, authAdmin, changeIntents });
+  const identity = createIdentityService({ db, FieldValue, audit, vault, webauthn, alerts, authAdmin, changeIntents, engineStepUp });
   audit.useIdentity(identity);
   audit.useAlerts(alerts);
   alerts.useAudit(audit);
