@@ -287,7 +287,13 @@ ID, not their Firebase UID) and links the two. Every later passkey needs one the
   rewrite every later block shows, but it isn't independent of whoever controls the project. It
   stands in for a chain on development only.
 - **Signing key:** Cloud KMS, `questconquer/identity-engine-signing` (ES256), made by
-  `scripts/setup-identity-engine.mjs`. Only the functions' account may sign with it.
+  `scripts/setup-identity-engine.mjs`. Only the `identity-engine` service account may sign with it;
+  `ie_v1` and `ie_erase` run as that account, and the game's other functions can't use the key.
+- **Deleting a game account** (`functions/src/identity-engine-links.js`, an `onAccountDelete` hook)
+  removes the link at once and leaves a request in `ie_erasures`; `ie_erase` then erases the engine
+  account as the engine's own deletion does (marked deleted, passkeys, sessions and the rest
+  removed, its audit details crypto-shredded). The bridge also checks the game account still exists
+  and isn't disabled before it makes a custom token, which would otherwise create the account again.
 - **Address:** `https://questconquer-dev.web.app/idp` (Hosting rewrites `/idp/**` and `/idp-app/**`
   to `ie_v1`). Hosting passes a function only the cookie named `__session`, so that is the engine's
   session cookie. Passkeys belong to `questconquer-dev.web.app`: they're set up there, not on
@@ -299,7 +305,8 @@ the setup script, and the project in `IDENTITY_ENGINE_PROJECTS` in `apps/web/src
 
 **Not yet:** a game suspension doesn't suspend the engine account (Firebase refuses a disabled
 player's sign-in anyway, and the rules refuse a suspended one); the phone apps don't offer it;
-the ledger isn't a chain.
+the ledger isn't a chain; "Download my data" doesn't include the engine's records (its own export
+needs the person's passkey on the engine's site).
 
 ## Alerts
 

@@ -20,6 +20,10 @@
  * auth_time. Every later passkey needs one they already have. The engine's account ID is random,
  * not the Firebase one, and the link between the two is kept in the engine's database.
  *
+ * Deleting a game account (functions/src/identity-engine-links.js) removes the link at once and asks
+ * for the engine account to be erased (eraseEngineAccount, run by the ie_erase function). The bridge
+ * also checks the game account still exists and isn't disabled before it signs anyone in to it.
+ *
  * Storage: the engine's records are in this project's Firestore, in collections named ie_… (no
  * security rules, so only the server reaches them). Its ledger is kept there too: hash-linked,
  * but not independent of whoever controls the project, so it's a development stand-in for a chain.
@@ -34,7 +38,8 @@
 import { createIdentityProvider } from '@identity-engine/server';
 import { createStoreLedger, systemClock } from '@identity-engine/core';
 import { createFirestoreStore } from '@identity-engine/store-firestore';
-import { createClientAssertion, CLIENT_ASSERTION_TYPE } from '@identity-engine/tokens';
+import { createClientAssertion, CLIENT_ASSERTION_TYPE, createKmsKeyStore, gcpKmsSigner } from '@identity-engine/tokens';
+import { LINKS_COLLECTION, linkIds } from './identity-engine-links.js';
 
 export const CLIENT_ID = 'questconquer-web';
 export const ENGINE_PATH = '/idp';
@@ -42,7 +47,8 @@ export const APP_PATH = '/idp-app';
 // Where the engine sends players back to: the game's own page, marked so it isn't mistaken for
 // another sign-in coming back (Strava's is ?strava=connected)
 export const RETURN_QUERY = '?signin=identity-engine';
-const LINKS = 'appLinks';
+const STORE_PREFIX = 'ie_';
+const LINKS = LINKS_COLLECTION.slice(STORE_PREFIX.length);   // the store adds the prefix
 const MAX_FIELD = 4096;
 
 const randomId = () => `u${Buffer.from(globalThis.crypto.getRandomValues(new Uint8Array(15))).toString('base64url').replace(/[-_]/g, 'x')}`;
@@ -67,32 +73,32 @@ const appError = (status, code, message) => jsonResponse({ error: { code, messag
  *   siteOrigins: the game's page addresses (site-origins.js); each may sign in and use the bridge
  *   db: Firestore (Admin SDK), or store: an engine Store (tests)
  *   auth: Firebase Admin Auth (verifyIdToken, createCustomToken)
- *   keys: ({ ledger, clock }) → the engine's signing keys (createKmsKeyStore, anchored on that ledger);
- *     a local key store if left out (tests only)
+ *   kms: { client, keyVersion }: the engine's signing key in Cloud KMS (anchored on the ledger), or
+ *   keys: ({ ledger, clock }) → its signing keys; a local key store if neither is given (tests only)
  *   ledger: if left out, one kept in the store (createStoreLedger)
  *   webauthn: { origins, rpName } (default: the issuer's own origin)
  *   clock, logger
  */
-export function createIdentityEngineService({ issuerUrl, siteOrigins, db = null, store: givenStore = null, auth, keys = null, ledger: givenLedger = null,
+export function createIdentityEngineService({ issuerUrl, siteOrigins, db = null, store: givenStore = null, auth, kms = null, keys = null, ledger: givenLedger = null,
   webauthn = null, clock = systemClock, logger = null }) {
   const issuer = String(issuerUrl).replace(/\/+$/, '');
   const issuerOrigin = new URL(issuer).origin;
-  const store = givenStore || createFirestoreStore({ db, prefix: 'ie_' });
+  const store = givenStore || createFirestoreStore({ db, prefix: STORE_PREFIX });
   const ledger = givenLedger || createStoreLedger({ store, clock, id: `firestore:${new URL(issuer).host}` });
   const redirectUris = siteOrigins.map(origin => `${origin}/${RETURN_QUERY}`);
   const corsOrigins = new Set(siteOrigins);
 
   // The engine account for a game account: made the first time they use it (linked by their sign-in)
   async function engineUidFor(firebaseUid, { create }) {
-    const existing = await store.get(LINKS, `fb:${firebaseUid}`);
+    const existing = await store.get(LINKS, linkIds.game(firebaseUid));
     if (existing || !create) return existing ? existing.engineUid : null;
     return store.transaction(async (tx) => {
-      const again = await tx.get(LINKS, `fb:${firebaseUid}`);
+      const again = await tx.get(LINKS, linkIds.game(firebaseUid));
       if (again) return again.engineUid;
       const engineUid = randomId();
       const now = clock.now();
-      await tx.put(LINKS, `fb:${firebaseUid}`, { engineUid, createdAt: now });
-      await tx.put(LINKS, `ie:${engineUid}`, { firebaseUid, createdAt: now });
+      await tx.put(LINKS, linkIds.game(firebaseUid), { engineUid, createdAt: now });
+      await tx.put(LINKS, linkIds.engine(engineUid), { firebaseUid, createdAt: now });
       await tx.put('accounts', engineUid, { createdAt: now, createdVia: 'questconquer' });
       return engineUid;
     });
@@ -112,6 +118,10 @@ export function createIdentityEngineService({ issuerUrl, siteOrigins, db = null,
     }
   }
 
+  const keyStoreFor = () => keys || (kms ? ({ ledger: l, clock: c }) => createKmsKeyStore({
+    signer: gcpKmsSigner(kms.client), ledger: l, clock: c, versions: [kms.keyVersion]
+  }) : null);
+
   let ready = null;
   function engine() {
     if (!ready) {
@@ -121,7 +131,7 @@ export function createIdentityEngineService({ issuerUrl, siteOrigins, db = null,
         const { privateKey, publicKey } = await globalThis.crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']);
         const { kty, crv, x, y } = await globalThis.crypto.subtle.exportKey('jwk', publicKey);
         const idp = await createIdentityProvider({
-          issuerUrl: issuer, store, ledger, clock, ...(keys ? { keys: keys({ ledger, clock }) } : {}),
+          issuerUrl: issuer, store, ledger, clock, ...(keyStoreFor() ? { keys: keyStoreFor()({ ledger, clock }) } : {}),
           webauthn: webauthn || { origins: [issuerOrigin], rpName: 'Patch Quest (Identity Engine)' },
           sessionCookie: issuer.startsWith('https:') ? '__session' : null,
           clients: { [CLIENT_ID]: { publicJwk: { kty, crv, x, y }, redirectUris, mayExchangeTo: [] } },
@@ -138,6 +148,41 @@ export function createIdentityEngineService({ issuerUrl, siteOrigins, db = null,
       ready.catch(() => { ready = null; });
     }
     return ready;
+  }
+
+  async function gameAccount(firebaseUid) {
+    try {
+      return await auth.getUser(firebaseUid);
+    } catch (error) {
+      if (error && error.code === 'auth/user-not-found') return null;
+      throw error;
+    }
+  }
+
+  /**
+   * Erase an engine account whose game account was deleted (ie_erasures/<engine uid>): as the
+   * engine's own account deletion does (core my-data.js), without the person's passkey, which the
+   * game's deletion already stood in for. Marked deleted first, so nothing more is issued for it;
+   * then each part's records; then its personal data in the audit log is crypto-shredded
+   * @param {string} engineUid
+   * @returns {Promise<Object>} what was removed
+   */
+  async function eraseEngineAccount(engineUid) {
+    const { idp } = await engine();
+    const { accounts, stepUp, devices, receipts, assurance, audit } = idp.engine;
+    if (await accounts.isDeleted(engineUid)) return { alreadyDeleted: true };
+    await accounts.markDeleted(engineUid);
+    const removed = {};
+    for (const [name, part] of Object.entries({ account: accounts, signIn: stepUp, devices, receipts, identityAssurance: assurance })) {
+      if (part && typeof part.forget === 'function') removed[name] = await part.forget(engineUid);
+    }
+    // Its browser sessions on the engine's site (refused already, as the account is deleted)
+    const sessions = await store.find('browserSessions', { uid: engineUid });
+    for (const session of sessions) await store.remove('browserSessions', session.id);
+    removed.sessions = { browserSessions: sessions.length };
+    if (audit.keepsPersonalData) removed.auditLog = await audit.forget(engineUid);
+    await audit.log({ type: 'account_deleted', userId: engineUid, via: 'game account deleted', severity: 'high' });
+    return removed;
   }
 
   // The engine's code, redeemed as its client, and the player signed in to the linked game account
@@ -169,8 +214,13 @@ export function createIdentityEngineService({ issuerUrl, siteOrigins, db = null,
       return appError(400, 'sign-in-failed', 'The sign-in could not be checked');
     }
     if (claims.nonce !== body.nonce) return appError(400, 'sign-in-failed', 'That sign-in was for another page');
-    const link = await store.get(LINKS, `ie:${claims.sub}`);
+    const link = await store.get(LINKS, linkIds.engine(claims.sub));
     if (!link) return appError(404, 'not-linked', 'This passkey isn\'t linked to a game account');
+    // A deleted game account would be made again by signing in with a custom token: never for one
+    // that's gone, or one Firebase has disabled
+    const account = await gameAccount(link.firebaseUid);
+    if (!account) return appError(404, 'not-linked', 'This passkey isn\'t linked to a game account');
+    if (account.disabled) return appError(403, 'account-disabled', 'This game account is disabled');
     const token = await auth.createCustomToken(link.firebaseUid, { ie_acr: String(claims.acr || '') });
     await idp.engine.audit.log({ type: 'app_sign_in', userId: claims.sub, app: CLIENT_ID, acr: String(claims.acr || '') });
     return jsonResponse({ token });
@@ -221,7 +271,7 @@ export function createIdentityEngineService({ issuerUrl, siteOrigins, db = null,
     return appError(404, 'not-found', 'No such endpoint');
   }
 
-  return { fetch, engine, engineUidFor, redirectUris };
+  return { fetch, engine, engineUidFor, eraseEngineAccount, redirectUris };
 }
 
 /**

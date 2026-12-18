@@ -12,9 +12,10 @@ const ISSUER = `${SITE}/idp`;
 const LOCAL = 'http://localhost:8000';
 
 describe.skipIf(!linked)('Identity Engine sign-in', () => {
-  let mod, core, fakes;
+  let mod, core, fakes, links;
   beforeAll(async () => {
     mod = await import('../functions/src/identity-engine.js');
+    links = await import('../functions/src/identity-engine-links.js');
     core = await import('@identity-engine/core');
     fakes = {
       firestore: (await import('@identity-engine/store-firestore/testing')).createFakeFirestore,
@@ -25,8 +26,14 @@ describe.skipIf(!linked)('Identity Engine sign-in', () => {
   // Firebase Admin Auth, as far as the bridge uses it: ID tokens are "fb.<uid>.<auth_time s>.<provider>"
   function fakeAuth(clock) {
     const revoked = new Set();
+    const deleted = new Set();
+    const disabled = new Set();
     return {
-      revoked,
+      revoked, deleted, disabled,
+      async getUser(uid) {
+        if (deleted.has(uid)) throw Object.assign(new Error('no user'), { code: 'auth/user-not-found' });
+        return { uid, disabled: disabled.has(uid) };
+      },
       tokenFor: (uid, { provider = 'google.com', signedInAgoMs = 0 } = {}) => `fb.${uid}.${Math.floor((clock.now() - signedInAgoMs) / 1000)}.${provider}`,
       async verifyIdToken(token, checkRevoked) {
         const [tag, uid, authTime, ...provider] = token.split('.');
@@ -123,6 +130,61 @@ describe.skipIf(!linked)('Identity Engine sign-in', () => {
     expect(await idp.engine.ledger.verify()).toMatchObject({ ok: true });
   });
 
+  test('a deleted game account isn\'t made again by its passkey; its engine account is erased', async () => {
+    const env = await setUp();
+    const pat = fakes.authenticator({ origin: SITE });
+    await enrol(env, 'pat', pat);
+    const engineUid = env.db.dump('ie_appLinks')['fb:pat'].engineUid;
+
+    // The game deletes the account (its onAccountDelete hook, server.js) and Firebase's copy goes
+    expect(await links.unlinkGameAccount(env.db, 'pat')).toBe(engineUid);
+    env.auth.deleted.add('pat');
+    expect(env.db.dump('ie_appLinks')).toEqual({});
+    expect(Object.keys(env.db.dump('ie_erasures'))).toEqual([engineUid]);
+    expect(await links.unlinkGameAccount(env.db, 'pat')).toBeNull();
+
+    // Before the engine account is erased, its passkey still signs in at the engine, but the bridge
+    // has nothing to sign in to: no custom token, so no new Firebase account with the old ID
+    const fields = await signInWithPasskey(env, pat);
+    const refused = await exchange(env, fields);
+    expect(refused.status).toBe(404);
+    expect((await refused.json()).error.code).toBe('not-linked');
+
+    // ie_erase: the account is marked deleted, its passkeys and sessions go, its details are shredded
+    const removed = await env.service.eraseEngineAccount(engineUid);
+    expect(removed.signIn).toMatchObject({ passkeys: 1 });
+    const { idp } = await env.service.engine();
+    expect(await idp.engine.accounts.isDeleted(engineUid)).toBe(true);
+    expect(await idp.engine.stepUp.passkeys(engineUid)).toEqual([]);
+    expect(Object.values(env.db.dump('ie_browserSessions') || {}).filter(s => s.uid === engineUid)).toEqual([]);
+    expect(await env.service.eraseEngineAccount(engineUid)).toEqual({ alreadyDeleted: true });
+    expect(Object.values(env.db.dump('ie_auditEvents')).map(e => e.type)).toContain('account_deleted');
+    expect(await idp.engine.ledger.verify()).toMatchObject({ ok: true });
+
+    // And the passkey no longer signs in at the engine at all
+    const options = await (await env.send('POST', '/idp/login/passkey/options', { body: {} })).json();
+    const again = await env.send('POST', '/idp/login/passkey/verify', { body: { challengeId: options.challengeId, response: await pat.assert(options.options) } });
+    expect(again.status).toBeGreaterThanOrEqual(400);
+  });
+
+  test('a game account that\'s gone or disabled in Firebase isn\'t signed in to, even while still linked', async () => {
+    const env = await setUp();
+    const pat = fakes.authenticator({ origin: SITE });
+    await enrol(env, 'pat', pat);
+
+    env.auth.disabled.add('pat');
+    const disabled = await exchange(env, await signInWithPasskey(env, pat));
+    expect(disabled.status).toBe(403);
+    expect((await disabled.json()).error.code).toBe('account-disabled');
+
+    env.auth.disabled.delete('pat');
+    env.auth.deleted.add('pat');
+    expect((await exchange(env, await signInWithPasskey(env, pat))).status).toBe(404);
+
+    env.auth.deleted.delete('pat');
+    expect((await exchange(env, await signInWithPasskey(env, pat))).status).toBe(200);
+  });
+
   test('the code is only good with its verifier, its nonce and its return address', async () => {
     const env = await setUp();
     const pat = fakes.authenticator({ origin: SITE });
@@ -199,5 +261,33 @@ describe.skipIf(!linked)('Identity Engine sign-in', () => {
     await handler({ method: 'POST', originalUrl: '/idp/login/passkey/verify', headers: { origin: SITE, 'content-type': 'application/json' }, rawBody: body, ip: '203.0.113.9' }, signIn);
     expect(signIn.code).toBe(200);
     expect(signIn.headers['set-cookie']).toEqual([expect.stringMatching(/^__session=[^;]+; Path=\/; .*HttpOnly; Secure; SameSite=Lax/)]);
+  });
+});
+
+// The game's side, in every project (no engine needed): deleting an account removes its link
+describe('deleting a game account linked to Identity Engine', () => {
+  test('the link goes at once and the engine is asked to erase its account; no link, nothing to do', async () => {
+    const { createGameServer } = await import('../functions/src/server.js');
+    const { createLocalVault } = await import('@questconquer/platform/server');
+    const { createFakeFirestore } = await import('./support/fake-firestore.js');
+    const fake = createFakeFirestore();
+    const server = createGameServer({ db: fake.db, FieldValue: fake.FieldValue, logger: { info() {}, warn() {}, error() {} }, sleep: async () => {},
+      vault: createLocalVault(), authAdmin: { deleteUser: async () => {} } });
+    const op = (uid, name, payload = {}) => server.identity.api.handle(name, payload, { uid, signInProvider: 'google.com', ip: '192.0.2.1', userAgent: 'Test', token: { authTime: Date.now() - 60e3 } });
+    for (const id of ['pat', 'kim']) {
+      fake.write(`players/${id}`, { name: id });
+      await op(id, 'profile.checkIn');
+    }
+    fake.write('ie_appLinks/fb:pat', { engineUid: 'uPat', createdAt: 1 });
+    fake.write('ie_appLinks/ie:uPat', { firebaseUid: 'pat', createdAt: 1 });
+    fake.write('ie_appLinks/fb:kim', { engineUid: 'uKim', createdAt: 1 });
+    fake.write('ie_appLinks/ie:uKim', { firebaseUid: 'kim', createdAt: 1 });
+
+    await op('pat', 'profile.delete', { confirm: 'DELETE' });
+    expect(fake.get('ie_appLinks/fb:pat')).toBeUndefined();
+    expect(fake.get('ie_appLinks/ie:uPat')).toBeUndefined();
+    expect(fake.get('ie_erasures/uPat')).toMatchObject({ requestedAt: expect.any(Number) });
+    // Someone else's link stays
+    expect(fake.get('ie_appLinks/ie:uKim')).toMatchObject({ firebaseUid: 'kim' });
   });
 });

@@ -358,8 +358,8 @@ const authEmail = $('authEmail');
 const authPassword = $('authPassword');
 const authMessage = $('authMessage');
 let dataLoaded = false;
-let sessionsChecked = false;
-let engineUi = null;   // passkey sign-in through Identity Engine (development only), set up below   // unfinished activities and the audit queue, once per visit, after the account check
+let sessionsChecked = false;   // unfinished activities and the audit queue, once per visit, after the account check
+let engineUi = null;   // passkey sign-in through Identity Engine (development only), set up below
 
 // The sign-in listener starts the game, once per player
 identity.onSignIn(enterGame, () => authPanel.classList.add('open'));

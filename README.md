@@ -248,14 +248,16 @@ https://questconquer-dev.web.app while signed in the usual way (within 10 minute
 then use it from the sign-in screen.
 
 The engine is its own project, checked out beside this one (`../IdentityEngine`, or set
-`IDENTITY_ENGINE_DIR`): the server build links it in and bundles it (`scripts/link-identity-engine.mjs`).
-It isn't an npm dependency, so the phone app builds don't need it. One-time setup for a project
-(its KMS signing key, and permission to sign Firebase custom tokens):
+`IDENTITY_ENGINE_DIR`): the server build links it in (`scripts/link-identity-engine.mjs`) and puts
+it in a file of its own that only projects running it load. It isn't an npm dependency, so the phone
+app builds don't need it, and QA and production deploys work without the checkout (a deploy to dev
+without it stops with a message before anything changes). One-time setup for a project (its KMS
+signing key, and the `identity-engine` service account its functions run as):
 
 ```bash
 cd ../IdentityEngine && npm install && cd -     # once
 node scripts/setup-identity-engine.mjs questconquer-dev
-npm run deploy -- --only functions:ie_v1,hosting
+npm run deploy -- --only functions:ie_v1,functions:ie_erase,hosting
 ```
 
 ## Testers: sign-up and per-run feedback

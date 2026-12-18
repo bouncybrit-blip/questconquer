@@ -12,6 +12,8 @@
  *   ie_v1                Identity Engine: passkey sign-in beside Firebase Auth,       HTTPS, at /idp/** and
  *                        only in projects with IDENTITY_ENGINE_ISSUER                 /idp-app/** (Hosting)
  *                        (functions/.env.<project>; dev only for now)
+ *   ie_erase             Identity Engine: erases the engine account of a deleted     Firestore trigger
+ *                        game account (ie_erasures/{engineUid}); same projects
  *   strava_v1            connect Strava and import runs: only in projects with a      callable
  *                        STRAVA_CLIENT_ID (functions/.env.<project>) and the
  *                        STRAVA_CLIENT_SECRET secret; dev only for now
@@ -25,7 +27,7 @@
  * Security setup (key, pii-reveal account, bucket): scripts/setup-security.mjs.
  */
 
-import { onDocumentWritten, onDocumentWrittenWithAuthContext } from 'firebase-functions/v2/firestore';
+import { onDocumentCreated, onDocumentWritten, onDocumentWrittenWithAuthContext } from 'firebase-functions/v2/firestore';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { onCall, onRequest, HttpsError } from 'firebase-functions/v2/https';
 import * as logger from 'firebase-functions/logger';
@@ -40,8 +42,7 @@ import { functionName } from '@questconquer/platform';
 import { toCallable, createKmsVault } from '@questconquer/platform/server';
 import nodemailer from 'nodemailer';
 import { createGameServer } from './server.js';
-import { createIdentityEngineService, toExpressHandler } from './identity-engine.js';
-import { createKmsKeyStore, gcpKmsSigner } from '@identity-engine/tokens';
+import { ERASURES_COLLECTION } from './identity-engine-links.js';
 import { siteOrigins } from './site-origins.js';
 
 initializeApp();
@@ -111,22 +112,32 @@ export const pii_v1 = toCallable(audit.piiApi, firebase, { ...appCheck, serviceA
 
 // Identity Engine: passkey sign-in beside Firebase Auth, served at /idp/** and /idp-app/** through
 // Hosting rewrites (firebase.json). Its token-signing key is in KMS (scripts/setup-identity-engine.mjs);
-// its records and ledger are in this project's Firestore (ie_… collections)
+// its records and ledger are in this project's Firestore (ie_… collections).
+// Only projects with IDENTITY_ENGINE_ISSUER load it: its code is a separate file of the build
+// (scripts/build-functions.mjs), so the other functions never load it, and a build without the
+// engine's checkout has a stand-in that stops a deploy to such a project here, before anything changes.
+// Its functions run as their own account, the only one that may sign with its key.
 const IE_ISSUER = process.env.IDENTITY_ENGINE_ISSUER || '';
-export const ie_v1 = IE_ISSUER ? (() => {
-  const service = createIdentityEngineService({
-    issuerUrl: IE_ISSUER,
-    siteOrigins: SITE_ORIGINS,
-    db: getFirestore(),
-    auth: getAuth(),
-    keys: ({ ledger, clock }) => createKmsKeyStore({
-      signer: gcpKmsSigner(kmsClient), ledger, clock,
-      versions: [`projects/${PROJECT}/locations/us-central1/keyRings/questconquer/cryptoKeys/identity-engine-signing/cryptoKeyVersions/1`]
-    }),
-    logger
-  });
-  return onRequest({ invoker: 'public', memory: '512MiB' }, toExpressHandler(service.fetch, new URL(IE_ISSUER).origin));
-})() : undefined;
+const IE_ACCOUNT = { serviceAccount: 'identity-engine@' };
+const ieModule = IE_ISSUER ? await import('./identity-engine.js') : null;
+const ieService = ieModule ? ieModule.createIdentityEngineService({
+  issuerUrl: IE_ISSUER,
+  siteOrigins: SITE_ORIGINS,
+  db: getFirestore(),
+  auth: getAuth(),
+  kms: { client: kmsClient, keyVersion: `projects/${PROJECT}/locations/us-central1/keyRings/questconquer/cryptoKeys/identity-engine-signing/cryptoKeyVersions/1` },
+  logger
+}) : null;
+export const ie_v1 = ieService
+  ? onRequest({ ...IE_ACCOUNT, invoker: 'public', memory: '512MiB' }, ieModule.toExpressHandler(ieService.fetch, new URL(IE_ISSUER).origin))
+  : undefined;
+// A game account was deleted (identity-engine-links.js): its engine account is erased too
+export const ie_erase = ieService ? onDocumentCreated({ ...IE_ACCOUNT, document: `${ERASURES_COLLECTION}/{engineUid}` }, async (event) => {
+  const { engineUid } = event.params;
+  const removed = await ieService.eraseEngineAccount(engineUid);
+  await event.data.ref.delete();
+  logger.info('Identity Engine account erased', { removed });
+}) : undefined;
 
 // Waits up to ~75 s for anyone finishing at the same time (runoffs), so it gets longer than the default minute
 // A new session by a signed-up tester also gets its feedback email (never holds up the claim)
