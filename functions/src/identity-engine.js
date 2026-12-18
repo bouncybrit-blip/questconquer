@@ -11,7 +11,7 @@
  *            that signed in. The code is the engine's (authorization code with PKCE); the bridge
  *            redeems it as a registered client (private_key_jwt), checks the ID token, and only
  *            then signs the player in to Firebase
- *     GET  /idp-app/status   (Firebase ID token) → { linked, passkeys: [{ label, createdAt, lastUsedAt }] }
+ *     GET  /idp-app/status   (Firebase ID token) → { linked, passkeys: [{ id, label, createdAt, lastUsedAt }] }
  *
  * Accounts are linked by proof, never by email. A player signed in to the game the usual way
  * (Google, Apple, email) gets an engine account of their own the first time they set up a passkey
@@ -36,10 +36,21 @@
  */
 
 import { createIdentityProvider } from '@identity-engine/server';
-import { createStoreLedger, systemClock } from '@identity-engine/core';
+import { createStoreLedger, systemClock, DEFAULT_PURPOSES } from '@identity-engine/core';
 import { createFirestoreStore } from '@identity-engine/store-firestore';
 import { createClientAssertion, CLIENT_ASSERTION_TYPE, createKmsKeyStore, gcpKmsSigner } from '@identity-engine/tokens';
 import { LINKS_COLLECTION, linkIds } from './identity-engine-links.js';
+
+// The engine's step-up purposes, with the game's own: an organiser proves it's them at the engine,
+// and the game's server takes the grant (identity-engine-grants.js) for its own purpose of the same
+// name. Each is once-only and short, so a grant is taken once, by one side.
+const MINUTE = 60 * 1000;
+export const STEP_UP_PURPOSES = {
+  ...DEFAULT_PURPOSES,
+  organiser: { ttlMs: 5 * MINUTE, once: true },              // opening the organiser tools
+  pii: { ttlMs: 5 * MINUTE, once: true },                    // revealing a player's personal data
+  review: { ttlMs: 5 * MINUTE, once: true, targeted: true }  // deciding one review
+};
 
 export const CLIENT_ID = 'questconquer-web';
 export const ENGINE_PATH = '/idp';
@@ -136,6 +147,7 @@ export function createIdentityEngineService({ issuerUrl, siteOrigins, db = null,
           sessionCookie: issuer.startsWith('https:') ? '__session' : null,
           clients: { [CLIENT_ID]: { publicJwk: { kty, crv, x, y }, redirectUris, mayExchangeTo: [] } },
           userAudiences: { [CLIENT_ID]: [] },
+          purposes: STEP_UP_PURPOSES,
           authenticate: async (request) => {
             const user = await firebaseUser(request);
             if (!user) return null;
@@ -233,7 +245,7 @@ export function createIdentityEngineService({ issuerUrl, siteOrigins, db = null,
     if (!engineUid) return jsonResponse({ linked: false, passkeys: [] });
     const { idp } = await engine();
     const passkeys = await idp.engine.stepUp.passkeys(engineUid);
-    return jsonResponse({ linked: true, passkeys: passkeys.map(k => ({ label: k.label, createdAt: k.createdAt, lastUsedAt: k.lastUsedAt || null })) });
+    return jsonResponse({ linked: true, passkeys: passkeys.map(k => ({ id: k.id, label: k.label, createdAt: k.createdAt, lastUsedAt: k.lastUsedAt || null })) });
   }
 
   // The bridge is called from the game's pages (localhost too, in development): CORS for those only

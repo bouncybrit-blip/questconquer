@@ -82,6 +82,25 @@
  *   stepUp.verify { challengeId, response, purpose } → { grantId, expiresAt }   a grant for 5 minutes
  *                                          ('organiser': a session for 30 minutes)
  *
+ * Where the project runs Identity Engine (engineStepUp; functions/src/identity-engine-grants.js),
+ * organisers' passkeys are the engine's: one place holds them, anchors them on its ledger and
+ * removes them. The game keeps no key, only which of the organiser's engine passkeys an enrolment
+ * approved (admins/{uid}.enginePasskeys). On the game's site:
+ *   stepUp.redeem { grantId, purpose, target? } → { grantId, expiresAt }   the engine's grant for this
+ *                                          purpose (made at /idp/step-up/verify from this same sign-in,
+ *                                          with an approved passkey) becomes the game's grant or
+ *                                          organiser session, exactly as stepUp.verify makes them
+ *   passkey.adopt { grantId, approvedBy? } → { id }   approves the engine passkey that made grantId
+ *                                          (purpose 'organiser') for organiser tools: while enrolment is
+ *                                          open and within 10 minutes of signing in (as a first passkey
+ *                                          always was), or with approvedBy, a 'passkey' grant from one
+ *                                          already approved
+ *   passkey.list / passkey.remove          the approved engine passkeys; removing one withdraws its
+ *                                          approval (the engine keeps it for signing in)
+ *   passkey.registerOptions / register, stepUp.options / verify   refused there (reason 'identity-engine')
+ * The game's own passkeys still work from the local development addresses (localhost), which can't
+ * use passkeys belonging to the engine's site.
+ *
  * Devices: each browser or app install has its own signing key (device-key.js); the game signs every
  * activity with it, so a disputed claim or quest result can be checked against the device that
  * recorded it. Switching devices is fine; a device used by several accounts is recorded for each.
@@ -175,7 +194,7 @@ const millis = value => (value && typeof value.toMillis === 'function' ? value.t
  *   webauthn: { origins: [allowed page origins], rpName } (+ library functions, replaceable in tests)
  *   authAdmin: { deleteUser(uid) } Firebase Auth (admin), for account deletion (optional)
  */
-function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, alerts = null, authAdmin = null, changeIntents = { expect: async () => {} } }) {
+function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, alerts = null, authAdmin = null, changeIntents = { expect: async () => {} }, engineStepUp = null }) {
   const deleteHooks = [];
   const teamJoinHooks = [];   // async (userId, teamId) => …, e.g. the "first team" patch
   const fileSources = [];   // [name, async uid => section] for player.review
@@ -473,6 +492,23 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
     return snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
   }
 
+  // Organiser passkeys through Identity Engine: on the game's site wherever the project runs it.
+  // The local development addresses keep the game's own passkeys (the engine's belong to its site)
+  const LOCAL_HOSTS = ['localhost', '127.0.0.1'];
+  const hostOf = (origin) => { try { return new URL(origin).hostname; } catch { return ''; } };
+  const viaEngine = context => Boolean(engineStepUp) && !LOCAL_HOSTS.includes(hostOf(context.origin));
+  const refuseHere = () => {
+    throw new ApiError('failed-precondition', 'Organiser passkeys are set up and checked with Identity Engine on this site', { reason: 'identity-engine' });
+  };
+
+  // The organiser's engine passkeys that an enrolment approved, still registered at the engine
+  async function approvedEnginePasskeys(userId, adminData = null) {
+    const data = adminData || ((await db.collection('admins').doc(userId).get()).data() || {});
+    const approved = Array.isArray(data.enginePasskeys) ? data.enginePasskeys : [];
+    if (!approved.length) return [];
+    return (await engineStepUp.passkeys(userId)).filter(k => approved.includes(k.id));
+  }
+
   async function saveChallenge(userId, purpose, challenge, rpID, target = null) {
     const ref = db.collection('webauthnChallenges').doc();
     await ref.set({ uid: userId, purpose, target, challenge, rpID, expiresAt: Date.now() + CHALLENGE_TTL_MS, used: false });
@@ -503,6 +539,22 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
     const grant = doc.data();
     if (target !== undefined && grant.target !== target) return false;
     return grant.uid === userId && grant.purpose === purpose && grant.expiresAt > Date.now();
+  }
+
+  // A passkey check passed (the game's own, or the engine's): a grant for 5 minutes, or for
+  // 'organiser' a session for 30 minutes tied to this sign-in
+  async function issueGrant(context, purpose, target, passkeyId, extra = {}) {
+    const grant = db.collection('stepUpGrants').doc();
+    const expiresAt = Date.now() + (purpose === 'organiser' ? ORGANISER_SESSION_MS : GRANT_TTL_MS);
+    await grant.set({ uid: context.uid, purpose, target: target || null, passkeyId, createdAt: Date.now(), expiresAt, ...extra });
+    if (purpose === 'organiser') {
+      // Tied to this sign-in: the database rules check the same sign-in time on quest and settings edits
+      await db.collection('organiserSessions').doc(context.uid).set({
+        expiresAt, authTime: (context.token && context.token.authTime) || null, passkeyId, grantId: grant.id, startedAt: Date.now()
+      });
+    }
+    await audit.log({ type: 'step_up', userId: context.uid, purpose, targetUserId: target || null, passkeyId, grantId: grant.id, ...extra }, context);
+    return { grantId: grant.id, expiresAt };
   }
 
   // --- Devices ---
@@ -1156,7 +1208,9 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
           admin: true,
           roles: rolesOf(adminDoc.data()),
           areas: await organiserAreas(context.uid).then(a => (a ? { areaIds: a.areaIds, names: a.names } : null)),
-          hasPasskey: (await passkeysOf(context.uid)).length > 0,
+          hasPasskey: viaEngine(context)
+            ? (await approvedEnginePasskeys(context.uid, adminDoc.data())).length > 0
+            : (await passkeysOf(context.uid)).length > 0,
           canEnrol: millis(adminDoc.data().passkeyEnrolUntil) > Date.now(),
           session: session ? { expiresAt: session.expiresAt } : null
         };
@@ -1174,7 +1228,10 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
             name: (await getPlayer(doc.id)).name || null,
             roles: rolesOf(doc.data()),
             areaIds: doc.data().areaIds || [],
-            hasPasskey: (await passkeysOf(doc.id)).length > 0,
+            // On the engine's site only approved engine passkeys count (the game's own don't work there)
+            hasPasskey: viaEngine(context)
+              ? (await approvedEnginePasskeys(doc.id, doc.data())).length > 0
+              : (await passkeysOf(doc.id)).length > 0,
             enrolUntil: millis(doc.data().passkeyEnrolUntil),
             emailVerified: Boolean(await emailVerifiedBy(doc.id))
           });
@@ -1240,7 +1297,9 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         assertNotSelf(userId, context);
         const ref = db.collection('admins').doc(userId);
         if (!(await ref.get()).exists) throw new ApiError('not-found', 'They aren\'t an organiser');
-        if ((await passkeysOf(userId)).length) throw new ApiError('failed-precondition', 'They already have a passkey');
+        // On the engine's site, a passkey made with the game before doesn't count: that's who this moves over
+        const usable = viaEngine(context) ? await approvedEnginePasskeys(userId) : await passkeysOf(userId);
+        if (usable.length) throw new ApiError('failed-precondition', 'They already have a passkey');
         const until = Date.now() + ENROL_WINDOW_MS;
         await changeIntents.expect('admins', userId);
         await ref.set({ passkeyEnrolUntil: until }, { merge: true });
@@ -1292,12 +1351,13 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
 
       'passkey.list': async (payload, context) => {
         await requireAdminUser(context);
-        const keys = await passkeysOf(context.uid);
+        const keys = viaEngine(context) ? await approvedEnginePasskeys(context.uid) : await passkeysOf(context.uid);
         return { passkeys: keys.map(k => ({ id: k.id, label: k.label || 'Passkey', createdAt: k.createdAt, lastUsedAt: k.lastUsedAt || null })) };
       },
 
       'passkey.registerOptions': async ({ grantId }, context) => {
         await requireAdminUser(context);
+        if (viaEngine(context)) refuseHere();
         const { rpID } = relyingParty(context);
         const existing = await passkeysOf(context.uid);
         if (existing.length) {
@@ -1332,6 +1392,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
 
       'passkey.register': async ({ challengeId, response, label }, context) => {
         await requireAdminUser(context);
+        if (viaEngine(context)) refuseHere();
         const { origin, rpID } = relyingParty(context);
         const challenge = await takeChallenge(challengeId, context.uid, 'register');
         let result;
@@ -1376,6 +1437,16 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
         if (!(await checkGrant(grantId, context.uid, 'passkey'))) {
           throw new ApiError('permission-denied', 'Confirm with your passkey first', { reason: 'step-up-required' });
         }
+        if (viaEngine(context)) {
+          // Withdraws the approval; the engine keeps the passkey for signing in (removed there, it goes from here too)
+          const adminRef = db.collection('admins').doc(context.uid);
+          const approved = (await adminRef.get()).data().enginePasskeys || [];
+          if (!approved.includes(String(id || ''))) throw new ApiError('not-found', 'No such passkey');
+          await changeIntents.expect('admins', context.uid);
+          await adminRef.update({ enginePasskeys: approved.filter(k => k !== String(id)) });
+          await audit.log({ type: 'passkey_removed', userId: context.uid, passkeyId: String(id), via: 'identity-engine', severity: 'high' }, context);
+          return { removed: true };
+        }
         const ref = db.collection('passkeys').doc(String(id || ''));
         const doc = await ref.get();
         if (!doc.exists || doc.data().uid !== context.uid) throw new ApiError('not-found', 'No such passkey');
@@ -1388,6 +1459,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
       'stepUp.options': async (payload, context) => {
         const { purpose } = payload;
         await requireAdminUser(context);
+        if (viaEngine(context)) refuseHere();
         if (!STEP_UP_PURPOSES.includes(purpose)) throw new ApiError('invalid-argument', 'Unknown purpose');
         const target = TARGETED_PURPOSES.includes(purpose) ? String(payload.target || '') : null;
         if (TARGETED_PURPOSES.includes(purpose) && !target) throw new ApiError('invalid-argument', 'Which player is this for?');
@@ -1405,6 +1477,7 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
 
       'stepUp.verify': async ({ challengeId, response, purpose }, context) => {
         await requireAdminUser(context);
+        if (viaEngine(context)) refuseHere();
         if (!STEP_UP_PURPOSES.includes(purpose)) throw new ApiError('invalid-argument', 'Unknown purpose');
         const { origin, rpID } = relyingParty(context);
         const challenge = await takeChallenge(challengeId, context.uid, `stepUp:${purpose}`);
@@ -1435,17 +1508,58 @@ function createIdentityService({ db, FieldValue, audit, vault, webauthn = {}, al
           throw new ApiError('permission-denied', 'The passkey check failed');
         }
         await keyRef.update({ counter: result.authenticationInfo.newCounter, lastUsedAt: Date.now() });
-        const grant = db.collection('stepUpGrants').doc();
-        const expiresAt = Date.now() + (purpose === 'organiser' ? ORGANISER_SESSION_MS : GRANT_TTL_MS);
-        await grant.set({ uid: context.uid, purpose, target: challenge.target || null, passkeyId: key.id, createdAt: Date.now(), expiresAt });
-        if (purpose === 'organiser') {
-          // Tied to this sign-in: the database rules check the same sign-in time on quest and settings edits
-          await db.collection('organiserSessions').doc(context.uid).set({
-            expiresAt, authTime: (context.token && context.token.authTime) || null, passkeyId: key.id, grantId: grant.id, startedAt: Date.now()
-          });
+        return issueGrant(context, purpose, challenge.target || null, key.id);
+      },
+
+      // The engine's grant (Identity Engine on this site) becomes the game's grant or organiser session
+      'stepUp.redeem': async (payload, context) => {
+        await requireAdminUser(context);
+        if (!viaEngine(context)) throw new ApiError('failed-precondition', 'Identity Engine isn\'t used here', { reason: 'no-identity-engine' });
+        const { purpose } = payload;
+        if (!STEP_UP_PURPOSES.includes(purpose)) throw new ApiError('invalid-argument', 'Unknown purpose');
+        const target = TARGETED_PURPOSES.includes(purpose) ? String(payload.target || '') : null;
+        if (TARGETED_PURPOSES.includes(purpose) && !target) throw new ApiError('invalid-argument', 'Which player is this for?');
+        const taken = await engineStepUp.takeGrant(context.uid, {
+          grantId: payload.grantId, purpose, target, authTime: (context.token && context.token.authTime) || null
+        });
+        if (!taken) {
+          await audit.log({ type: 'step_up_failed', userId: context.uid, purpose, via: 'identity-engine', severity: 'high' }, context);
+          throw new ApiError('permission-denied', 'Confirm with your passkey first', { reason: 'step-up-required' });
         }
-        await audit.log({ type: 'step_up', userId: context.uid, purpose, targetUserId: challenge.target || null, passkeyId: key.id, grantId: grant.id }, context);
-        return { grantId: grant.id, expiresAt };
+        const approved = (await db.collection('admins').doc(context.uid).get()).data().enginePasskeys || [];
+        if (!approved.includes(taken.passkeyId)) {
+          await audit.log({ type: 'step_up_failed', userId: context.uid, purpose, passkeyId: taken.passkeyId, via: 'identity-engine', reason: 'not approved', severity: 'high' }, context);
+          throw new ApiError('permission-denied', 'That passkey isn\'t set up for organiser tools: add it under Your passkeys', { reason: 'passkey-not-approved' });
+        }
+        return issueGrant(context, purpose, target, taken.passkeyId, { via: 'identity-engine', engineGrantId: taken.grantId });
+      },
+
+      // Approves an engine passkey for organiser tools: the passkey proves itself (an engine grant
+      // for 'organiser'), and the game's rules for adding one apply, as they did to its own passkeys
+      'passkey.adopt': async ({ grantId, approvedBy }, context) => {
+        await requireAdminUser(context);
+        if (!viaEngine(context)) throw new ApiError('failed-precondition', 'Identity Engine isn\'t used here', { reason: 'no-identity-engine' });
+        const adminRef = db.collection('admins').doc(context.uid);
+        const adminData = (await adminRef.get()).data();
+        const approved = Array.isArray(adminData.enginePasskeys) ? adminData.enginePasskeys : [];
+        const enrolling = millis(adminData.passkeyEnrolUntil) > Date.now();
+        if (!enrolling) {
+          // Another passkey: one already approved agrees
+          if (!approved.length || !(await checkGrant(approvedBy, context.uid, 'passkey'))) {
+            throw new ApiError('failed-precondition', approved.length ? 'Confirm with your passkey first' : 'Ask a super admin to open passkey enrolment for your account first',
+              { reason: approved.length ? 'step-up-required' : 'enrolment-closed' });
+          }
+        } else if (!context.token || !context.token.authTime || Date.now() - context.token.authTime > RECENT_SIGN_IN_MS) {
+          throw new ApiError('failed-precondition', 'Sign out and in again, then add your passkey within 10 minutes', { reason: 'recent-sign-in-required' });
+        }
+        const taken = await engineStepUp.takeGrant(context.uid, { grantId, purpose: 'organiser', target: null, authTime: (context.token && context.token.authTime) || null });
+        if (!taken) throw new ApiError('permission-denied', 'Confirm with the passkey you\'re adding', { reason: 'step-up-required' });
+        if (!approved.includes(taken.passkeyId)) {
+          await changeIntents.expect('admins', context.uid);
+          await adminRef.update({ enginePasskeys: [...approved, taken.passkeyId], ...(enrolling ? { passkeyEnrolUntil: FieldValue.delete() } : {}) });
+          await audit.log({ type: 'passkey_added', userId: context.uid, passkeyId: taken.passkeyId, via: 'identity-engine', firstPasskey: approved.length === 0, severity: 'high' }, context);
+        }
+        return { id: taken.passkeyId };
       },
 
       'team.create': withPlayer(async (data, userId, player, log) => {

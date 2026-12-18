@@ -299,6 +299,28 @@ ID, not their Firebase UID) and links the two. Every later passkey needs one the
   session cookie. Passkeys belong to `questconquer-dev.web.app`: they're set up there, not on
   localhost or the `firebaseapp.com` address, though those can sign in by going there and back.
 
+**Organisers' passkeys: one place, the engine's.** On the engine's site, organisers' passkey
+checks are made at the engine, not by the game's own WebAuthn code, so a person has one passkey
+list and every check uses the same key, revocation and audit. The game keeps no key, only which of
+the person's engine passkeys are approved for organiser tools (`admins/{uid}.enginePasskeys`, ids):
+- **A check:** the page asks the engine (`POST /idp/step-up/options` and `/verify`, with the
+  player's Firebase ID token) for a grant for one purpose (`organiser`, `pii`, `passkey`, or
+  `review` / `account` for one player). The engine's grants for those are once-only and last
+  5 minutes. The page gives the grant to `stepUp.redeem`; the game's server takes it in one
+  transaction (`functions/src/identity-engine-grants.js`: marked used, so it works once, whichever
+  side takes it), and issues its own grant or organiser session as before. A grant is taken only if
+  it's for this person (through `ie_appLinks`), this purpose and player, unused, unexpired, made
+  from this same Firebase sign-in (`auth_time`), with a passkey that's still registered at the engine
+  and approved here; anything else gets `step-up-required` or `passkey-not-approved`.
+- **Approving a passkey** (`passkey.adopt`): with a super admin's enrolment window open and a
+  sign-in in the last 10 minutes (as for a first passkey before), or with a grant from an approved
+  passkey; the passkey being approved confirms with an `organiser` grant. Removing one
+  (`passkey.remove`) withdraws its approval; the engine keeps it for signing in, and one removed at
+  the engine counts for nothing here.
+- **Where:** the website on the engine's own site (`identityEngine.canEnrolHere`). There the game's
+  own passkey operations are refused (`identity-engine`), so there is no second list. Localhost
+  keeps the game's own organiser passkeys for development, and can't take engine grants.
+
 **Turning it on for a project:** `IDENTITY_ENGINE_ISSUER` in `functions/.env.<project>` (only the
 development project has it; without it there's no `ie_v1`, and `/idp` on that site goes nowhere),
 the setup script, and the project in `IDENTITY_ENGINE_PROJECTS` in `apps/web/src/firebase-config.js`.

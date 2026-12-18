@@ -43,6 +43,7 @@ import { toCallable, createKmsVault } from '@questconquer/platform/server';
 import nodemailer from 'nodemailer';
 import { createGameServer } from './server.js';
 import { ERASURES_COLLECTION } from './identity-engine-links.js';
+import { createEngineStepUp } from './identity-engine-grants.js';
 import { siteOrigins } from './site-origins.js';
 
 initializeApp();
@@ -88,6 +89,8 @@ const { identity, quests, territory, audit, alerts, changes, strava, feedback, m
   authAdmin: getAuth(),
   mailer,
   siteUrl: SITE_ORIGINS[0],
+  // Organiser passkeys are the engine's where it runs (identity-engine-grants.js)
+  engineStepUp: process.env.IDENTITY_ENGINE_ISSUER ? createEngineStepUp(getFirestore()) : null,
   strava: STRAVA_ENABLED ? {
     config: () => ({ clientId: STRAVA_CLIENT_ID.value(), clientSecret: STRAVA_CLIENT_SECRET.value(), origins: SITE_ORIGINS })
   } : null

@@ -53,17 +53,20 @@ export function createServices({ offline = false } = {}) {
   // The game's quest metrics (land, flags) are a plugin to the generic quest engine
   installTerritoryQuests();
 
+  // Passkey sign-in through Identity Engine: the website on the development project only (the
+  // phone apps sign in with the phone's own account screens). On the engine's own site, organisers'
+  // passkeys are the engine's too (one place for every passkey; localhost keeps the game's own)
+  const identityEngine = IDENTITY_ENGINE_ISSUER && !isNative() ? createEngineSignIn({ issuer: IDENTITY_ENGINE_ISSUER, auth }) : null;
+
   return {
     db,
     identity: createIdentityClient({ firebase, db, auth, api: api('identity', 1), nativeSignIn: nativeSignIn(firebase),
-      vaultPasskeys: nativeVaultPasskeys(APP_PASSKEY_SITE) }),
+      vaultPasskeys: nativeVaultPasskeys(APP_PASSKEY_SITE), engineStepUp: identityEngine && identityEngine.canEnrolHere ? identityEngine : null }),
     quests: createQuestClient({ db, api: api('quests', 1), patchApi: api('patches', 1) }),
     territory: createTerritoryClient({ db }),
     audit: createAuditClient({ api: api('audit', 1), piiApi: api('pii', 1), storage: safeStorage() }),
     alerts: createAlertsClient({ db, api: api('alerts', 1) }),
     strava: createStravaClient({ api: api('strava', 1) }),
-    // Passkey sign-in through Identity Engine: the website on the development project only (the
-    // phone apps sign in with the phone's own account screens)
-    identityEngine: IDENTITY_ENGINE_ISSUER && !isNative() ? createEngineSignIn({ issuer: IDENTITY_ENGINE_ISSUER, auth }) : null
+    identityEngine
   };
 }

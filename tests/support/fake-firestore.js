@@ -1,6 +1,7 @@
 /**
  * An in-memory stand-in for the Firestore Admin API, enough for the server services: documents,
- * collections, where/orderBy/limit queries, batches, transactions and FieldValue.
+ * collections, where/orderBy/limit queries, set with merge or mergeFields, batches, transactions and
+ * FieldValue.
  */
 
 const clone = v => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
@@ -28,7 +29,14 @@ export function createFakeFirestore() {
     constructor(path) { this.path = path; this.id = path.split('/').pop(); }
     collection(name) { return new ColRef(`${this.path}/${name}`); }
     async get() { return snap(this.path); }
-    async set(data, opts) { write(this.path, data, opts && opts.merge); }
+    async set(data, opts) {
+      if (opts && opts.mergeFields) {
+        // Only the fields named change: one named but not given is removed
+        const given = {};
+        for (const f of opts.mergeFields) given[f] = f in data ? data[f] : FieldValue.delete();
+        write(this.path, given, true);
+      } else write(this.path, data, opts && opts.merge);
+    }
     async update(data) {
       if (!store.has(this.path)) throw new Error('No document to update: ' + this.path);
       write(this.path, data, true);

@@ -260,6 +260,19 @@ node scripts/setup-identity-engine.mjs questconquer-dev
 npm run deploy -- --only functions:ie_v1,functions:ie_erase,hosting
 ```
 
+**Organisers' passkeys on the dev site are the engine's too.** There is one passkey list per person,
+and it's at the engine: the organiser tools ask for it there, and the game keeps only which of your
+engine passkeys a super admin's enrolment approved. Passkeys you set up in the game before this don't
+count on the dev site. To move an organiser over, open their enrolment window as usual:
+
+```bash
+node scripts/open-passkey-enrolment.mjs questconquer-dev <email or uid> [minutes]
+```
+
+Then, within that window and 10 minutes of signing in, they choose **Add a passkey** in the admin
+page on https://questconquer-dev.web.app. That sets up an engine passkey if they don't have one, and
+approves it for organiser tools. Localhost keeps the game's own organiser passkeys for development.
+
 ## Testers: sign-up and per-run feedback
 
 - **Sign-up:** testers fill in `tester-signup.html` with their name, email, iPhone or Android, system
