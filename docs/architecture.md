@@ -257,6 +257,50 @@ from their recent activities.
 **Sign-in round trip:** Strava returns players to `/?strava=connected`, so the Strava app's
 callback domain must be the site's domain. Strava always allows localhost for testing.
 
+## Passkey sign-in through Identity Engine (development only)
+
+The development project also signs players in through **Identity Engine**, a separate open-source
+identity service (checked out beside this project as `IdentityEngine`). Firebase Auth stays: the
+engine is an OpenID provider in front of it, and a passkey sign-in becomes a Firebase sign-in to
+the same game account, so the database rules work unchanged. The server side is
+`functions/src/identity-engine.js` (the `ie_v1` function); the website side is
+`apps/web/src/identity-engine.js`.
+
+**Signing in:** "Sign in with a passkey" sends the player to the engine's own page at `/idp/login`
+(an authorization code request with PKCE). They sign in with their passkey; the engine sends them
+back to `/?signin=identity-engine` with a code; the page gives it to `/idp-app/firebase-token`,
+which redeems it at the engine as its registered client (a signed client assertion; its key is
+made in the function at start-up and never leaves it), checks the ID token, and returns a Firebase
+custom token for the linked game account. A custom-token sign-in has `sign_in_provider: 'custom'`
+and the claim `ie_acr` (how the engine's sign-in was made).
+
+**Linking, never by email:** a player sets up a passkey in the Profile tab while signed in the usual
+way. The engine takes their Firebase ID token as who they are, and its rule for a first passkey (a
+sign-in in the last 10 minutes) applies to that token. That makes their engine account (a random
+ID, not their Firebase UID) and links the two. Every later passkey needs one they already have.
+
+**Where things are:**
+- **Records:** in this project's Firestore, in server-only `ie_…` collections (no rules, so no
+  browser can read them): the engine's accounts, passkeys, sessions, hash-chained audit log and the
+  links (`ie_appLinks`).
+- **Ledger:** kept in Firestore too (`ie_ledgerBlocks`). It's hash-linked, so an edit that doesn't
+  rewrite every later block shows, but it isn't independent of whoever controls the project. It
+  stands in for a chain on development only.
+- **Signing key:** Cloud KMS, `questconquer/identity-engine-signing` (ES256), made by
+  `scripts/setup-identity-engine.mjs`. Only the functions' account may sign with it.
+- **Address:** `https://questconquer-dev.web.app/idp` (Hosting rewrites `/idp/**` and `/idp-app/**`
+  to `ie_v1`). Hosting passes a function only the cookie named `__session`, so that is the engine's
+  session cookie. Passkeys belong to `questconquer-dev.web.app`: they're set up there, not on
+  localhost or the `firebaseapp.com` address, though those can sign in by going there and back.
+
+**Turning it on for a project:** `IDENTITY_ENGINE_ISSUER` in `functions/.env.<project>` (only the
+development project has it; without it there's no `ie_v1`, and `/idp` on that site goes nowhere),
+the setup script, and the project in `IDENTITY_ENGINE_PROJECTS` in `apps/web/src/firebase-config.js`.
+
+**Not yet:** a game suspension doesn't suspend the engine account (Firebase refuses a disabled
+player's sign-in anyway, and the rules refuse a suspended one); the phone apps don't offer it;
+the ledger isn't a chain.
+
 ## Alerts
 
 `packages/platform/src/alerts-server.js` keeps a list of things organisers should look at, on the

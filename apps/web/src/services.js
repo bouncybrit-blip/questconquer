@@ -17,7 +17,8 @@ import { createIdentityClient } from '@questconquer/identity/client';
 import { createQuestClient } from '@questconquer/quest-engine/client';
 import { createTerritoryClient, createStravaClient } from '@questconquer/territory/client';
 import { installTerritoryQuests } from '@questconquer/territory';
-import { firebaseConfig, showEnvironmentBadge, APP_PASSKEY_SITE } from './firebase-config.js';
+import { firebaseConfig, showEnvironmentBadge, APP_PASSKEY_SITE, IDENTITY_ENGINE_ISSUER } from './firebase-config.js';
+import { createEngineSignIn } from './identity-engine.js';
 import { isNative, nativeSignIn, nativeVaultPasskeys } from './native.js';
 
 function safeStorage() {
@@ -60,6 +61,9 @@ export function createServices({ offline = false } = {}) {
     territory: createTerritoryClient({ db }),
     audit: createAuditClient({ api: api('audit', 1), piiApi: api('pii', 1), storage: safeStorage() }),
     alerts: createAlertsClient({ db, api: api('alerts', 1) }),
-    strava: createStravaClient({ api: api('strava', 1) })
+    strava: createStravaClient({ api: api('strava', 1) }),
+    // Passkey sign-in through Identity Engine: the website on the development project only (the
+    // phone apps sign in with the phone's own account screens)
+    identityEngine: IDENTITY_ENGINE_ISSUER && !isNative() ? createEngineSignIn({ issuer: IDENTITY_ENGINE_ISSUER, auth }) : null
   };
 }

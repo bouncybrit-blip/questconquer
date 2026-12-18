@@ -1,9 +1,13 @@
 // Bundles functions/src (and the engine packages it uses) into functions/lib/index.js, so Cloud
 // Functions only needs firebase-admin, firebase-functions, KMS and nodemailer installed from functions/package.json.
+// The Identity Engine (its own project, beside this one) is linked in first and bundled with the rest.
 import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
+import { linkIdentityEngine } from './link-identity-engine.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
+
+linkIdentityEngine();
 
 await build({
   entryPoints: [`${root}functions/src/index.js`],

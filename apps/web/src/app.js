@@ -19,10 +19,11 @@ import { addBaseMap } from './base-map.js';
 import { isNative, watchLocation, openExternal, recorderStatus, recordedReadings, clearRecorder, devicePlatform, batteryStatus, openBatterySettings, saveFile } from './native.js';
 import { SITE_URL, STRAVA_ENABLED } from './firebase-config.js';
 import { startProfile } from './profile-page.js';
+import { startEngineUi } from './identity-engine.js';
 import { tapestryHtml } from './patches-view.js';
 import { hatchPattern, assignHatches, hatchSwatch } from './hatching.js';
 
-const { db, identity, quests: questClient, territory: territoryClient, audit, strava } = createServices({ offline: true });
+const { db, identity, quests: questClient, territory: territoryClient, audit, strava, identityEngine } = createServices({ offline: true });
 
 // The Profile tab and players' profile cards (profile-page.js)
 const profile = startProfile({
@@ -357,7 +358,8 @@ const authEmail = $('authEmail');
 const authPassword = $('authPassword');
 const authMessage = $('authMessage');
 let dataLoaded = false;
-let sessionsChecked = false;   // unfinished activities and the audit queue, once per visit, after the account check
+let sessionsChecked = false;
+let engineUi = null;   // passkey sign-in through Identity Engine (development only), set up below   // unfinished activities and the audit queue, once per visit, after the account check
 
 // The sign-in listener starts the game, once per player
 identity.onSignIn(enterGame, () => authPanel.classList.add('open'));
@@ -398,6 +400,7 @@ async function enterGame(user) {
     identity.device.register(devicePlatform())
         .then((id) => { deviceId = id; })
         .catch(error => console.warn('Device not registered: activities will be unsigned', error));
+    if (engineUi) engineUi.refresh();
     $('accountName').textContent = user.email || user.displayName || 'player';
     $('myUid').textContent = user.uid;
     console.log('Signed in with user ID:', userId);
@@ -663,6 +666,12 @@ $('googleBtn').addEventListener('click', () => authAction(() => identity.signIn.
 // Sign in with Apple: in the iPhone app (Apple requires it alongside Google sign-in there)
 $('appleBtn').hidden = !identity.signIn.appleAvailable;
 $('appleBtn').addEventListener('click', () => authAction(() => identity.signIn.apple()));
+// Sign in with a passkey through Identity Engine (development only): its button, its answer when
+// the engine sends the player back here, and setting one up in the Profile tab
+engineUi = startEngineUi({ engine: identityEngine, $, onError: (text) => {
+    authPanel.classList.add('open');
+    showAuthMessage(text, 'error');
+} });
 
 $('authForm').addEventListener('submit', (e) => {
     e.preventDefault();

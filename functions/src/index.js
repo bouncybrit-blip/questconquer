@@ -9,6 +9,9 @@
  *   pii_v1               reveal personal data after a passkey step-up                  callable, runs as pii-reveal
  *   alerts_v1            organisers acknowledge and resolve alerts                    callable
  *   feedback_v1          testers report what works (public page feedback.html)       callable
+ *   ie_v1                Identity Engine: passkey sign-in beside Firebase Auth,       HTTPS, at /idp/** and
+ *                        only in projects with IDENTITY_ENGINE_ISSUER                 /idp-app/** (Hosting)
+ *                        (functions/.env.<project>; dev only for now)
  *   strava_v1            connect Strava and import runs: only in projects with a      callable
  *                        STRAVA_CLIENT_ID (functions/.env.<project>) and the
  *                        STRAVA_CLIENT_SECRET secret; dev only for now
@@ -24,7 +27,7 @@
 
 import { onDocumentWritten, onDocumentWrittenWithAuthContext } from 'firebase-functions/v2/firestore';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
-import { onCall, HttpsError } from 'firebase-functions/v2/https';
+import { onCall, onRequest, HttpsError } from 'firebase-functions/v2/https';
 import * as logger from 'firebase-functions/logger';
 import { initializeApp } from 'firebase-admin/app';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
@@ -37,6 +40,8 @@ import { functionName } from '@questconquer/platform';
 import { toCallable, createKmsVault } from '@questconquer/platform/server';
 import nodemailer from 'nodemailer';
 import { createGameServer } from './server.js';
+import { createIdentityEngineService, toExpressHandler } from './identity-engine.js';
+import { createKmsKeyStore, gcpKmsSigner } from '@identity-engine/tokens';
 import { siteOrigins } from './site-origins.js';
 
 initializeApp();
@@ -64,9 +69,11 @@ const mailer = MAIL_ENABLED ? {
   }
 } : null;
 
+const kmsClient = new KeyManagementServiceClient();
+
 // Personal data is sealed with the KMS key; only the pii-reveal account can open it
 const vault = createKmsVault({
-  kms: new KeyManagementServiceClient(),
+  kms: kmsClient,
   keyVersion: `projects/${PROJECT}/locations/us-central1/keyRings/questconquer/cryptoKeys/pii/cryptoKeyVersions/1`
 });
 
@@ -101,6 +108,25 @@ export const patches_v1 = toCallable(patches.api, firebase, appCheck);
 export const strava_v1 = STRAVA_ENABLED ? toCallable(strava.api, firebase, { ...appCheck, secrets: [STRAVA_CLIENT_SECRET] }) : undefined;
 // The only function that runs as the account allowed to decrypt
 export const pii_v1 = toCallable(audit.piiApi, firebase, { ...appCheck, serviceAccount: 'pii-reveal@' });
+
+// Identity Engine: passkey sign-in beside Firebase Auth, served at /idp/** and /idp-app/** through
+// Hosting rewrites (firebase.json). Its token-signing key is in KMS (scripts/setup-identity-engine.mjs);
+// its records and ledger are in this project's Firestore (ie_… collections)
+const IE_ISSUER = process.env.IDENTITY_ENGINE_ISSUER || '';
+export const ie_v1 = IE_ISSUER ? (() => {
+  const service = createIdentityEngineService({
+    issuerUrl: IE_ISSUER,
+    siteOrigins: SITE_ORIGINS,
+    db: getFirestore(),
+    auth: getAuth(),
+    keys: ({ ledger, clock }) => createKmsKeyStore({
+      signer: gcpKmsSigner(kmsClient), ledger, clock,
+      versions: [`projects/${PROJECT}/locations/us-central1/keyRings/questconquer/cryptoKeys/identity-engine-signing/cryptoKeyVersions/1`]
+    }),
+    logger
+  });
+  return onRequest({ invoker: 'public', memory: '512MiB' }, toExpressHandler(service.fetch, new URL(IE_ISSUER).origin));
+})() : undefined;
 
 // Waits up to ~75 s for anyone finishing at the same time (runoffs), so it gets longer than the default minute
 // A new session by a signed-up tester also gets its feedback email (never holds up the claim)

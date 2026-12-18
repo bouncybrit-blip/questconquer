@@ -150,6 +150,7 @@
             <h2>Sign in to play</h2>
             <button type="button" id="appleBtn" class="apple" hidden>&#xF8FF; Continue with Apple</button>
             <button type="button" id="googleBtn" class="google">Continue with Google</button>
+            <button type="button" id="engineSignInBtn" class="secondary" hidden>Sign in with a passkey (Identity Engine)</button>
             <div class="auth-divider">or</div>
             <input type="email" id="authEmail" placeholder="Email" autocomplete="email" />
             <input type="password" id="authPassword" placeholder="Password (6+ characters)" autocomplete="current-password" />
@@ -260,6 +261,14 @@
             <h3>Shared with you by teammates</h3>
             <div id="profileFromTeam"></div>
             <div id="profileMessage" class="message"></div>
+
+            <div id="engineSection" hidden>
+                <h3>Passkey sign-in (Identity Engine · development)</h3>
+                <p class="quest-meta">Sign in with a passkey instead of a password or your Google or Apple account. It's linked to this account by the sign-in you're using now, never by your email address.</p>
+                <p id="engineStatus" class="quest-meta"></p>
+                <button type="button" id="engineEnrolBtn" class="small" hidden>Set up a passkey</button>
+                <div id="engineMessage" class="message"></div>
+            </div>
 
             <h3>Your data</h3>
             <p class="quest-meta">Download a readable copy of everything the game holds on you, including your security log records and the key file that unlocks them.</p>

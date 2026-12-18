@@ -239,6 +239,25 @@ logged too, with the verdict and reasons.
 Events are kept on the player's device until Firebase confirms them, so activities recorded offline
 or just before the app closed are sent the next time the player opens the game.
 
+## Passkey sign-in (Identity Engine, development only)
+
+The dev site has a third way to sign in: **Sign in with a passkey**, through
+[Identity Engine](docs/architecture.md#passkey-sign-in-through-identity-engine-development-only),
+a separate open-source identity service. Set a passkey up in the Profile tab on
+https://questconquer-dev.web.app while signed in the usual way (within 10 minutes of signing in),
+then use it from the sign-in screen.
+
+The engine is its own project, checked out beside this one (`../IdentityEngine`, or set
+`IDENTITY_ENGINE_DIR`): the server build links it in and bundles it (`scripts/link-identity-engine.mjs`).
+It isn't an npm dependency, so the phone app builds don't need it. One-time setup for a project
+(its KMS signing key, and permission to sign Firebase custom tokens):
+
+```bash
+cd ../IdentityEngine && npm install && cd -     # once
+node scripts/setup-identity-engine.mjs questconquer-dev
+npm run deploy -- --only functions:ie_v1,hosting
+```
+
 ## Testers: sign-up and per-run feedback
 
 - **Sign-up:** testers fill in `tester-signup.html` with their name, email, iPhone or Android, system

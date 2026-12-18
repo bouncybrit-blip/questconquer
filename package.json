@@ -11,6 +11,7 @@
     "dev": "npm run dev -w apps/web",
     "build": "npm run build -w apps/web && npm run build:functions",
     "build:functions": "node scripts/build-functions.mjs",
+    "pretest": "node scripts/link-identity-engine.mjs --optional",
     "test": "vitest run",
     "test:watch": "vitest",
     "deploy": "npm run build && firebase deploy"
