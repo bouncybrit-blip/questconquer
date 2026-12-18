@@ -266,6 +266,15 @@ the same game account, so the database rules work unchanged. The server side is
 `functions/src/identity-engine.js` (the `ie_v1` function); the website side is
 `apps/web/src/identity-engine.js`.
 
+**A site of its own:** the engine is served at `https://questconquer-dev-id.web.app/idp`, a second
+Hosting site of the project (`firebase.identity-engine.json`), never on the game's site. Its passkeys
+belong to that site, and every prompt for them comes from its own pages: the game's pages can't
+drive one, even with a scripting flaw, and the person sees the engine say what they're confirming
+and which site asked. For a check or a new passkey, the game's page pushes a request
+(`POST /idp/confirm/requests`, with the player's Firebase ID token; CORS for the game's addresses
+only), opens the engine's `/idp/confirm` page in a popup, and gets the answer back by `postMessage`,
+sent to the game's page only. The bridge (`/idp-app/**`) is called across sites the same way.
+
 **Signing in:** "Sign in with a passkey" sends the player to the engine's own page at `/idp/login`
 (an authorization code request with PKCE). They sign in with their passkey; the engine sends them
 back to `/?signin=identity-engine` with a code; the page gives it to `/idp-app/firebase-token`,
@@ -294,17 +303,20 @@ ID, not their Firebase UID) and links the two. Every later passkey needs one the
   account as the engine's own deletion does (marked deleted, passkeys, sessions and the rest
   removed, its audit details crypto-shredded). The bridge also checks the game account still exists
   and isn't disabled before it makes a custom token, which would otherwise create the account again.
-- **Address:** `https://questconquer-dev.web.app/idp` (Hosting rewrites `/idp/**` and `/idp-app/**`
-  to `ie_v1`). Hosting passes a function only the cookie named `__session`, so that is the engine's
-  session cookie. Passkeys belong to `questconquer-dev.web.app`: they're set up there, not on
-  localhost or the `firebaseapp.com` address, though those can sign in by going there and back.
+- **Address:** `https://questconquer-dev-id.web.app/idp` (the site `questconquer-dev-id`, whose
+  Hosting rewrites `/idp/**` and `/idp-app/**` to `ie_v1`). Hosting passes a function only the
+  cookie named `__session`, so that is the engine's session cookie. Every game address (localhost
+  and `firebaseapp.com` too) signs in and sets up passkeys through the engine's site.
+- **Moved from the game's site:** the engine was at `https://questconquer-dev.web.app/idp` before.
+  Passkeys made there can't work on its own site, so at start-up it retires any still registered
+  for the old one (`IDENTITY_ENGINE_FORMER_SITES`; on its ledger, audited), and people set up new
+  ones as if for the first time.
 
 **Organisers' passkeys: one place, the engine's.** On the engine's site, organisers' passkey
 checks are made at the engine, not by the game's own WebAuthn code, so a person has one passkey
 list and every check uses the same key, revocation and audit. The game keeps no key, only which of
 the person's engine passkeys are approved for organiser tools (`admins/{uid}.enginePasskeys`, ids):
-- **A check:** the page asks the engine (`POST /idp/step-up/options` and `/verify`, with the
-  player's Firebase ID token) for a grant for one purpose (`organiser`, `pii`, `passkey`, or
+- **A check:** the page asks the engine, on its confirm page, for a grant for one purpose (`organiser`, `pii`, `passkey`, or
   `review` / `account` for one player). The engine's grants for those are once-only and last
   5 minutes. The page gives the grant to `stepUp.redeem`; the game's server takes it in one
   transaction (`functions/src/identity-engine-grants.js`: marked used, so it works once, whichever
@@ -312,13 +324,16 @@ the person's engine passkeys are approved for organiser tools (`admins/{uid}.eng
   it's for this person (through `ie_appLinks`), this purpose and player, unused, unexpired, made
   from this same Firebase sign-in (`auth_time`), with a passkey that's still registered at the engine
   and approved here; anything else gets `step-up-required` or `passkey-not-approved`.
-- **Approving a passkey** (`passkey.adopt`): with a super admin's enrolment window open and a
-  sign-in in the last 10 minutes (as for a first passkey before), or with a grant from an approved
-  passkey; the passkey being approved confirms with an `organiser` grant. Removing one
+- **Approving a passkey** (`passkey.adopt`), in one popup: the organiser makes a new engine passkey
+  on the engine's page, or picks one they have, and its `organiser` grant goes to `passkey.adopt`,
+  which approves it and opens the organiser tools. Allowed with a super admin's enrolment window
+  open and a sign-in in the last 10 minutes (as for a first passkey before), or for a new passkey
+  whose adding a passkey already approved here agreed to (the engine's own record of the grant,
+  `approvedBy`; `not-approved-by-organiser-passkey` otherwise). Removing one
   (`passkey.remove`) withdraws its approval; the engine keeps it for signing in, and one removed at
   the engine counts for nothing here.
-- **Where:** the website on the engine's own site (`identityEngine.canEnrolHere`). There the game's
-  own passkey operations are refused (`identity-engine`), so there is no second list. Localhost
+- **Where:** the website on any address but localhost. There the game's own passkey operations are
+  refused (`identity-engine`), so there is no second list. Localhost
   keeps the game's own organiser passkeys for development, and can't take engine grants.
 
 **Turning it on for a project:** `IDENTITY_ENGINE_ISSUER` in `functions/.env.<project>` (only the

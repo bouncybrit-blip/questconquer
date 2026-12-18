@@ -1,0 +1,17 @@
+{
+  "hosting": {
+    "site": "questconquer-dev-id",
+    "public": "hosting/identity-engine",
+    "headers": [
+      { "source": "**", "headers": [
+        { "key": "Cache-Control", "value": "no-cache" },
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "Referrer-Policy", "value": "no-referrer" }
+      ] }
+    ],
+    "rewrites": [
+      { "source": "/idp/**", "function": { "functionId": "ie_v1", "region": "us-central1" } },
+      { "source": "/idp-app/**", "function": { "functionId": "ie_v1", "region": "us-central1" } }
+    ]
+  }
+}

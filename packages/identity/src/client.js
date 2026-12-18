@@ -76,11 +76,12 @@ import { PRESENCE_TIMEOUT_MS } from './privacy.js';
  *   nativeSignIn: in an app, { google, apple: async () => Firebase credential } from the phone's own
  *                 sign-in screens (Google refuses sign-in inside an app's web view); null in a browser
  *   vaultPasskeys: in an app that has native passkeys for its website address, { credentials, rpId }
- *   engineStepUp: on the Identity Engine's own site, its client (apps/web/src/identity-engine.js):
- *                 organisers' passkeys are then the engine's. Each check is made at the engine and
- *                 its grant taken by the game's server (stepUp.redeem); adding one sets it up at the
- *                 engine if need be, then has it approved for organiser tools (passkey.adopt).
- *                 null elsewhere (localhost: the game's own passkeys)
+ *   engineStepUp: where the project runs Identity Engine, its client (apps/web/src/identity-engine.js):
+ *                 organisers' passkeys are then the engine's. Each check is made on the engine's own
+ *                 page (a popup) and its grant taken by the game's server (stepUp.redeem); adding one
+ *                 makes a new engine passkey there, or picks one they have, and has it approved for
+ *                 organiser tools (passkey.adopt), which opens them too. null elsewhere (localhost:
+ *                 the game's own passkeys)
  *                 (credentials shaped like navigator.credentials); null otherwise
  */
 function createIdentityClient({ firebase, db, auth, api, nativeSignIn = null, vaultPasskeys = null, engineStepUp = null }) {
@@ -139,20 +140,12 @@ function createIdentityClient({ firebase, db, auth, api, nativeSignIn = null, va
     return api('stepUp.verify', { challengeId, response, purpose });
   }
 
-  // Organiser passkeys at the engine: one already approved agrees (if any); if every engine passkey
-  // they have is approved already, a new one is set up there (with an engine passkey check when they
-  // have one); then the passkey they confirm with now is approved for organiser tools
+  // Organiser passkeys at the engine, in one popup: a new engine passkey (after one they have agrees,
+  // if they have any), or one they have; the game's server approves it for organiser tools, if
+  // enrolment is open or a passkey it approved agreed, and opens them (→ { id, session })
   async function addEnginePasskey(label) {
-    const approved = (await api('passkey.list')).passkeys;
-    const approvedBy = approved.length ? await stepUp('passkey') : null;
-    const { passkeys: atEngine } = await engineStepUp.status();
-    const approvedIds = new Set(approved.map(k => k.id));
-    if (atEngine.every(k => approvedIds.has(k.id))) {
-      const engineGrant = atEngine.length ? (await engineStepUp.stepUp('passkey')).grantId : null;
-      await engineStepUp.enrol(label, engineGrant);
-    }
-    const { grantId } = await engineStepUp.stepUp('organiser');
-    return api('passkey.adopt', { grantId, approvedBy });
+    const { grantId } = await engineStepUp.addPasskey(label, 'organiser');
+    return api('passkey.adopt', { grantId });
   }
 
   // A passkey check is reused for its 5 minutes (per purpose and player); if the server says it has

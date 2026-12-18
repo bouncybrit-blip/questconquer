@@ -4,8 +4,8 @@
  * person's engine passkeys a super admin's enrolment approved for organiser tools
  * (admins/{uid}.enginePasskeys, ids only).
  *
- * The organiser proves it's them at the engine (POST /idp/step-up/options and /verify, with their
- * Firebase ID token), which gives a short, once-only grant for that purpose. The game's server then
+ * The organiser proves it's them on the engine's own page (a pushed request from the game's page,
+ * then /idp/confirm in a popup), which gives a short, once-only grant for that purpose. The game's server then
  * takes the grant here (stepUp.redeem in the identity service) and issues its own grant or
  * organiser session as before, so everything that checks grants works unchanged.
  *
@@ -21,7 +21,8 @@
  *   const engineStepUp = createEngineStepUp(db)
  *   await engineStepUp.passkeys(gameUid)  → [{ id, label, createdAt, lastUsedAt }]   the person's engine passkeys
  *   await engineStepUp.takeGrant(gameUid, { grantId, purpose, target, authTime })
- *     → { passkeyId, grantId } | null   null unless it's a live, unused grant of theirs for exactly
+ *     → { passkeyId, grantId, approvedBy } | null   approvedBy: for a grant made by registering a new
+ *       passkey, the passkey that agreed to adding it (the engine's own record). null unless it's a live, unused grant of theirs for exactly
  *       this purpose and target, made from this same game sign-in (authTime), with a passkey that's
  *       still registered
  */
@@ -61,7 +62,7 @@ export function createEngineStepUp(db, { now = () => Date.now() } = {}) {
       const key = grant.passkeyId ? await t.get(db.collection(PASSKEYS_COLLECTION).doc(grant.passkeyId)) : null;
       if (!key || !key.exists || key.data().uid !== engineUid) return null;
       t.update(grantRef, { usedAt: now(), usedBy: 'questconquer' });
-      return { passkeyId: grant.passkeyId, grantId };
+      return { passkeyId: grant.passkeyId, grantId, approvedBy: grant.approvedBy || null };
     });
   }
 

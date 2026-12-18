@@ -1,8 +1,9 @@
 // Organisers' passkeys in one place: Identity Engine's (functions/src/identity-engine-grants.js).
-// On the engine's site an organiser proves it's them at the engine, and the game's server takes that
-// once-only grant for its own (stepUp.redeem); a super admin's enrolment approves which of their
-// engine passkeys count (passkey.adopt). The engine and the game's server share one Firestore here,
-// as they do in the project. Localhost keeps the game's own passkeys.
+// The engine has a site of its own: an organiser proves it's them on its confirm page (the game's
+// page pushes the request; the page answers in a popup), and the game's server takes that once-only
+// grant for its own (stepUp.redeem). A super admin's enrolment, or a passkey already approved,
+// approves which of their engine passkeys count (passkey.adopt). The engine and the game's server
+// share one Firestore here, as they do in the project. Localhost keeps the game's own passkeys.
 // Needs the Identity Engine checkout beside this project (scripts/link-identity-engine.mjs).
 import fs from 'node:fs';
 import { beforeAll, describe, expect, test } from 'vitest';
@@ -14,8 +15,9 @@ import { fakeWebauthn } from './support/fake-webauthn.js';
 
 const linked = fs.existsSync(new URL('../node_modules/@identity-engine/server/package.json', import.meta.url));
 
-const SITE = 'https://questconquer-dev.web.app';
-const ISSUER = `${SITE}/idp`;
+const SITE = 'https://questconquer-dev.web.app';          // the game's pages
+const ID_SITE = 'https://questconquer-dev-id.web.app';    // the engine's own site
+const ISSUER = `${ID_SITE}/idp`;
 const LOCAL = 'http://localhost:8000';
 const quiet = { info() {}, warn() {}, error() {} };
 const errorOf = promise => promise.then(() => null, error => error);
@@ -27,6 +29,7 @@ describe.skipIf(!linked)('organiser passkeys through Identity Engine', () => {
     mod = await import('../functions/src/identity-engine.js');
     softwareAuthenticator = (await import('@identity-engine/core/testing')).createSoftwareAuthenticator;
   });
+  const device = () => softwareAuthenticator({ origin: ID_SITE });
 
   // Firebase ID tokens "fb.<uid>.<auth_time s>": one sign-in per player unless a test says otherwise
   function world() {
@@ -50,22 +53,36 @@ describe.skipIf(!linked)('organiser passkeys through Identity Engine', () => {
       webauthn: { ...fakeWebauthn, origins: [SITE, LOCAL] }, authAdmin: auth, engineStepUp: createEngineStepUp(fake.db)
     });
 
-    // The engine, as the game's page calls it (with the player's Firebase ID token)
-    const send = async (path, body, uid) => {
-      const response = await engine.fetch(new Request(`${SITE}${path}`, {
-        method: 'POST', headers: { origin: SITE, 'content-type': 'application/json', authorization: `Bearer ${tokenOf(uid)}` }, body: JSON.stringify(body)
+    // The engine's site: the game's page pushing a request (with the player's Firebase ID token), or
+    // the engine's own confirm page answering it
+    const send = async (path, body, { uid = null, origin = ID_SITE } = {}) => {
+      const response = await engine.fetch(new Request(`${ID_SITE}${path}`, {
+        method: 'POST', headers: { origin, 'content-type': 'application/json', ...(uid ? { authorization: `Bearer ${tokenOf(uid)}` } : {}) }, body: JSON.stringify(body)
       }));
       const json = await response.json();
       if (!response.ok) throw Object.assign(new Error(json.error && json.error.message), { status: response.status, details: json.error && json.error.details });
       return json;
     };
-    const enrolAtEngine = async (uid, device, grantId = null) => {
-      const { challengeId, options } = await send('/idp/passkeys/registration-options', grantId ? { grantId } : {}, uid);
-      return (await send('/idp/passkeys/register', { challengeId, response: await device.register(options), label: 'Phone' }, uid)).id;
+    const push = async (uid, body) => (await send('/idp/confirm/requests', body, { uid, origin: SITE })).requestId;
+    const answer = async (request, mode, key) => {
+      const { challengeId, options } = await send('/idp/confirm/options', { request, mode });
+      const response = mode === 'create' ? await key.register(options) : await key.assert(options);
+      return send('/idp/confirm/verify', { request, mode, challengeId, response });
     };
-    const engineGrant = async (uid, device, purpose, target = null) => {
-      const { challengeId, options } = await send('/idp/step-up/options', target ? { purpose, target } : { purpose }, uid);
-      return (await send('/idp/step-up/verify', { challengeId, response: await device.assert(options), purpose }, uid)).grantId;
+    // A passkey for signing in (Profile): a new one, after one they have agrees if they have any
+    const enrolAtEngine = async (uid, key, approver = null) => {
+      const request = await push(uid, { kind: 'passkey', label: 'Phone' });
+      if (approver) await answer(request, 'approve', approver);
+      return (await answer(request, 'create', key)).result.passkeyId;
+    };
+    const engineGrant = async (uid, key, purpose, target = null) =>
+      (await answer(await push(uid, target ? { kind: 'step-up', purpose, target } : { kind: 'step-up', purpose }), 'use', key)).result.grantId;
+    // Adding an organiser passkey (identity client passkeys.add): a new one, or one they have
+    const organiserPasskey = async (uid, key, { approver = null, existing = false } = {}) => {
+      const request = await push(uid, { kind: 'passkey', purpose: 'organiser', label: 'Phone', allowExisting: true });
+      if (existing) return (await answer(request, 'use', key)).result.grantId;
+      if (approver) await answer(request, 'approve', approver);
+      return (await answer(request, 'create', key)).result.grantId;
     };
 
     // The game's server, as its callable sees the same sign-in
@@ -77,51 +94,47 @@ describe.skipIf(!linked)('organiser passkeys through Identity Engine', () => {
       fake.write(`admins/${uid}`, enrolling ? { passkeyEnrolUntil: Date.now() + 10 * 60e3 } : {});
       signIn(uid);
     };
-    // A super admin's enrolment, then the organiser's engine passkey approved for organiser tools
+    // A super admin's enrolment, then a new engine passkey approved for organiser tools
     const adopted = async (uid) => {
       organiser(uid);
-      const device = softwareAuthenticator({ origin: SITE });
-      const id = await enrolAtEngine(uid, device);
-      await op(uid, 'passkey.adopt', { grantId: await engineGrant(uid, device, 'organiser') });
-      return { device, id };
+      const key = device();
+      const result = await op(uid, 'passkey.adopt', { grantId: await organiserPasskey(uid, key) });
+      return { device: key, ...result };
     };
-    // A check at the engine taken by the game's server: what the identity client does on the site
-    const redeem = async (uid, device, purpose, target = null) =>
-      op(uid, 'stepUp.redeem', { grantId: await engineGrant(uid, device, purpose, target), purpose, target });
-    return { ...fake, signIn, op, organiser, adopted, redeem, enrolAtEngine, engineGrant };
+    // A check on the engine's page taken by the game's server: what the identity client does
+    const redeem = async (uid, key, purpose, target = null) =>
+      op(uid, 'stepUp.redeem', { grantId: await engineGrant(uid, key, purpose, target), purpose, target });
+    return { ...fake, signIn, op, organiser, adopted, redeem, enrolAtEngine, engineGrant, organiserPasskey };
   }
 
-  test('an organiser adopts their engine passkey in the enrolment window, then opens organiser tools with it', async () => {
+  test('an organiser adds a passkey in the enrolment window, which opens the organiser tools, then uses it', async () => {
     const w = world();
-    const { device, id } = await w.adopted('sue');
+    const { device: phone, id, session } = await w.adopted('sue');
     expect(w.get('admins/sue')).toEqual({ enginePasskeys: [id] });   // the window is closed by it
+    expect(session.expiresAt).toBeGreaterThan(Date.now());
+    expect(w.get('organiserSessions/sue')).toMatchObject({ expiresAt: session.expiresAt, passkeyId: id });
     expect((await w.op('sue', 'passkey.list')).passkeys).toEqual([expect.objectContaining({ id, label: 'Phone' })]);
     expect(await w.op('sue', 'organiser.status')).toMatchObject({ hasPasskey: true });
     // The game keeps no copy of the key: only which one is approved
     expect(w.docs('passkeys')).toHaveLength(0);
 
-    const session = await w.redeem('sue', device, 'organiser');
-    expect(session.expiresAt).toBeGreaterThan(Date.now());
-    expect(w.get('organiserSessions/sue')).toMatchObject({ expiresAt: session.expiresAt });
+    const again = await w.redeem('sue', phone, 'organiser');
+    expect(again.expiresAt).toBeGreaterThan(Date.now());
     expect(w.docs('events').filter(e => e.via === 'identity-engine').map(e => e.type)).toEqual(expect.arrayContaining(['passkey_added', 'step_up']));
 
     // Grants for the game's own checks work as before
-    const pii = await w.redeem('sue', device, 'pii');
+    const pii = await w.redeem('sue', phone, 'pii');
     expect(pii.grantId).toBeTruthy();
     expect(w.get(`stepUpGrants/${pii.grantId}`)).toMatchObject({ uid: 'sue', purpose: 'pii', passkeyId: id });
   });
 
-  test('adopting needs a super admin\'s open enrolment and a recent sign-in, or an approved passkey agreeing', async () => {
+  test('adopting needs a super admin\'s open enrolment and a recent sign-in, or an approved passkey agreeing to the new one', async () => {
     const w = world();
     w.organiser('kim', { enrolling: false });
-    const device = softwareAuthenticator({ origin: SITE });
-    await w.enrolAtEngine('kim', device);
-    expect(await reasonOf(w.op('kim', 'passkey.adopt', { grantId: await w.engineGrant('kim', device, 'organiser') }))).toBe('enrolment-closed');
+    expect(await reasonOf(w.op('kim', 'passkey.adopt', { grantId: await w.organiserPasskey('kim', device()) }))).toBe('enrolment-closed');
 
     w.organiser('lee');
-    const lees = softwareAuthenticator({ origin: SITE });
-    await w.enrolAtEngine('lee', lees);
-    const grantId = await w.engineGrant('lee', lees, 'organiser');
+    const grantId = await w.organiserPasskey('lee', device());
     w.signIn('lee', 11 * 60e3);
     expect(await reasonOf(w.op('lee', 'passkey.adopt', { grantId }))).toBe('recent-sign-in-required');
 
@@ -130,15 +143,20 @@ describe.skipIf(!linked)('organiser passkeys through Identity Engine', () => {
     w.signIn('pat');
     expect(await errorOf(w.op('pat', 'passkey.adopt', { grantId: 'x' }))).toBeTruthy();
 
-    // A second passkey: one already approved agrees, then the new one confirms
+    // Another passkey: one already approved agrees on the engine's page, the engine records it
     const { device: first } = await w.adopted('sue');
-    const second = softwareAuthenticator({ origin: SITE });
-    const secondId = await w.enrolAtEngine('sue', second, await w.engineGrant('sue', first, 'passkey'));
-    const proof = await w.engineGrant('sue', second, 'organiser');
-    expect(await reasonOf(w.op('sue', 'passkey.adopt', { grantId: proof }))).toBe('step-up-required');
-    const approvedBy = (await w.redeem('sue', first, 'passkey')).grantId;
-    await w.op('sue', 'passkey.adopt', { grantId: await w.engineGrant('sue', second, 'organiser'), approvedBy });
-    expect(w.get('admins/sue').enginePasskeys).toContain(secondId);
+    const second = device();
+    const { id: secondId } = await w.op('sue', 'passkey.adopt', { grantId: await w.organiserPasskey('sue', second, { approver: first }) });
+    expect(w.get('admins/sue').enginePasskeys).toEqual([expect.any(String), secondId]);
+
+    // A passkey for signing in only (never approved) can't agree to one, or be adopted itself
+    const signInKey = device();
+    const signInKeyId = await w.enrolAtEngine('sue', signInKey, first);
+    expect(await reasonOf(w.op('sue', 'passkey.adopt', { grantId: await w.organiserPasskey('sue', device(), { approver: signInKey }) })))
+      .toBe('not-approved-by-organiser-passkey');
+    expect(await reasonOf(w.op('sue', 'passkey.adopt', { grantId: await w.organiserPasskey('sue', signInKey, { existing: true }) })))
+      .toBe('not-approved-by-organiser-passkey');
+    expect(w.get('admins/sue').enginePasskeys).not.toContain(signInKeyId);
   });
 
   test('a passkey that isn\'t approved, a grant from another sign-in, used, removed, or for something else gets nothing', async () => {
@@ -146,8 +164,8 @@ describe.skipIf(!linked)('organiser passkeys through Identity Engine', () => {
     const { device } = await w.adopted('sue');
 
     // Another engine passkey of theirs, never approved for organiser tools
-    const other = softwareAuthenticator({ origin: SITE });
-    await w.enrolAtEngine('sue', other, await w.engineGrant('sue', device, 'passkey'));
+    const other = softwareAuthenticator({ origin: ID_SITE });
+    await w.enrolAtEngine('sue', other, device);
     expect(await reasonOf(w.redeem('sue', other, 'organiser'))).toBe('passkey-not-approved');
 
     // Made from another sign-in to the game
@@ -194,9 +212,7 @@ describe.skipIf(!linked)('organiser passkeys through Identity Engine', () => {
     expect(await open()).toHaveProperty('until');
 
     // Olga adopts an engine passkey; after that she has one, and enrolment can't be opened again
-    const olga = softwareAuthenticator({ origin: SITE });
-    await w.enrolAtEngine('olga', olga);
-    await w.op('olga', 'passkey.adopt', { grantId: await w.engineGrant('olga', olga, 'organiser') });
+    await w.op('olga', 'passkey.adopt', { grantId: await w.organiserPasskey('olga', device()) });
     expect(await listed()).toMatchObject({ hasPasskey: true });
     expect((await open().catch(e => e)).message).toBe('They already have a passkey');
     // On localhost the game's own passkeys are what count

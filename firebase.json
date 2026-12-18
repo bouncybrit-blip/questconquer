@@ -35,22 +35,6 @@
     ],
     "predeploy": [
       "test -f \"$PROJECT_DIR/apps/web/dist/index.html\" || (echo \"No website build: deploy with npm run deploy (it builds first)\" && exit 1)"
-    ],
-    "rewrites": [
-      {
-        "source": "/idp/**",
-        "function": {
-          "functionId": "ie_v1",
-          "region": "us-central1"
-        }
-      },
-      {
-        "source": "/idp-app/**",
-        "function": {
-          "functionId": "ie_v1",
-          "region": "us-central1"
-        }
-      }
     ]
   },
   "firestore": {

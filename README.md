@@ -243,9 +243,9 @@ or just before the app closed are sent the next time the player opens the game.
 
 The dev site has a third way to sign in: **Sign in with a passkey**, through
 [Identity Engine](docs/architecture.md#passkey-sign-in-through-identity-engine-development-only),
-a separate open-source identity service. Set a passkey up in the Profile tab on
-https://questconquer-dev.web.app while signed in the usual way (within 10 minutes of signing in),
-then use it from the sign-in screen.
+a separate open-source identity service, on a site of its own (https://questconquer-dev-id.web.app).
+Set a passkey up in the Profile tab while signed in the usual way (within 10 minutes of signing in):
+the engine's page opens in a window of its own for it. Then use it from the sign-in screen.
 
 The engine is its own project, checked out beside this one (`../IdentityEngine`, or set
 `IDENTITY_ENGINE_DIR`): the server build links it in (`scripts/link-identity-engine.mjs`) and puts
@@ -257,7 +257,9 @@ signing key, and the `identity-engine` service account its functions run as):
 ```bash
 cd ../IdentityEngine && npm install && cd -     # once
 node scripts/setup-identity-engine.mjs questconquer-dev
+firebase hosting:sites:create questconquer-dev-id --project dev     # once: the engine's own site
 npm run deploy -- --only functions:ie_v1,functions:ie_erase,hosting
+firebase deploy --config firebase.identity-engine.json --only hosting --project dev   # the engine's site
 ```
 
 **Organisers' passkeys on the dev site are the engine's too.** There is one passkey list per person,
@@ -270,8 +272,10 @@ node scripts/open-passkey-enrolment.mjs questconquer-dev <email or uid> [minutes
 ```
 
 Then, within that window and 10 minutes of signing in, they choose **Add a passkey** in the admin
-page on https://questconquer-dev.web.app. That sets up an engine passkey if they don't have one, and
-approves it for organiser tools. Localhost keeps the game's own organiser passkeys for development.
+page on https://questconquer-dev.web.app. The engine's page opens in a popup (allow pop-ups for the
+site): they make a new passkey there, or pick one they have, and it's approved for organiser tools,
+which open straight away. Later passkeys need one already approved to agree, on that same page.
+Localhost keeps the game's own organiser passkeys for development.
 
 ## Testers: sign-up and per-run feedback
 

@@ -54,14 +54,14 @@ export function createServices({ offline = false } = {}) {
   installTerritoryQuests();
 
   // Passkey sign-in through Identity Engine: the website on the development project only (the
-  // phone apps sign in with the phone's own account screens). On the engine's own site, organisers'
-  // passkeys are the engine's too (one place for every passkey; localhost keeps the game's own)
+  // phone apps sign in with the phone's own account screens). Organisers' passkeys are the engine's
+  // too, checked on its own site in a popup (one place for every passkey; localhost keeps the game's own)
   const identityEngine = IDENTITY_ENGINE_ISSUER && !isNative() ? createEngineSignIn({ issuer: IDENTITY_ENGINE_ISSUER, auth }) : null;
 
   return {
     db,
     identity: createIdentityClient({ firebase, db, auth, api: api('identity', 1), nativeSignIn: nativeSignIn(firebase),
-      vaultPasskeys: nativeVaultPasskeys(APP_PASSKEY_SITE), engineStepUp: identityEngine && identityEngine.canEnrolHere ? identityEngine : null }),
+      vaultPasskeys: nativeVaultPasskeys(APP_PASSKEY_SITE), engineStepUp: identityEngine && !['localhost', '127.0.0.1'].includes(location.hostname) ? identityEngine : null }),
     quests: createQuestClient({ db, api: api('quests', 1), patchApi: api('patches', 1) }),
     territory: createTerritoryClient({ db }),
     audit: createAuditClient({ api: api('audit', 1), piiApi: api('pii', 1), storage: safeStorage() }),
